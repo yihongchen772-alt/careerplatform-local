@@ -1348,8 +1348,27 @@ async function fillFields(pairs, taskId) {
     el.dispatchEvent(new Event("blur", { bubbles: true }));
     // Controlled components can revert after input/change handlers run.
     await sleep(50);
-    const actual = tag === "select" ? clean(el.options[el.selectedIndex]?.textContent) : String(el.value || "");
+    let actual = tag === "select" ? clean(el.options[el.selectedIndex]?.textContent) : String(el.value || "");
     const expected = tag === "select" ? (matchedSelectText || p.value) : String(write);
+    // Read-back verification & controlled-input retry: if React/Vue/Angular swallowed or reverted
+    // the value on first write, retry once with full focus -> beforeinput -> input -> change -> blur sequence.
+    if (clean(actual) !== clean(expected) && (tag === "input" || tag === "textarea")) {
+      const retrySetter = tag === "textarea" ? nativeTextareaSetter : nativeInputSetter;
+      el.focus();
+      el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      setControlValue(el, write, retrySetter);
+      if (typeof InputEvent === "function") {
+        el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: String(write) }));
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: String(write) }));
+      } else {
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.blur();
+      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      await sleep(80);
+      actual = String(el.value || "");
+    }
     if (clean(actual) !== clean(expected)) {
       failed.push(p.label || p.id);
       reasons[p.label || p.id] = reasons[p.label || p.id] || "网页控件没有保留写入的值，请手动确认";
@@ -1688,19 +1707,26 @@ async function fillCustomSelects(pairs, taskId) {
     const r = n.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   }
+  const LOADING_OR_EMPTY_OPT = /^(?:正在)?(?:加载|搜索|查询|获取)中[.。…]*$|^loading[.。…]*$|^searching[.。…]*$|^(?:暂无|无|没有)(?:数据|匹配|结果|选项|内容|找到).*$|^no\s*(?:data|results?|match(?:es)?|options?)\b/i;
+  function isRealOption(node) {
+    if (!visible(node)) return false;
+    if (node.classList?.contains("is-loading") || node.classList?.contains("ant-select-item-empty") || node.classList?.contains("el-select-dropdown__empty")) return false;
+    const txt = optionText(node);
+    return !!txt && !LOADING_OR_EMPTY_OPT.test(txt);
+  }
   function visibleOptions(container) {
     // An ARIA combobox names its own list; that one wins when it is showing.
     const owned = container && !container.matches(".ant-select, .el-select") ? (container.getAttribute("aria-controls") || container.getAttribute("aria-owns") || container.querySelector("[aria-controls]")?.getAttribute("aria-controls")) : null;
     const list = owned ? findById(owned) : null;
     if (list && visible(list)) {
-      const own = Array.from(list.querySelectorAll("[role='option']:not([aria-disabled='true'])")).filter(visible);
+      const own = Array.from(list.querySelectorAll("[role='option']:not([aria-disabled='true'])")).filter(isRealOption);
       if (own.length) return own;
     }
     const inner = container?.matches?.("input") ? container : container?.querySelector?.("input[id]");
     if (inner?.id) {
       const area = findById(`${inner.id}-area-info`);
       if (area && visible(area)) {
-        const items = Array.from(area.querySelectorAll("ul li")).filter(visible);
+        const items = Array.from(area.querySelectorAll("ul li")).filter(isRealOption);
         if (items.length) return items;
       }
     }
@@ -1726,7 +1752,7 @@ async function fillCustomSelects(pairs, taskId) {
         ".combobox-item:not(.combobox-item-disabled), " +
         ".mini-listbox-item"
     );
-    let found = nodes.filter(visible);
+    let found = nodes.filter(isRealOption);
     // 北森关掉的列表还留在页面上而且看得见：只认紧挨着这个框的那一层，不然点到的是上一个字段的列表。
     const layer = container?.matches?.(".phoenix-select") ? nearestLayer(container) : null;
     if (layer) found = found.filter((node) => layer.contains(node));
@@ -2251,20 +2277,28 @@ async function fillCustomSelects(pairs, taskId) {
       const noForeignCountry = /^(?:英国|美国|加拿大|澳大利亚|澳洲|日本|韩国|德国|法国|瑞士|荷兰|俄罗斯|意大利|西班牙|爱尔兰|瑞典|丹麦|比利时|马来西亚|新西兰)[·\s-]*(.{2,}(?:大学|学院|University|College|Institute|School))$/i.exec(bareQuery || clean(p.value));
       if (noForeignCountry?.[1] && !searchQueries.includes(noForeignCountry[1].trim())) searchQueries.push(noForeignCountry[1].trim());
       for (const query of searchQueries) {
+        searchInput.focus();
+        searchInput.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
         const prev = searchInput.value;
         setter.call(searchInput, query);
         if (searchInput._valueTracker && typeof searchInput._valueTracker.setValue === "function") searchInput._valueTracker.setValue(prev);
-        searchInput.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: query }) : new Event("input", { bubbles: true }));
-        await sleep(450);
+        if (typeof InputEvent === "function") {
+          searchInput.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: query }));
+          searchInput.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: query }));
+        } else {
+          searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        await sleep(250);
         assertActive();
-        options = await waitFor(() => visibleOptions(container), 600);
-        target = pick(options, { ...p, value: query });
-        // 学校、专业、城市列表可能是联网远程搜的，网慢时再多等一会儿。
-        for (let waited = 0; !target && container.matches("[class*='sd-Select-container'], .ud__select__selector, .ant-select, .atsx-select, .el-select, .phoenix-select") && waited < 2400; waited += 300) {
-          await sleep(300);
-          assertActive();
+        // Wait for non-loading remote options to arrive (up to 900ms fast poll; up to 2400ms for known remote ATS selects).
+        const isKnownRemote = container.matches("[class*='sd-Select-container'], .ud__select__selector, .ant-select, .atsx-select, .el-select, .phoenix-select");
+        const maxRemoteWait = isKnownRemote ? 2400 : 900;
+        for (let waited = 0; waited < maxRemoteWait; waited += 150) {
           options = visibleOptions(container);
           target = pick(options, { ...p, value: query });
+          if (target) break;
+          await sleep(150);
+          assertActive();
         }
         if (target) break;
       }
@@ -2846,7 +2880,7 @@ const BASIC_FIELD_RULES = [
   // No `learn` here: which city and which job is usually picked per company.
   { keys: ["期望岗位", "期望职位", "意向岗位", "意向职位", "求职意向"], get: (p) => p.targetRole },
   // 社招表单 (Moka) asks a student for 目前职位: 学生 (typed by hand on 主线科技).
-  { keys: ["目前职位", "当前职位", "现任职位", "目前职务", "当前职务", "现职位", "current position", "current job title"], not: /期望|意向|desired|expected/i, get: (p) => studyingNow(p) ? "学生" : p.latestRole },
+  { keys: ["目前职位", "当前职位", "现任职位", "目前职务", "当前职务", "现职位", "current position", "current job title"], not: /期望|意向|desired|expected/i, get: (p) => studyingNow(p) ? "学生" : (p.latestRole || p.experiences?.[0]?.role || null) },
   { keys: ["自我评价", "个人评价", "自我描述", "评价内容"], get: (p) => p.selfIntro, learn: "selfIntro" },
   // 「自我介绍（选填）」 too, but not a question built around one (「…自我介绍，并说明为何适合」 goes to the AI).
   { keys: ["自我介绍", "个人介绍", "个人简介"], not: /英文|英语|english/i, when: (field) => bareLabel(field).replace(/[（(][^）)]*[）)]/g, "").length <= 8, get: (p) => p.selfIntro, learn: "selfIntro" },
@@ -2870,7 +2904,20 @@ const BASIC_FIELD_RULES = [
   { keys: ["离职原因", "跳槽原因", "离开原因", "变动原因", "reason for leaving"], get: (p) => p.leaveReason, learn: "leaveReason" },
   { keys: ["管理规模", "带团队人数", "团队规模", "下属人数", "管理人数", "直接下属", "management size", "team size"], not: /项目|公司|企业/, get: (p) => p.managementScale, learn: "managementScale" },
   { keys: ["竞业协议", "竞业限制", "是否签有竞业", "有无竞业", "non-compete", "noncompete"], get: (p) => p.nonCompete, learn: "nonCompete", yesNo: "options-only" },
-  { keys: ["最近公司", "目前公司", "当前公司", "现公司", "最近工作单位", "目前单位", "当前单位"], not: /是否|名称.*(?:学校|院校)/, get: (p) => p.latestCompany },
+  { keys: ["最近公司", "目前公司", "当前公司", "现公司", "最近工作单位", "目前单位", "当前单位"], not: /是否|名称.*(?:学校|院校)/, get: (p) => p.latestCompany || p.experiences?.[0]?.company || null },
+  {
+    keys: ["是否已取得本科/专科毕业证书", "是否已取得本科毕业证书", "是否已取得毕业证书", "是否取得本科/专科毕业证", "是否取得毕业证"],
+    get: (p) => {
+      const undergrad = educationRows(p).find((row) => [1, 2].includes(degreeLevel(row.degree)));
+      if (!undergrad?.end) return null;
+      const key = educationEndKey(undergrad);
+      if (!key) return null;
+      const now = new Date();
+      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      return key <= todayKey ? "是" : "否";
+    },
+    yesNo: true,
+  },
   // 是否有交换生经历 (是 / 否) or a box for the exchange itself.
   { keys: ["交换生经历", "交换经历", "海外交换", "交换学习", "海外经历", "海外学习经历"], not: /是否接受|愿意|意向/, get: (p) => p.exchange, learn: "exchange", yesNo: true },
   { keys: ["是否学生干部", "是否担任学生干部", "是否担任过学生干部", "是否为学生干部"], get: (p) => (p.campus || []).some((row) => row.role) ? "是" : null },
@@ -3076,11 +3123,18 @@ function savedThirdPartyValue(field, profile, rows) {
   const section = String(field.section || "");
   const text = `${section} ${field.label || ""}`;
   if (/紧急联系人|紧急联络人|emergency/i.test(text)) {
+    if (rows) rows.set("__lastEmergency", true);
     if (/关系|relation/i.test(label)) return profile.emergencyRelation || null;
     if (/电话|手机|联系方式|phone|tel/i.test(label)) return profile.emergencyPhone || null;
     if (/姓名|联系人|联络人|name/i.test(label)) return profile.emergencyName || null;
     return null;
   }
+  // Moka puts a bare 「关系」 dropdown right after 「紧急联系人」 with no section header.
+  if (rows?.get("__lastEmergency") && /^(?:关系|与本人关系|relation)$/i.test(label) && !FAMILY_SECTION.test(section)) {
+    rows.set("__lastEmergency", false);
+    return profile.emergencyRelation || null;
+  }
+  if (rows) rows.set("__lastEmergency", false);
   if (/导师/.test(label) && /姓名|^导师$/.test(label)) return profile.advisor || null;
   if (/是否.*亲属|亲属.*(?:本公司|本单位|集团|我司|贵司|公司)/.test(label)) return profile.relativeInCompany || null;
   const family = profile.family || [];
@@ -3108,7 +3162,9 @@ function savedExplicitPersonalValue(field, profile) {
   if (!profile || isThirdPartyField(field)) return null;
   const bare = bareLabel(field);
   const haystack = fieldHaystack(field);
-  if (/^(?:证件类型|证件种类)$|\bid[\s_-]*type\b|\bdocument[\s_-]*type\b/i.test(bare) || (field.tag === "select" && /证件/.test(bare) && Array.isArray(field.options) && field.options.some((o) => /身份证|护照/.test(o)))) {
+  const allIdOptions = field.tag === "select" && Array.isArray(field.options) && field.options.length >= 2 && field.options.length <= 8
+    && field.options.every((o) => /身份证|护照|通行证|证件|居住证|台胞证|军官证|passport|id\s*card/i.test(String(o || "")));
+  if (/^(?:证件类型|证件种类)$|\bid[\s_-]*type\b|\bdocument[\s_-]*type\b/i.test(bare) || (field.tag === "select" && /证件/.test(bare) && Array.isArray(field.options) && field.options.some((o) => /身份证|护照/.test(o))) || allIdOptions) {
     const val = String(profile.idType || (profile.idNumber ? "居民身份证" : "")).trim();
     if (!val) return null;
     if (Array.isArray(field.options) && field.options.length) {
@@ -3242,7 +3298,7 @@ const EXAM_WORDS = /ielts|雅思|toefl|托福|cet\s*-?\s*[46]|(?<!专业|专业�
 
 function sectionGroup(section) {
   if (CAMPUS_SECTION.test(section)) return "campus";
-  if (/获奖|荣誉|奖项|奖励|奖学金|评优|表彰|award|honou?r|scholarship/i.test(section)) return "award";
+  if (/获奖|荣誉|奖项|奖励|奖学金|评优|表彰|证书|award|honou?r|scholarship|certificat/i.test(section) && !/语言|外语|英语|language|技能证书/i.test(section)) return "award";
   if (SKILL_SECTION.test(section) && !/语言|外语|language/i.test(section)) return "skill";
   if (/项目|project/i.test(section)) return "project";
   if (/实习|工作经历|工作经验|专业经验|实践经历|社会实践|internship|employment|work experience/i.test(section)) return "experience";
@@ -3313,12 +3369,14 @@ const END_LABEL = /结束|截止|毕业(?:时间|年份|年月|日期)|离职(?:
 const NOT_A_DATE = /原因|理由|说明|契机|部门|证明|方式/;
 
 function educationFieldKind(haystack, inSection, bare = "") {
-  if (/院系|所在学院|学院名称|系别|^学院$/.test(bare || haystack) && !/学校|院校|大学|university|school/i.test(haystack)) return "department";
+  if (/院系|所在学院|学院名称|系别|^学院$|研究所/.test(bare || haystack) && !/学校|院校|大学|university|school/i.test(haystack)) return "department";
+  if (inSection && /^是否为?第一学历$/.test(bare)) return "firstDegree";
   if (/^(?:教育经历|教育背景|学习经历|education(?:background|experience)?)$/.test(bare)) return "summary";
   if (/英语|外语|cet|toefl|ielts|托福|雅思|语言/i.test(haystack)) return null;
   if (/最高(?:学历|学位)|highest/i.test(haystack)) return null;
   // 学校所在国家/地区: where that row's school is, not where the applicant lives.
   if (/国家|国别|country/i.test(haystack) && (inSection || /学校|院校|school|university|college/i.test(haystack)) && !/城市|省份|city|province|国籍|nationality|奖|证书|项目|级|重点|计划|专项|助学|scholarship|award/i.test(haystack)) return "country";
+  if ((inSection || /学校|院校|school|university/i.test(haystack)) && /(?:学校|院校)所在地|school.?location/i.test(haystack)) return "location";
   if (inSection && /^(?:学习形式|就读方式|教育形式|受教育类型|教育类型|教育方式)$/.test(bare)) return "mode";
   if (/学校|院校|school|university|college/i.test(haystack)) return /城市|所在地|地区|省份|类型|性质|层次|排名|city|type|rank/i.test(haystack) ? null : "school";
   if (/专业|major|field of study/i.test(haystack)) return /技能|证书|资格|排名|方向|课程|实践|能力/.test(haystack) ? null : "major";
@@ -3342,6 +3400,7 @@ function experienceFieldKind(haystack, inSection, bare = "") {
   if (inSection && /描述|内容|职责|业绩|成果|description|responsibilit|achievement/i.test(haystack)) return "description";
   if (/实习(?:单位|公司|企业|机构)|工作单位|任职(?:单位|公司)/.test(haystack)) return ABOUT_EMPLOYER.test(haystack) ? null : "company";
   if (!inSection) return null;
+  if (/^(?:工作|实习|任职)?(?:城市|地点|所在地)$|^city$|^location$/i.test(bare)) return "city";
   if (/部门|department/i.test(haystack)) return "department";
   if (/公司|单位|企业|机构|company|employer|organi[sz]ation/i.test(haystack)) return ABOUT_EMPLOYER.test(haystack) ? null : "company";
   if (/^(?:岗位|职位|工作|任职|经历)(?:类型|类别|性质)$|^employment[\s_-]*type$/i.test(bare)) return "jobType";
@@ -3354,21 +3413,23 @@ function experienceFieldKind(haystack, inSection, bare = "") {
 
 const SCHOLARSHIP_AWARD = /奖学金|scholarship/i;
 const HONOR_AWARD = /三好|优秀|先进|标兵|模范|表彰|称号|荣誉称号/;
+const CERT_AWARD = /证书|资格证|资质|certificat/i;
 function awardPick(text) {
   if (SCHOLARSHIP_AWARD.test(text)) return "scholarship";
   if (/评优|表彰/.test(text)) return "honor";
+  if (CERT_AWARD.test(text)) return "certificate";
   return "";
 }
 
 function awardFieldKind(haystack, bare, inSection) {
   // 「获奖项」「获奖项目」「所获奖项」 (zhiye / 石头科技) name the award as well.
-  if (/(?:奖项|获奖|荣誉|奖励|奖学金|评优表彰|评优|表彰)名称|award[ _-]*(?:name|title)|scholarship[ _-]*(?:name|title)/i.test(haystack) || /^(?:获奖项目?|所获奖项|获得奖项|奖项名|荣誉称号)$/.test(bare) || (inSection && /^(?:名称|奖项|荣誉|奖励|name|title)$/.test(bare))) return "name";
+  if (/(?:奖项|获奖|荣誉|奖励|奖学金|评优表彰|评优|表彰|证书)名称|award[ _-]*(?:name|title)|scholarship[ _-]*(?:name|title)|certificate[ _-]*(?:name|title)/i.test(haystack) || /^(?:获奖项目?|所获奖项|获得奖项|奖项名|荣誉称号|证书名)$/.test(bare) || (inSection && /^(?:名称|奖项|荣誉|奖励|证书|name|title)$/.test(bare))) return "name";
   // 猎聘's 「奖学金情况」: the scholarships among the awards, in one box.
   if (/^(?:获得?)?奖学金(?:获得)?(?:情况|经历)?$/.test(bare)) return "summary";
   if (!inSection && !/获奖|奖项|荣誉|奖励|颁奖|award/i.test(haystack)) return null;
   if (/颁发|颁奖|授予|单位|机构|issuer|organi[sz]ation/i.test(haystack)) return "issuer";
   if (/等级|级别|奖级|奖等|level|grade/i.test(haystack)) return "level";
-  if (/日期|时间|年月|年度|date|year/i.test(haystack)) return "date";
+  if (/日期|时间|年月|年度|获得时间|date|year/i.test(haystack)) return "date";
   if (/描述|说明|介绍|内容|description|details/i.test(haystack)) return "description";
   if (/^(?:获奖情况|获奖经历|荣誉奖励|荣誉奖项|奖励荣誉|奖励情况|受到(?:的)?奖励|所获(?:奖励|荣誉|奖项)|获得(?:的)?(?:奖励|荣誉|奖项)|奖惩(?:情况|经历)?|在校获奖(?:情况)?|获奖|奖励|awards?|honou?rs?)$/.test(bare)) return "summary";
   return null;
@@ -3447,9 +3508,25 @@ function languageFieldKind(field, haystack, bare = "", inSection = false) {
   return null;
 }
 
+const SKILL_CATEGORY_PATTERNS = {
+  office: /office|excel|word|ppt|powerpoint|wps|飞书|钉钉|visio|notion|xmind|思维导图|办公软件/i,
+  ai: /\bai\b|gpt|chatgpt|claude|gemini|deepseek|cursor|copilot|midjourney|stable\s*diffusion|coze|dify|kimi|豆包|通义|文心|大模型|llm|prompt/i,
+  design: /\bps\b|photoshop|figma|sketch|illustrator|\bpr\b|premiere|\bae\b|after\s*effects|cad|autocad|blender|c4d|canva|剪映|indesign|axure|蓝湖|墨刀/i,
+};
+function skillCategoryOfLabel(text) {
+  if (/办公软件/.test(text)) return "office";
+  if (/ai\s*工具|人工智能工具/i.test(text)) return "ai";
+  if (/设计软件|平面设计|视频剪辑软件/.test(text)) return "design";
+  return "";
+}
 // 技能名称 / 掌握程度 / 技能类别 rows. Language levels belong to 英语, certificates elsewhere.
 function skillFieldKind(field, haystack, bare = "", inSection = false) {
   if (/语言|外语|英语|语种|证书|language|certific/i.test(haystack)) return null;
+  const toolCat = skillCategoryOfLabel(bare || haystack);
+  if (toolCat) {
+    if (/程度|水平|等级|熟练|level|proficiency/i.test(haystack)) return `level:${toolCat}`;
+    if (/名称|名$|工具|软件|name/i.test(bare || haystack)) return `name:${toolCat}`;
+  }
   if (/^(?:专业技能|技能特长|个人技能|掌握技能|技能|专业特长|skills?)$/i.test(bare)) return inSection && field.tag !== "textarea" && field.tag !== "richtext" ? "name" : "summary";
   const named = /技能|skill/i.test(haystack);
   if (!inSection && !named) return null;
@@ -3480,7 +3557,8 @@ function resolveRepeatField(field, rowIndexes) {
   // the list lacks (51job), not a second copy of the one just picked.
   if (/^(?:本科|硕士|博士|研究生|最高|第一)?学历(?:类型|性质)$|^培养方式$/.test(bare)) return null;
   if (isOtherChoiceBox(field)) return null;
-  if (/^(?:是否|有无|是不是)/.test(bare) || (field.options?.length && field.options.every((option) => /^(?:是|否|有|无|yes|no)$/i.test(String(option).trim())))) return null;
+  const isFirstDegreeQ = /^是否为?第一学历$/.test(bare);
+  if (!isFirstDegreeQ && (/^(?:是否|有无|是不是)/.test(bare) || (field.options?.length && field.options.every((option) => /^(?:是|否|有|无|yes|no)$/i.test(String(option).trim()))))) return null;
   const haystack = fieldHaystack(field);
   const section = String(field.section || "");
   const group = sectionGroup(section);
@@ -3737,14 +3815,44 @@ function repeatFieldValue(field, info, profile) {
     return /等级|水平|level|考试成绩|考试情况/i.test(fieldHaystack(field)) ? [row.name, row.score].filter(Boolean).join(" ") : row.name;
   }
   if (info.group === "skill") {
-    const row = profile.skills?.[info.row];
+    const rawSkills = Array.isArray(profile.skills) ? profile.skills : [];
+    const catMatch = /^(name|level):(office|ai|design)$/.exec(info.kind);
+    if (catMatch) {
+      const [, baseKind, cat] = catMatch;
+      const pattern = SKILL_CATEGORY_PATTERNS[cat];
+      const matched = rawSkills.filter((item) => {
+        const text = typeof item === "string" ? item : `${item?.name || ""} ${item?.category || ""} ${item?.description || ""}`;
+        return pattern && pattern.test(text);
+      });
+      if (!matched.length) return null;
+      // Only fill the first row of that category (e.g. "可填写多个" joins all matching tools), leave extra rows blank.
+      if (info.row > 0) return null;
+      if (baseKind === "name") {
+        const names = matched.map((item) => (typeof item === "string" ? item : item?.name || "")).filter(Boolean);
+        return names.length ? names.join("、") : null;
+      }
+      const levels = matched.map((item) => (typeof item === "string" ? "" : item?.level || "")).filter(Boolean);
+      const bestLevel = levels.sort((a, b) => skillLevelRank(b) - skillLevelRank(a))[0];
+      return bestLevel ? skillLevelOption(field, bestLevel) : null;
+    }
+    const row = rawSkills[info.row];
     if (!row) return null;
+    if (typeof row === "string") return info.kind === "name" || info.kind === "summary" ? row : null;
     if (info.kind === "summary") return [row.name, row.level && `（${row.level}）`, row.description && `：${row.description}`].filter(Boolean).join("");
     if (info.kind === "level") return skillLevelOption(field, row.level);
     return matchFieldOption(field, row[info.kind]);
   }
   if (info.group === "award") {
-    const pool = (profile.awards || []).filter((item) => !info.pick || (info.pick === "scholarship" ? SCHOLARSHIP_AWARD : HONOR_AWARD).test(item?.name || ""));
+    let pool = [];
+    if (info.pick === "certificate") {
+      if (Array.isArray(profile.certificates)) pool = profile.certificates;
+      else if (typeof profile.certificates === "string" && profile.certificates.trim()) {
+        pool = profile.certificates.split(/[\n；;、,，]+/).map((s) => s.trim()).filter(Boolean).map((name) => ({ name }));
+      }
+      if (!pool.length) pool = (profile.awards || []).filter((item) => CERT_AWARD.test(item?.name || ""));
+    } else {
+      pool = (profile.awards || []).filter((item) => !info.pick || (info.pick === "scholarship" ? SCHOLARSHIP_AWARD : HONOR_AWARD).test(item?.name || ""));
+    }
     const award = pool[info.row];
     if (!award) return null;
     const value = info.kind === "date" ? formatDateForField(field, award.date) : info.kind === "summary" ? [award.name, award.level, award.issuer, award.date, award.description].filter(Boolean).join("；") : award[info.kind];
@@ -3772,6 +3880,7 @@ function repeatFieldValue(field, info, profile) {
   if (info.group === "experience") {
     const experience = (profile.experiences || [])[info.row];
     if (!experience) return null;
+    if (info.kind === "city") return matchFieldOption(field, experience.city || experience.location || null);
     if (info.kind === "jobType") {
       const text = `${field.section || ""} ${experience.company || ""} ${experience.role || ""} ${experience.description || ""}`;
       return matchFieldOption(field, /实习|intern/i.test(text) ? "实习" : "全职");
@@ -3786,6 +3895,17 @@ function repeatFieldValue(field, info, profile) {
   if (info.kind === "years") return studyYearsOption(field, row);
   if (info.kind === "mode") return studyFormValue(field, row);
   if (info.kind === "country") return schoolCountryValue(field, row);
+  if (info.kind === "location") return matchFieldOption(field, row.location || row.city || null);
+  if (info.kind === "department") return matchFieldOption(field, row.department || row.college || null);
+  if (info.kind === "firstDegree") {
+    const lv = degreeLevel(row.degree);
+    if (!lv) return null;
+    const levels = rows.map((item) => degreeLevel(item.degree)).filter(Boolean);
+    if (!levels.length) return null;
+    const lowest = Math.min(...levels);
+    const ans = lv === lowest && (lv === 1 || lv === 2) ? "是" : lv > lowest ? "否" : null;
+    return ans ? (yesNoAnswer(field, ans, true) || matchFieldOption(field, ans)) : null;
+  }
   return info.kind === "degree" ? matchDegreeOption(field, row.degree) : matchFieldOption(field, rowDateValue(field, info.kind, row));
 }
 
@@ -4179,16 +4299,17 @@ async function clickAddBlock(group, dryRun = false) {
   const GROUP_WORDS = {
     social: /社交|social/i,
     selfIntro: /自我评价|自我介绍|个人评价|自我描述|self.?(?:evaluation|introduction)/i,
-    education: /教育|学历|学习经历|education/i,
-    experience: /实习|工作经历|工作经验|实践|internship|work experience|employment/i,
-    project: /项目|project/i,
-    award: /获奖|奖项|荣誉|奖励|award|honou?r/i,
+    education: /教育|学历|学习经历|教育背景|education/i,
+    experience: /实习|工作经历|工作经验|实践|任职|internship|work experience|employment/i,
+    project: /项目|课题|科研|project/i,
+    award: /获奖|奖项|荣誉|奖励|证书|award|honou?r|certificat/i,
     campus: /校园|校内|在校|学生工作|学生干部|社团|任职|campus/i,
     skill: /技能|特长|skill/i,
     language: /语言|外语|英语|language/i,
   };
   const words = GROUP_WORDS[group];
-  const ADD = /^(?:[+＋]\s*)?(?:添加|新增|增加|继续添加|再添加|再加一条|加一条|追加|add\b)|^[+＋]\s*(?:教育|学历|实习|工作|项目|获奖|荣誉|校园|社团|技能|语言)/i;
+  const ADD = /^(?:[+＋]\s*)?(?:添加|新增|增加|继续添加|再添加|再加一条|加一条|追加|add\b)|^[+＋]\s*(?:教育|学历|实习|工作|项目|获奖|荣誉|校园|社团|技能|语言|证书|一条|一段)/i;
+  const NEVER_ADD = /附件|简历|作品集|文件|图片|照片|头像|标签|备注|提交|投递|保存|删除|取消|清空|attachment|resume|file|upload|submit|delete|remove/i;
   const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
   const context = (el) => {
     let node = el;
@@ -4214,21 +4335,33 @@ async function clickAddBlock(group, dryRun = false) {
   const candidates = qAll("button, a, [role='button'], .ant-btn, .el-button, span, div")
     .filter((el) => {
       const text = (el.textContent || "").replace(/\s+/g, " ").trim();
-      if (!text || text.length > 28 || !ADD.test(text) || !visible(el)) return false;
+      if (!text || text.length > 28 || !ADD.test(text) || NEVER_ADD.test(text) || !visible(el)) return false;
       // Innermost element carrying the text; its clickable ancestor is used below.
       if (Array.from(el.children).some((child) => ADD.test((child.textContent || "").trim()))) return false;
+      const ctx = context(el);
+      if (NEVER_ADD.test(ctx) && !words.test(text)) return false;
       // 「技能证书」下面的添加是加证书，表单里长不出技能的框。
-      if (group === "skill" && /证书/.test(`${text} ${context(el)}`)) return false;
-      return words.test(text) || words.test(context(el));
+      if (group === "skill" && /证书/.test(`${text} ${ctx}`)) return false;
+      return words.test(text) || words.test(ctx);
     })
     .map((el) => el.closest("button, a, [role='button'], .ant-btn, .el-button") || el);
   const target = candidates.find((el) => !el.disabled && el.getAttribute("aria-disabled") !== "true");
   if (dryRun) return { found: !!target };
   if (!target) return { clicked: false };
+  const controlCountBefore = qAll("input:not([type='hidden']), textarea, select, [role='combobox']").filter(visible).length;
   target.scrollIntoView({ block: "center" });
   target.click();
-  await new Promise((resolve) => setTimeout(resolve, 700));
-  const modal = qAll(".ant-modal-wrap, .el-dialog__wrapper, .el-overlay-dialog, [role='dialog'][aria-modal='true']").some(visible);
+  // Wait dynamically for newly added block controls or modal to settle (min 200ms, max 1200ms).
+  let modal = false;
+  for (let waited = 0; waited < 1200; waited += 100) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    modal = qAll(".ant-modal-wrap, .el-dialog__wrapper, .el-overlay-dialog, [role='dialog'][aria-modal='true']").some(visible);
+    const controlCountNow = qAll("input:not([type='hidden']), textarea, select, [role='combobox']").filter(visible).length;
+    if (waited >= 200 && (modal || controlCountNow > controlCountBefore)) {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      break;
+    }
+  }
   return { clicked: true, text: (target.textContent || "").trim().slice(0, 20), modal };
 }
 
@@ -4365,6 +4498,12 @@ async function openEditSection() {
 function repeatFieldGoesToAi(info, profile) {
   // A missing fact is not a prompt to invent an experience. Open questions
   // remain eligible for AI in their separate pass.
+  if (info.group === "award" && info.pick === "certificate") {
+    const hasCerts = (Array.isArray(profile.certificates) && profile.certificates.length > 0)
+      || (typeof profile.certificates === "string" && !!profile.certificates.trim())
+      || (profile.awards || []).some((item) => CERT_AWARD.test(item?.name || ""));
+    return !hasCerts && info.row === 0;
+  }
   if (info.unmatched || info.record || info.group === "award" || info.group === "campus" || info.group === "skill" || info.group === "language") return false;
   if (info.group === "project" && info.kind === "responsibilities") {
     const row = (profile.projects || [])[info.row];
@@ -5416,7 +5555,8 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     dropRepeatedEntries(0);
     candidates = candidates.map((question) => {
       const field = fields.find((f) => f.id === question.id);
-      return field?.savedEntries && !repeats.has(field.id) ? { ...question, saved: field.savedEntries } : question;
+      const rep = field ? repeats.get(field.id) : null;
+      return field?.savedEntries && (!rep || rep.pick === "certificate") ? { ...question, saved: field.savedEntries } : question;
     });
     const tooLong = new Set();
     // Saved text longer than the box allows (自我评价 496 字 into 300) is cut back
@@ -5603,7 +5743,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       : repeatsSaved.has(field.id) && !field.hasValue && !filledSet.has(field.id)
       ? { label: displayLabel(field), id: field.id, state: `上面已保存过「${repeatsSaved.get(field.id).slice(0, 30)}」，这一组没重复填`, source: "prefilled" }
       : { ...fillDetail(field, pairs.find((p) => p.id === field.id), filledSet, failedSet, reasons), id: field.id, ...(allSavedOnPage(field) ? { state: "这类经历已全部保存在页面上，这一组不用再填", source: "prefilled" } : {}) });
-    const previous = options.accumulated || { filled: 0, uploaded: 0, details: [], shortened: [] };
+    const previous = options.accumulated || { filled: 0, uploaded: 0, dynamicFilled: 0, aiFilled: 0, details: [], shortened: [] };
     const earlier = new Map(previous.details.map((d) => [d.key, d]));
     const merged = new Map(earlier);
     let priorFillsOnPage = 0;
@@ -5773,7 +5913,16 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     // 逐段自动保存：一段填干净了就替你点它自己的「保存」，再接着加下一段。
     // 保存后页面上认不出多了一段（`saveGuard`）就停，不会把同一段存两遍。
     const maxRounds = options.saveBlocks ? 24 : 12;
-    const accumulated = { filled: previous.filled + filled.length, uploaded: previous.uploaded + uploadedResumeCount + uploadedAttachmentCount, details: allDetails, shortened: [...(previous.shortened || []), ...shortened] };
+    const roundAiFilled = pairs.filter((p) => p.source === "ai" && filledSet.has(p.id)).length;
+    const roundDynamicFilled = onlyKeys ? filled.length : 0;
+    const accumulated = {
+      filled: previous.filled + filled.length,
+      uploaded: previous.uploaded + uploadedResumeCount + uploadedAttachmentCount,
+      dynamicFilled: (previous.dynamicFilled || 0) + roundDynamicFilled,
+      aiFilled: (previous.aiFilled || 0) + roundAiFilled,
+      details: allDetails,
+      shortened: [...(previous.shortened || []), ...shortened],
+    };
     const shownOf = (group) => missingRepeatCounts(profile, rowIndexes, true).find((row) => row.group === group)?.shown || 0;
     const progressOf = (group) => shownOf(group) + (cardsOnPage.get(group)?.size || 0);
     const saveGuard = options.saveGuard || {};
@@ -5875,7 +6024,25 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     parts.push("你手填的内容：网申资料里还空着的会直接记进去（可撤销），其余的先放进待核对；提交前请核对所有填入内容");
 
     assertActive();
-    const summary = { filled: previous.filled + filled.length, manual: allDetails.filter((d) => d.source === "manual").length, deliberate: allDetails.filter((d) => d.source === "manual" && d.deliberate).length, preserved: Math.max(0, alreadyFilled - priorFillsOnPage) + skipped.length, excluded: allDetails.filter((d) => d.source === "excluded").length, uploaded: previous.uploaded + uploadedResumeCount + uploadedAttachmentCount, uploadedAttachments: uploadedAttachmentLabels, ...(healedCount > 0 ? { healed: healedCount } : {}) };
+    const totalFillable = allDetails.filter((d) => d.source !== "excluded").length;
+    const unfilledRequiredIds = fields.filter((f) => f.required && !f.hasValue && !filledSet.has(f.id) && !excluded.has(f.id)).map((f) => f.id);
+    const unfilledIds = allDetails.filter((d) => d.source === "manual" && !d.deliberate && d.id).map((d) => d.id);
+    const summary = {
+      filled: previous.filled + filled.length,
+      totalFillable,
+      manual: allDetails.filter((d) => d.source === "manual").length,
+      deliberate: allDetails.filter((d) => d.source === "manual" && d.deliberate).length,
+      preserved: Math.max(0, alreadyFilled - priorFillsOnPage) + skipped.length,
+      excluded: allDetails.filter((d) => d.source === "excluded").length,
+      uploaded: previous.uploaded + uploadedResumeCount + uploadedAttachmentCount,
+      uploadedAttachments: uploadedAttachmentLabels,
+      ...(accumulated.dynamicFilled > 0 ? { dynamicFilled: accumulated.dynamicFilled } : {}),
+      ...(accumulated.aiFilled > 0 ? { aiFilled: accumulated.aiFilled } : {}),
+      ...(added.length > 0 ? { addedBlocks: added.length } : {}),
+      ...(unfilledRequiredIds.length > 0 ? { unfilledRequiredIds } : {}),
+      ...(unfilledIds.length > 0 ? { unfilledIds } : {}),
+      ...(healedCount > 0 ? { healed: healedCount } : {}),
+    };
     if (round) parts.unshift(`本次累计填入 ${summary.filled} 个字段、上传 ${summary.uploaded} 个附件；以下为最后一轮说明`);
     const openedSection = options.openedSection;
     // What needs the applicant's next step, shown on the result bar itself (the
@@ -5901,19 +6068,37 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       for (const label of carried.expandable || []) if (!expandable.includes(label)) expandable.push(label);
       parts.splice(1, 0, ...(carried.parts || []).filter((part) => !parts.includes(part)));
     }
-    // 选了一项网页才长出来的框（英语水平选「大学英语六级」才出「六级成绩」）：再填一轮，只填这些新框。
-    // 这一轮要说的话（还少哪类栏目等）带到下一轮一起显示。
-    if (!options.region && !onlyKeys && filled.length && round < maxRounds && adapter.stillOnPage(initialUrl)) {
-      const known = new Set(fields.map((field) => field.mappingKey));
+    // 多轮动态联动自动补填（Multi-Pass Auto-Reconcile，最多 3 轮，严格防死循环）：
+    // 填完“是否有实习经历=是” / “最高学历=硕士” / 英语水平=六级等字段后，等待异步 DOM 稳定，
+    // 自动复扫并仅对本轮新露出的空字段进行补填，支持多层级联联动。
+    const reconcilePass = options.reconcilePass || 0;
+    const seenKeys = new Set(options.seenKeys || []);
+    for (const field of fields) if (field.mappingKey) seenKeys.add(field.mappingKey);
+    if (!options.region && filled.length && reconcilePass < 3 && round < maxRounds && adapter.stillOnPage(initialUrl)) {
+      await new Promise((r) => setTimeout(r, 260));
+      assertActive();
       const fresh = new Set();
       for (const frame of await adapter.frames()) {
         const now = await adapter.run(frame, scanPageFields, ["r-", true]).catch(() => []);
-        // New = a box no scan has marked yet, under a name not seen before (a renamed heading alone is not new).
-        for (const field of now || []) if (field.mappingKey && !field.resultKey && !known.has(field.mappingKey) && !field.hasValue && !field.userEdited) fresh.add(field.mappingKey);
+        // New = a box no scan has marked yet, under a key not seen in prior passes, and still empty.
+        for (const field of now || []) {
+          if (field.mappingKey && !field.resultKey && !seenKeys.has(field.mappingKey) && !field.hasValue && !field.userEdited) {
+            fresh.add(field.mappingKey);
+          }
+        }
       }
       if (fresh.size) {
-        adapter.status({ phase: "scanning", message: `选好的选项让网页多出 ${fresh.size} 个框，接着填…` });
-        return runAutofillCore(adapter, resumeVersionId, { ...options, round: round + 1, onlyKeys: [...fresh], added, accumulated, carried: { parts: parts.slice(0, -1), notes, expandable } });
+        adapter.status({ phase: "scanning", message: `选好的选项让网页多出 ${fresh.size} 个联动字段，第 ${reconcilePass + 1} 轮自动补填…` });
+        return runAutofillCore(adapter, resumeVersionId, {
+          ...options,
+          round: round + 1,
+          reconcilePass: reconcilePass + 1,
+          seenKeys: [...seenKeys],
+          onlyKeys: [...fresh],
+          added,
+          accumulated,
+          carried: { parts: parts.slice(0, -1), notes, expandable },
+        });
       }
     }
     summary.notes = notes;
@@ -6145,6 +6330,53 @@ function focusFormField(id) {
   return true;
 }
 
+// Highlights all remaining unfilled fields in red and scrolls/focuses the primary target.
+function highlightUnfilledFields(ids, focusId) {
+  const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
+  if (!list.length) return { highlighted: 0, focused: false };
+  const roots = [document];
+  for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
+  const findTarget = (id) => {
+    const selector = '[data-cp-fill-id="' + CSS.escape(id) + '"], [data-cp-fill-id^="' + CSS.escape(id) + ':"]';
+    for (const root of roots) {
+      const el = root.querySelector(selector);
+      if (el) return el;
+    }
+    return null;
+  };
+  let highlighted = 0;
+  let focused = false;
+  const primaryId = focusId || list[0];
+  for (const id of list) {
+    const el = findTarget(id);
+    if (!el) continue;
+    highlighted++;
+    const target = el.type === "radio" && el.closest("label") ? el.closest("label") : el;
+    if (target.__cpUnfilledTimer) clearTimeout(target.__cpUnfilledTimer);
+    if (target.__cpPrevOutline === undefined) {
+      target.__cpPrevOutline = target.style.getPropertyValue("outline");
+      target.__cpPrevOutlinePriority = target.style.getPropertyPriority("outline");
+    }
+    const isPrimary = id === primaryId;
+    target.style.setProperty("outline", isPrimary ? "3px solid #ef4444" : "2px solid #f87171", "important");
+    target.style.setProperty("outline-offset", "2px", "important");
+    if (isPrimary) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (typeof el.focus === "function") el.focus({ preventScroll: true });
+      focused = true;
+    }
+    target.__cpUnfilledTimer = setTimeout(() => {
+      target.__cpUnfilledTimer = null;
+      if (target.__cpPrevOutline) target.style.setProperty("outline", target.__cpPrevOutline, target.__cpPrevOutlinePriority || "");
+      else target.style.removeProperty("outline");
+      target.style.removeProperty("outline-offset");
+      delete target.__cpPrevOutline;
+      delete target.__cpPrevOutlinePriority;
+    }, 5000);
+  }
+  return { highlighted, focused };
+}
+
 function validatePageFields() {
   const issues = [];
   const roots = [document];
@@ -6364,7 +6596,7 @@ module.exports = {
   pickPageRegion,
   isThirdPartyField, displayLabel, basicRuleMatches, normalizePhone, englishValue, matchPhoneChoice,
   classifyRepeatBlocks, savedRecordsOnPage, repeatsSavedEntry, previewRecordBlocks, formSkeleton, rowsForGroup, recordReference, awardFieldKind,
-  profileChoices, applyAutofillPlan, validatePageFields, suggestValidationRepair, focusFormField, collectApplicationFields, readCurrentApplicationFields, readFormAnswers, watchApplicationFields,
+  profileChoices, applyAutofillPlan, validatePageFields, suggestValidationRepair, focusFormField, highlightUnfilledFields, collectApplicationFields, readCurrentApplicationFields, readFormAnswers, watchApplicationFields,
   AUTOFILL_MODULES,
   socialValues,
   fillDetail,

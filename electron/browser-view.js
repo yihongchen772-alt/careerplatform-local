@@ -72,7 +72,7 @@ const {
   sectionGroup,
   sectionOrdinal,
   snapshotFormStructure,
-  applyAutofillPlan, focusFormField, collectApplicationFields, readCurrentApplicationFields, validatePageFields,
+  applyAutofillPlan, focusFormField, highlightUnfilledFields, collectApplicationFields, readCurrentApplicationFields, validatePageFields,
   trackUserEdits,
   insertIntoLastField, lastFieldFocusAt, pickPageRegion, iframeOffsets,
   runAutofillCore,
@@ -2450,12 +2450,12 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
   }
 
   // `options.expandBlocks`: when the profile has more 教育/实习/项目 rows than
-  // the page shows, press the page's own 添加 button and fill again (see
-  // runAutofillCore). `options.variantId`: 网申资料方案.
+  // the page shows, silently press the page's own 添加 button and fill again (default on).
   handle("browser:autofill", async (_e, resumeVersionId, options) => {
     const tab = activeTab();
     if (!tab) return null;
-    return runAutofillOnTab(tab, resumeVersionId, options);
+    const normalizedOptions = { ...(options || {}), expandBlocks: options?.expandBlocks !== false };
+    return runAutofillOnTab(tab, resumeVersionId, normalizedOptions);
   });
 
   handle("browser:undo-autofill", async () => {
@@ -2478,6 +2478,20 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
   handle("browser:focus-field", async (_e, id) => {
     const tab = activeTab(); if (!tab || typeof id !== "string") return;
     for (const frame of allFrames(tab.view.webContents)) if (await frame.executeJavaScript(`(${focusFormField.toString()})(${JSON.stringify(id)})`).catch(() => false)) break;
+  });
+  handle("browser:locate-unfilled", async (_e, ids, focusId) => {
+    const tab = activeTab();
+    if (!tab || !Array.isArray(ids) || !ids.length) return { highlighted: 0, focused: false };
+    let highlighted = 0;
+    let focused = false;
+    for (const frame of allFrames(tab.view.webContents)) {
+      const res = await frame.executeJavaScript(`(${highlightUnfilledFields.toString()})(${JSON.stringify(ids)}, ${JSON.stringify(focusId || "")})`).catch(() => null);
+      if (res) {
+        highlighted += res.highlighted || 0;
+        if (res.focused) focused = true;
+      }
+    }
+    return { highlighted, focused };
   });
   // 资料卡: the value goes into the box last clicked into on the page, in whichever frame that was.
   handle("browser:insert-profile-value", async (_e, value) => {

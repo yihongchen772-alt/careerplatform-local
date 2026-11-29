@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   stop: () => ipcRenderer.invoke("browser:stop"),
   setBounds: (rect) => ipcRenderer.invoke("browser:set-bounds", rect),
   focusField: (id) => ipcRenderer.invoke("browser:focus-field", id),
+  locateUnfilled: (ids, focusId) => ipcRenderer.invoke("browser:locate-unfilled", ids, focusId),
   insertProfileValue: (value) => ipcRenderer.invoke("browser:insert-profile-value", value),
   pickRegion: () => ipcRenderer.invoke("browser:pick-region"),
   applicationSnapshot: (options) => ipcRenderer.invoke("browser:application-snapshot", options),

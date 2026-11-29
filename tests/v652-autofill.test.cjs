@@ -63,7 +63,7 @@ test("a choice that reveals more boxes gets a second round, only for those boxes
   const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "../electron/autofill-core.js"), "utf8");
   assert.match(source, /onlyKeys: \[\.\.\.fresh\]/);
   assert.match(source, /if \(onlyKeys && outside\.has\(field\.id\)\) return;/, "earlier rounds' results for other boxes stay");
-  assert.match(source, /!options\.region && !onlyKeys && filled\.length && round < maxRounds/, "never from a follow-up round itself");
+  assert.match(source, /!options\.region && filled\.length && reconcilePass < 3 && round < maxRounds/, "bounded multi-pass reconcile prevents infinite loops");
 });
 
 test("old Ant Design calendars are filled, and two of them in a row are one span", () => {

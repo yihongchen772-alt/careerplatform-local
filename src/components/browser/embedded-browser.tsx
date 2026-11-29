@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ClipboardCheck, Download, Pause, Play, RefreshCw, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
+import { ArrowLeft, Bot, ClipboardCheck, Crosshair, Download, Pause, Play, RefreshCw, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { AiProgress } from "@/components/ui/ai-progress";
@@ -550,11 +550,36 @@ export function EmbeddedBrowser({
     setPanelOverride(false);
     writePreference("careerplatform.browser.sidePanel", "0");
   }
+  const unfilledCursorRef = useRef(0);
   // 小欧 in the side panel (like Gemini in Chrome): one panel at a time.
   function openAgent(text?: string) {
     setPanelOverride(false);
     setAgentOpen(true);
     if (text) setAgentAsk(text);
+  }
+  const unfilledTargetIds = useMemo(() => {
+    const req = status?.summary?.unfilledRequiredIds || [];
+    if (req.length) return req;
+    return status?.summary?.unfilledIds || [];
+  }, [status]);
+  const handleLocateUnfilled = useCallback(async () => {
+    if (!bridge || !unfilledTargetIds.length) return;
+    const idx = unfilledCursorRef.current % unfilledTargetIds.length;
+    unfilledCursorRef.current = idx + 1;
+    const focusId = unfilledTargetIds[idx];
+    if (bridge.locateUnfilled) {
+      await bridge.locateUnfilled(unfilledTargetIds, focusId).catch(() => {});
+    } else {
+      await bridge.focusField(focusId).catch(() => {});
+    }
+  }, [bridge, unfilledTargetIds]);
+  function handleAskXiaoouFillRemaining() {
+    const manualItems = (status?.details || []).filter((d) => d.source === "manual" && !/身份证|敏感|他人信息|隐私|同意|协议|需本人/.test(d.state || ""));
+    const labels = manualItems.slice(0, 12).map((d) => d.label).filter(Boolean);
+    const prompt = labels.length
+      ? `请帮我把当前网申页剩下的未填项补齐（尤其是：${labels.join("、")}）。请严格只根据我的真实简历与网申资料填写，不要编造不存在的信息；有可选项的请严格匹配页面选项，生成「填进这一栏」卡片让我一键填入本页。`
+      : "请查看当前网申页剩余的未填项和校验报错，严格基于我的真实简历与网申资料生成「填进这一栏」卡片，帮我一键补齐剩余内容（没有依据的字段直接说明留给我手填，不要编造）。";
+    openAgent(prompt);
   }
   function setAutoFillEveryPage(next: boolean) {
     setAutoFillOverride(next);
@@ -1873,8 +1898,10 @@ export function EmbeddedBrowser({
             icon={status.phase === "error" ? <TriangleAlert /> : status.summary?.manual ? <ListChecks /> : <Check />}
             onClose={dismissStatus}
             closeLabel="收起填写结果"
-            actions={status.details?.length || status.summary?.excluded || status.summary?.expandable?.length || (status.phase === "done" && (status.summary?.filled ?? 0) > 0) ? <>
+            actions={status.details?.length || status.summary?.excluded || status.summary?.expandable?.length || unfilledTargetIds.length > 0 || (status.phase === "done" && (status.summary?.filled ?? 0) > 0) ? <>
               {!!status.summary?.expandable?.length && <Button size="xs" onClick={() => handleAutofill({ expandBlocks: true })} disabled={busy} title={`点页面上的「添加」补出${status.summary.expandable.join("、")}，再接着填（只这一次，不改「自动补齐栏目」设置）`}>补齐栏目再填</Button>}
+              {unfilledTargetIds.length > 0 && <Button size="xs" variant="outline" onClick={() => void handleLocateUnfilled()} disabled={busy} title="高亮红框并滚动聚焦到下一个未填项"><Crosshair />定位未填项（{unfilledTargetIds.length}）</Button>}
+              {status.phase === "done" && ((status.summary?.manual ?? 0) > (status.summary?.deliberate ?? 0) || (status.summary?.preflight?.validationErrors ?? 0) > 0) && <Button size="xs" onClick={handleAskXiaoouFillRemaining} disabled={busy} title="让小欧结合简历与页面剩余字段直接生成可一键填入的精准答案"><Bot />让小欧帮填剩余项</Button>}
               {!!status.summary?.excluded && <Button size="xs" onClick={() => { setFillModules([...ALL_FILL_MODULES]); handleAutofill({ modules: [...ALL_FILL_MODULES] }); }} disabled={busy}>全部模块再填一次</Button>}
               {status.phase === "done" && (status.summary?.filled ?? 0) > 0 && <Button size="xs" variant="ghost" onClick={() => void handleUndoAutofill()} disabled={busy} title="撤回刚自动填写的字段，保留你手填的内容"><Undo2 />撤销刚填</Button>}
               {!!status.details?.length && <Button size="xs" variant="outline" onClick={() => openPanel("result")}>{status.summary?.manual ? "查看待手填" : "查看结果"}</Button>}
@@ -1882,7 +1909,7 @@ export function EmbeddedBrowser({
           >
             <span title={status.message}>
               {status.summary
-                ? `已填 ${status.summary.filled} 项 · 保留原有 ${status.summary.preserved} 项 · 待手填 ${status.summary.manual} 项${status.summary.deliberate ? `（含 ${status.summary.deliberate} 项身份证/他人信息，故意不填）` : ""}${status.summary.excluded ? ` · 范围外 ${status.summary.excluded} 项` : ""}${status.summary.uploaded ? ` · 已上传 ${status.summary.uploaded} 份文件${status.summary.uploadedAttachments?.length ? `（含${status.summary.uploadedAttachments.join("、")}）` : ""}` : ""}。提交前请核对网页上的紫色框。`
+                ? `已填 ${status.summary.filled}${status.summary.totalFillable ? ` / ${status.summary.totalFillable}` : ""} 项${status.summary.addedBlocks ? ` · 自动添段 +${status.summary.addedBlocks}` : ""}${status.summary.dynamicFilled ? ` · 动态补填 +${status.summary.dynamicFilled}` : ""}${status.summary.aiFilled ? ` · AI 兜底 +${status.summary.aiFilled}` : ""}${status.summary.preserved ? ` · 保留原有 ${status.summary.preserved} 项` : ""}${status.summary.manual ? ` · 待手填 ${status.summary.manual} 项${status.summary.deliberate ? `（含 ${status.summary.deliberate} 项身份证/他人信息，故意不填）` : ""}` : " · 全部填满！"}${status.summary.excluded ? ` · 范围外 ${status.summary.excluded} 项` : ""}${status.summary.uploaded ? ` · 已上传 ${status.summary.uploaded} 份文件${status.summary.uploadedAttachments?.length ? `（含${status.summary.uploadedAttachments.join("、")}）` : ""}` : ""}。提交前请核对网页上的紫色框。`
                 : status.message}
             </span>
             {/* The steps left to the applicant used to sit only in the hover title. */}

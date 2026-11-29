@@ -116,7 +116,15 @@ export type DesktopBridgeAutofillStatus = {
   message: string;
   plan?: FillPlan;
   summary?: {
-    filled: number; manual: number; /** Of `manual`: 身份证 / 家庭成员 etc. left on purpose. */ deliberate?: number; preserved: number; excluded: number; uploaded: number;
+    filled: number;
+    totalFillable?: number;
+    manual: number; /** Of `manual`: 身份证 / 家庭成员 etc. left on purpose. */ deliberate?: number; preserved: number; excluded: number; uploaded: number;
+    dynamicFilled?: number;
+    aiFilled?: number;
+    addedBlocks?: number;
+    unfilledRequiredIds?: string[];
+    unfilledIds?: string[];
+    healed?: number;
     uploadedAttachments?: string[];
     /** What needs a next step from the applicant (保存 an opened section, a cut-short text, a value the page had differently). */
     notes?: string[];
@@ -173,6 +181,7 @@ export type DesktopBridge = {
   stop(): Promise<void>;
   setBounds(rect: DesktopBridgeRect | null): Promise<void>;
   focusField(id: string): Promise<void>;
+  locateUnfilled?(ids: string[], focusId?: string): Promise<{ highlighted: number; focused: boolean }>;
   /** 资料卡: into the box last clicked into on the page. */
   insertProfileValue(value: string): Promise<{ ok: boolean; label?: string; reason?: string }>;
   /** 框选填写: the box dragged over the page, or null when cancelled. */
