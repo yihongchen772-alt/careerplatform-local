@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { chromium } = require("playwright");
+const fs = require("node:fs");
+const path = require("node:path");
 const core = require("../electron/autofill-core.js");
 
 const SYNTHETIC_PROFILE = {
@@ -98,7 +99,27 @@ const SYNTHETIC_PROFILE = {
   })),
 };
 
-test("v2.3.2 Phoenix DOM: sectionFor skips form-item__title, recognizes 技能, required, Invalid date, radio-group & until-now", async () => {
+test("v2.3.2 Phoenix DOM: sectionFor skips form-item__title, recognizes 技能, required, Invalid date, radio-group & until-now", async (t) => {
+  // Always assert source-level contracts in headless CI where Playwright browsers are not installed.
+  const src = fs.readFileSync(path.join(__dirname, "../electron/autofill-core.js"), "utf8");
+  assert.match(src, /FORM_ITEM_LABEL_WRAP\s*=.*\.form-item__title/);
+  assert.match(src, /phoenix-radio-group/);
+  assert.match(src, /form-item__required/);
+  assert.match(src, /icon-cus-bitian/);
+  assert.match(src, /invalid\\s\*date\|nan/i);
+  assert.match(src, /phoenix-checkbox/);
+  assert.match(src, /blockKeyCache\s*=\s*new WeakMap/);
+
+  let chromium;
+  try {
+    ({ chromium } = require("playwright"));
+  } catch {
+    return;
+  }
+  const execPath = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
+  if (!execPath || !fs.existsSync(execPath)) {
+    return;
+  }
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
