@@ -318,7 +318,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   // their own inputs are skipped so row two never inherits row one's heading.
   // 家庭成员 / 紧急联系人 headings matter as much: those fields are about
   // someone else and must never receive the applicant's own details.
-  const SECTION_HEADING = /基本信息|个人信息|联系方式|求职意向|开放题|问答|补充信息|其他信息|其它信息|附加信息|自我评价|教育|学习经历|本科|硕士|研究生|博士|大专|专科|实习|工作经历|工作经验|专业经验|实践经历|社会实践|项目|获奖|荣誉|奖项|奖励|校园活动|校园经历|校内经历|在校经历|任职经历|组织经历|校内任职|校内实践|在校实践|学生会|社团经历|社团活动|学生工作|学生干部|语言能力|外语能力|专业技能|技能特长|资格证书|证书情况|获得证书|职业证书|技能证书|培训经历|论文|专著|出版物|学术成果|专利|作品集|作品展示|家庭成员|家庭情况|家庭信息|家庭关系|家庭主要成员|主要家庭成员|紧急联系人|联系人信息|推荐人|证明人|社会关系|亲属|第\s*[一二三四五六七八九十\d]+\s*段|(?<![\u4e00-\u9fa5/／])证书(?![\u4e00-\u9fa5])|personal information|contact information|questions|education|academic|internship|employment|work experience|project|award|honou?r|emergency contact|family members?|family information|referees?|references/i;
+  const SECTION_HEADING = /基本信息|个人信息|联系方式|求职意向|开放题|问答|补充信息|其他信息|其它信息|附加信息|自我评价|教育|学习经历|本科|硕士|研究生|博士|大专|专科|实习|工作经历|工作经验|专业经验|实践经历|社会实践|项目|获奖|荣誉|奖项|奖励|校园活动|校园经历|校内经历|在校经历|任职经历|组织经历|校内任职|校内实践|在校实践|学生会|社团经历|社团活动|学生工作|学生干部|语言能力|外语能力|专业技能|技能特长|资格证书|证书情况|获得证书|职业证书|技能证书|培训经历|论文|专著|出版物|学术成果|专利|作品集|作品展示|家庭成员|家庭情况|家庭信息|家庭关系|家庭主要成员|主要家庭成员|紧急联系人|联系人信息|推荐人|证明人|社会关系|亲属|第\s*[一二三四五六七八九十\d]+\s*段|(?<![\u4e00-\u9fa5/／])(?:证书|技能)(?![\u4e00-\u9fa5])|personal information|contact information|questions|education|academic|internship|employment|work experience|project|award|honou?r|emergency contact|family members?|family information|referees?|references/i;
   // A header row holding the title, a one-line description and an 「添加」
   // link reads too long as a whole; its title element is the heading.
   // "项目职务" / "单位名称" beside its box is the box's caption, not a module title.
@@ -373,6 +373,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     }
     return [];
   }
+  const FORM_ITEM_LABEL_WRAP = ".form-item__title, .ant-form-item-label, .atsx-form-item-label, .el-form-item__label, .semi-form-field-label, .arco-form-item-label-col, .t-form__label, .ud__form-item-label";
   function sectionFor(el) {
     let node = el;
     let depth = 0;
@@ -384,7 +385,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
       // Sibling field rows don't count toward the hop budget: a heading can
       // sit above eight form items in the same block.
       while (sibling && textHops < 4 && scanned < 40) {
-        if (!sibling.matches("input, select, textarea, button, label") && !sibling.querySelector("input, select, textarea")) {
+        if (!sibling.matches("input, select, textarea, button, label") && !sibling.matches(FORM_ITEM_LABEL_WRAP) && !sibling.querySelector("input, select, textarea")) {
           const text = clean(sibling.textContent);
           if (isHeadingText(text)) return text;
           const title = headerTitle(sibling, text);
@@ -448,7 +449,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   // What a component-library dropdown currently shows. Element Plus 2.x puts
   // the chosen label in its (no longer transparent) placeholder; Element UI
   // and cascaders in a read-only input; a plain listbox button in its text.
-  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b/i;
+  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b|^(?:invalid\s*date|nan)$/i;
   function ownText(node) {
     if (typeof node.cloneNode !== "function") return "";
     const copy = node.cloneNode(true);
@@ -559,13 +560,18 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     results.push({ id, tag: "custom-select", type: "", label: labelFor(el) || labelFor(box), placeholder: clean(el.getAttribute("placeholder")), name: el.getAttribute("name") || box.id || "", section: sectionFor(box), hasValue: !!selectedText(box), generic: true, datePart: DATE_PART_WORD[clean(el.getAttribute("placeholder"))] });
   });
 
-  // ARIA radio groups drawn without native inputs (role=radio divs).
-  queryAll("[role='radiogroup']").forEach((group) => {
+  // ARIA radio groups & 北森 Phoenix radio groups drawn without native inputs.
+  queryAll("[role='radiogroup'], .phoenix-radio-group").forEach((group) => {
     if (group.querySelector('input[type="radio"]') || !isVisible(group)) return;
-    const choices = Array.from(group.querySelectorAll("[role='radio']")).filter(isVisible);
+    const isPhoenix = group.classList.contains("phoenix-radio-group");
+    const choices = Array.from(group.querySelectorAll(isPhoenix ? ".phoenix-radio" : "[role='radio']")).filter(isVisible);
     if (choices.length < 2) return;
+    const isChecked = (choice) => isPhoenix
+      ? (choice.classList.contains("phoenix-radio--checked") || !!choice.querySelector(".phoenix-radio__circle--checked, .phoenix-radio__dot--checked"))
+      : choice.getAttribute("aria-checked") === "true";
+    const choiceText = (choice) => clean((isPhoenix ? choice.querySelector(".phoenix-radio__radio-text") || choice : choice).textContent);
     const id = assignId(group, "g");
-    results.push({ id, tag: "radio", type: "radio", label: labelFor(group) || labelFromSiblingRow(group), placeholder: "", name: group.getAttribute("name") || group.id || "", section: sectionFor(group), options: choices.map((choice) => clean(choice.textContent)), hasValue: choices.some((choice) => choice.getAttribute("aria-checked") === "true") });
+    results.push({ id, tag: "radio", type: "radio", label: labelFor(group) || labelFromSiblingRow(group), placeholder: "", name: group.getAttribute("name") || group.id || "", section: sectionFor(group), options: choices.map(choiceText), hasValue: choices.some(isChecked) });
   });
 
   // Rich-text boxes (Quill, wangEditor, CKEditor…) for 自我评价 and essays.
@@ -679,14 +685,14 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   const groupFor = (field) => {
     const section = field.section || "";
     const text = section || field.label || "";
-    return /校园经历|校内经历|在校经历|学生工作|学生干部|学生职务|社团|校内任职|校内职务|在校任职|在校职务|任职经历|学生会/.test(text) ? "campus" : /获奖|荣誉|奖项|奖励|award|honou?r/i.test(text) ? "award" : /(?<!语言|外语)技能(?!证书)|专业特长|(?:^|\W)skills?(?:\W|$)/i.test(text) && !/语言|外语|language/i.test(text) ? "skill" : /项目|project/i.test(text) ? "project" : /实习|工作经历|工作经验|实践经历|internship|employment|work experience/i.test(text) ? "experience" : /教育|学习经历|本科|硕士|博士|大专|学校|education|academic/i.test(text) ? "education" : /语言(?:能力|成绩|水平|证书|技能|考试)|外语(?:能力|水平|成绩|证书|技能|考试)|英语(?:能力|水平|成绩|考试)(?:情况)?$|^(?:外语|语言)$|language(?:s|\s*skills?|\s*proficiency|\s*tests?)?$/i.test(text) ? "language" : null;
+    return /校园经历|校内经历|在校经历|学生工作|学生干部|学生职务|社团|校内(?:任职|职务|实践)|在校(?:任职|职务|实践)|任职经历|组织经历|学生会|校园活动/.test(text) ? "campus" : /获奖|荣誉|奖项|奖励|award|honou?r/i.test(text) ? "award" : /(?<!语言|外语)技能(?!证书)|专业特长|(?:^|\W)skills?(?:\W|$)/i.test(text) && !/语言|外语|language/i.test(text) ? "skill" : /项目|project/i.test(text) ? "project" : /实习|工作经历|工作经验|实践经历|internship|employment|work experience/i.test(text) ? "experience" : /教育|学习经历|本科|硕士|博士|大专|学校|education|academic/i.test(text) ? "education" : /语言(?:能力|成绩|水平|证书|技能|考试)|外语(?:能力|水平|成绩|证书|技能|考试)|英语(?:能力|水平|成绩|考试)(?:情况)?$|^(?:外语|语言)$|language(?:s|\s*skills?|\s*proficiency|\s*tests?)?$/i.test(text) ? "language" : null;
   };
   const isAnchor = (field, group) => {
     const text = field.label || field.placeholder || "";
     return group === "project" ? /^(?:项目)?(?:名称|名)|project[ _-]*(?:name|title)|^name$/i.test(text)
       : group === "experience" ? /公司|单位|企业|机构|company|employer/i.test(text) && !/描述|介绍|职责|行业|性质|规模|类型|地址|城市|电话|部门/.test(text)
-      : group === "award" ? /(?:奖项|获奖|荣誉|奖励)名称|^(?:名称|奖项|荣誉|奖励|name)$|^(?:获奖项目?|所获奖项|获得奖项)$|award[ _-]*(?:name|title)/i.test(text)
-      : group === "campus" ? (/组织|社团|团体|协会|学生会|^(?:名称|单位)$/.test(text) || /^实践(?:名称|项目|单位)$/.test(text)) && !/职务|级别|描述/.test(text)
+      : group === "award" ? /(?:奖项|获奖|荣誉|奖励|竞赛)名称|^(?:名称|奖项|荣誉|奖励|name)$|^(?:获奖项目?|所获奖项|获得奖项)$|award[ _-]*(?:name|title)/i.test(text)
+      : group === "campus" ? (/组织|社团|团体|协会|学生会|^(?:名称|单位)$/.test(text) || /^实践(?:名称|项目|单位)$/.test(text)) && !/职务|级别|层级|描述/.test(text)
       : group === "skill" ? /技能(?:名称|名)|^技能$|^名称$|skill/i.test(text) && !/程度|类别|类型|等级|水平|描述|level|category/i.test(text)
       : group === "language" ? /考试|证书|exam|test|certificat/i.test(text) && !/分数|成绩|时间|日期|score|date/i.test(text)
       : /学校|院校|school|university/i.test(text) && !/城市|性质|排名/.test(text);
@@ -702,6 +708,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     }
     return candidate;
   };
+  const blockKeyCache = new WeakMap();
   if (!lightweight) for (const field of results) {
     const group = groupFor(field), el = nodes.get(field.id);
     if (!group || !el) continue;
@@ -711,11 +718,14 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     // Meeting another module's field ends the climb anyway.
     let candidate = findGroupCandidate(el, group, isAnchor);
     if (!candidate && group === "campus") {
-      candidate = findGroupCandidate(el, group, (item) => /^(?:在校|校内)?职务(?:名称)?$/.test(item.label || item.placeholder || ""));
+      candidate = findGroupCandidate(el, group, (item) => /^(?:在校|校内|担任)?职务(?:名称)?$/.test(item.label || item.placeholder || ""));
+    }
+    if (!candidate && group === "award") {
+      candidate = findGroupCandidate(el, group, (item) => /^(?:获奖|奖项|荣誉)?描述$/.test(item.label || item.placeholder || ""));
     }
     if (candidate) {
-      let key = candidate.getAttribute("data-cp-block-key");
-      if (!key) { key = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2); if (!readOnly) candidate.setAttribute("data-cp-block-key", key); }
+      let key = candidate.getAttribute("data-cp-block-key") || blockKeyCache.get(candidate);
+      if (!key) { key = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2); blockKeyCache.set(candidate, key); if (!readOnly) candidate.setAttribute("data-cp-block-key", key); }
       field.blockKey = group + ":" + key;
     }
   }
@@ -724,7 +734,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     const el = nodes.get(field.id);
     if (el) {
       const members = radioMembers.get(field.id);
-      field.required = !!field.required || !!el.required || el.getAttribute("aria-required") === "true" || !!el.closest(".ant-form-item-required, .is-required") || !!el.closest(".ant-form-item")?.querySelector(".ant-form-item-required");
+      field.required = !!field.required || !!el.required || el.getAttribute("aria-required") === "true" || !!el.closest(".ant-form-item-required, .atsx-form-item-required, .is-required") || !!el.closest(".form-item, .ant-form-item, .atsx-form-item, .el-form-item")?.querySelector(".ant-form-item-required, .atsx-form-item-required, .form-item__required, .icon-cus-bitian");
       field.maxLength = el.maxLength > 0 ? el.maxLength : null;
       field.pattern = el.getAttribute("pattern") || "";
       // 「时间 [日历] 至 [日历]」：两个老版 Ant Design / atsx 日历并排是一段时间；「至」后那个用这一行的标签。
@@ -749,11 +759,15 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
         }
       }
       field.min = el.getAttribute("min"); field.max = el.getAttribute("max");
-      const checkedAria = field.tag === "radio" && !members ? Array.from(el.querySelectorAll("[role='radio']")).find((choice) => choice.getAttribute("aria-checked") === "true") : null;
+      const checkedAria = field.tag === "radio" && !members
+        ? (el.classList?.contains("phoenix-radio-group")
+          ? Array.from(el.querySelectorAll(".phoenix-radio")).find((choice) => choice.classList.contains("phoenix-radio--checked") || !!choice.querySelector(".phoenix-radio__circle--checked, .phoenix-radio__dot--checked"))
+          : Array.from(el.querySelectorAll("[role='radio']")).find((choice) => choice.getAttribute("aria-checked") === "true"))
+        : null;
       field.currentValue = field.hasValue ? (field.tag === "select" ? clean(el.options[el.selectedIndex]?.textContent)
         : field.tag === "custom-select" ? selectedText(el)
         : field.tag === "richtext" ? clean(el.innerText)
-        : field.tag === "radio" ? (members ? optionLabel(members.find((item) => item.checked) || members[0]) : clean(checkedAria?.textContent))
+        : field.tag === "radio" ? (members ? optionLabel(members.find((item) => item.checked) || members[0]) : clean((checkedAria?.querySelector?.(".phoenix-radio__radio-text") || checkedAria)?.textContent))
         : String(el.value || "").trim()).slice(0, 20000) : "";
       field.userEdited = members ? members.some((item) => item.getAttribute("data-cp-user-edited") === "1") : el.getAttribute("data-cp-user-edited") === "1" || !!el.querySelector('[data-cp-user-edited="1"]');
       field.portal = portal?.name || "通用表单";
@@ -1121,12 +1135,13 @@ async function fillFields(pairs, taskId) {
     let scope = el.parentElement;
     for (let depth = 0; scope && depth < 5; depth++, scope = scope.parentElement) {
       const toggles = Array.from(scope.querySelectorAll('input[type="checkbox"], [role="checkbox"], [role="switch"]'));
-      const toggle = toggles.find((node) => UNTIL_NOW_TEXT.test(((node.closest("label") || node.parentElement || node).textContent || "") + " " + (node.getAttribute("aria-label") || "")));
+      const toggle = toggles.find((node) => UNTIL_NOW_TEXT.test(((node.closest("label, .phoenix-checkbox, .ant-checkbox-wrapper, .el-checkbox") || node.parentElement || node).textContent || "") + " " + (node.getAttribute("aria-label") || "")));
       if (!toggle) continue;
-      const isOn = () => toggle.checked === true || toggle.getAttribute("aria-checked") === "true";
-      if (!isOn()) { (toggle.closest("label") || toggle).click(); await sleep(50); }
+      const box = toggle.closest("label, .phoenix-checkbox, .ant-checkbox-wrapper, .el-checkbox");
+      const isOn = () => toggle.checked === true || toggle.getAttribute("aria-checked") === "true" || !!box?.querySelector(".phoenix-checkbox__realInput--checked");
+      if (!isOn()) { (box || toggle).click(); await sleep(50); }
       if (!isOn()) return false;
-      mark(toggle.closest("label") || toggle, source);
+      mark(box || toggle, source);
       return true;
     }
     return false;
@@ -1162,18 +1177,25 @@ async function fillFields(pairs, taskId) {
       continue;
     }
     if (/-g\d+$/.test(p.id)) {
-      // ARIA radio group: role=radio options, chosen state in aria-checked.
+      // ARIA radio group & 北森 Phoenix radio group: role=radio or .phoenix-radio options.
       const group = find('[data-cp-fill-id="' + p.id + '"]');
       if (!group && p.mappingKey) { missing.push(p.id); continue; }
       if (!group) { failed.push(p.label || p.id); continue; }
-      const choices = Array.from(group.querySelectorAll("[role='radio']"));
-      const isOn = (choice) => choice.getAttribute("aria-checked") === "true";
+      const isPhoenix = group.classList?.contains("phoenix-radio-group");
+      const choices = Array.from(group.querySelectorAll(isPhoenix ? ".phoenix-radio" : "[role='radio']"));
+      const isOn = (choice) => isPhoenix
+        ? (choice.classList.contains("phoenix-radio--checked") || !!choice.querySelector(".phoenix-checkbox__realInput--checked, .phoenix-radio__circle--checked, .phoenix-radio__dot--checked"))
+        : choice.getAttribute("aria-checked") === "true";
+      const labelOf = (choice) => clean((isPhoenix ? choice.querySelector(".phoenix-radio__radio-text") || choice : choice).textContent);
       if (!p.forceOverwrite && (choices.some(isOn) || group.getAttribute("data-cp-user-edited") === "1")) { skipped.push(p.id); continue; }
-      const target = choices.find((choice) => clean(choice.textContent) === p.value);
-      if (!target || target.getAttribute("aria-disabled") === "true") { failed.push(p.label || p.id); continue; }
-      target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-      target.click();
-      await sleep(60);
+      const wanted = [p.value, ...(p.alternatives || [])].filter(Boolean);
+      const target = wanted.map((val) => choices.find((choice) => labelOf(choice) === val)).find(Boolean)
+        || wanted.map((val) => choices.find((choice) => labelOf(choice).includes(val))).find(Boolean);
+      if (!target || target.getAttribute("aria-disabled") === "true" || target.classList?.contains("phoenix-radio--disabled")) { failed.push(p.label || p.id); continue; }
+      const clickNode = (isPhoenix && target.querySelector(".phoenix-radio__wrapper")) || target;
+      clickNode.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      clickNode.click();
+      await sleep(80);
       if (!isOn(target)) { failed.push(p.label || p.id); continue; }
       mark(group, p.source || "profile", p.answerId);
       confirmManual(group, p);
@@ -1681,7 +1703,7 @@ async function fillCustomSelects(pairs, taskId) {
   const find = (selector) => { for (const root of roots) { const hit = root.querySelector(selector); if (hit) return hit; } return null; };
   const clean = (text) => String(text || "").replace(/[​-‍﻿]/g, "").replace(/\s+/g, " ").replace(/([㐀-鿿]) (?=[㐀-鿿])/g, "$1").trim();
   // Same reading as scanPageFields: what the dropdown currently shows.
-  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b/i;
+  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b|^(?:invalid\s*date|nan)$/i;
   function ownText(node) {
     if (typeof node.cloneNode !== "function") return "";
     const copy = node.cloneNode(true);
@@ -1788,7 +1810,7 @@ async function fillCustomSelects(pairs, taskId) {
   const LAYER_POPUP_SELECTOR = ".phoenix-selectList, .phoenix-calendar, .phoenix-date-picker, .phoenix-popover, .area-selector-container, [role='listbox']";
   function nearestLayer(container) {
     const layers = qAll(".common-unmodeled-layer, .phoenix-unmodeled-layer")
-      .filter((layer) => visible(layer) && (!container || !layer.contains(container)) && layer.querySelector(LAYER_POPUP_SELECTOR));
+      .filter((layer) => visible(layer) && (!container || !layer.contains(container)) && Array.from(layer.querySelectorAll(LAYER_POPUP_SELECTOR)).some(visible));
     if (layers.length < 2) return layers[0] || null;
     // 点开之后才出现的那一层就是它；紧贴上下的旧层可能离得一样近。
     const fresh = layers.filter((layer) => visibleBefore && !visibleBefore.has(layer));
@@ -2091,6 +2113,7 @@ async function fillCustomSelects(pairs, taskId) {
       const stripped = place.replace(/^.+?(?:省|特别行政区|自治区)|^(?:江苏|浙江|安徽|福建|江西|山东|河南|河北|湖北|湖南|广东|广西|海南|四川|贵州|云南|陕西|甘肃|青海|山西|辽宁|吉林|黑龙江|内蒙古|宁夏|新疆|西藏)/, "");
       const queries = stripped && stripped !== place ? [place, stripped] : [place];
       for (const query of queries) {
+        search.focus?.();
         const prev = search.value;
         setter.call(search, query);
         if (search._valueTracker && typeof search._valueTracker.setValue === "function") search._valueTracker.setValue(prev);
@@ -2098,8 +2121,12 @@ async function fillCustomSelects(pairs, taskId) {
         await sleep(600);
         assertActive();
         const items = Array.from(areaPanel()?.querySelectorAll(".area-data-container .area-item-name") || []).filter(visible);
-        // 只认名字对得上的：搜不到时列表里可能还是上一次的结果。
-        const itemLabel = (item) => base(clean(item.querySelector(".area-text-label")?.textContent || item.textContent));
+        // 只认名字对得上的：搜不到时列表里可能还是上一次的结果。兼容「江苏省/南京市」「江苏 - 南京」路径格式。
+        const itemLabel = (item) => {
+          const raw = clean(item.querySelector(".area-text-label")?.textContent || item.textContent);
+          const leaf = raw.split(/[\/／\-－—>]/).map((s) => s.trim()).filter(Boolean).pop() || raw;
+          return base(leaf);
+        };
         const hit = items.find((item) => itemLabel(item) === base(query)) || items.find((item) => itemLabel(item).length >= 2 && base(place).endsWith(itemLabel(item)));
         if (hit) { press(hit.querySelector("svg") || hit); picked++; await sleep(200); assertActive(); break; }
       }
@@ -2129,7 +2156,7 @@ async function fillCustomSelects(pairs, taskId) {
       const ok = calendarPanel()?.querySelector(".phoenix-calendar-ok-btn:not(.phoenix-calendar-ok-btn-disabled)");
       if (ok) { ok.click(); await sleep(300); assertActive(); if (taken(container)) return true; }
       // 「Invalid date」 is the box refusing the text, not a date: clear it before the next try.
-      if (/invalid|nan/i.test(selectedText(container) || "")) {
+      if (/invalid|nan/i.test(clean(container.textContent || ""))) {
         container.querySelector(".phoenix-select__clearIcon")?.click();
         await sleep(150);
         assertActive();
@@ -2142,10 +2169,11 @@ async function fillCustomSelects(pairs, taskId) {
   function tickUntilNow(el) {
     let scope = el.parentElement;
     for (let depth = 0; scope && depth < 7; depth++, scope = scope.parentElement) {
-      const toggle = Array.from(scope.querySelectorAll('input[type="checkbox"], [role="checkbox"], [role="switch"]')).find((node) => /至今|目前|在读|在职|present|current/i.test(((node.closest("label") || node.parentElement || node).textContent || "") + " " + (node.getAttribute("aria-label") || "")));
+      const toggle = Array.from(scope.querySelectorAll('input[type="checkbox"], [role="checkbox"], [role="switch"]')).find((node) => /至今|目前|在读|在职|present|current/i.test(((node.closest("label, .phoenix-checkbox, .ant-checkbox-wrapper, .el-checkbox") || node.parentElement || node).textContent || "") + " " + (node.getAttribute("aria-label") || "")));
       if (!toggle) continue;
-      if (toggle.checked === true || toggle.getAttribute("aria-checked") === "true") return true;
-      (toggle.closest("label") || toggle).click();
+      const box = toggle.closest("label, .phoenix-checkbox, .ant-checkbox-wrapper, .el-checkbox");
+      if (toggle.checked === true || toggle.getAttribute("aria-checked") === "true" || !!box?.querySelector(".phoenix-checkbox__realInput--checked")) return true;
+      (box || toggle).click();
       return true;
     }
     return false;
@@ -2704,11 +2732,15 @@ function readFieldValues(ids) {
     }
     return clean(radio.value);
   }
-  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b/i;
+  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b|^(?:invalid\s*date|nan)$/i;
   function fieldValue(el) {
     const tag = el.tagName.toLowerCase();
     if (tag === "select") return clean(el.options[el.selectedIndex]?.textContent);
     if (el.getAttribute("role") === "radiogroup") return clean(el.querySelector("[role='radio'][aria-checked='true']")?.textContent);
+    if (el.classList?.contains("phoenix-radio-group")) {
+      const checked = Array.from(el.querySelectorAll(".phoenix-radio")).find((choice) => choice.classList.contains("phoenix-radio--checked") || !!choice.querySelector(".phoenix-radio__circle--checked, .phoenix-radio__dot--checked"));
+      return clean((checked?.querySelector?.(".phoenix-radio__radio-text") || checked)?.textContent);
+    }
     if (el.isContentEditable && tag !== "input" && tag !== "textarea") return String(el.innerText || "").trim();
     if (tag === "input" || tag === "textarea") return String(el.value || "").trim();
     const shown = el.querySelector(".ant-select-selection-item, .ant-select-selection-selected-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .atsx-select-selection-selected-value, .ud__select__selector__selectItem, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .t-select__single, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text");
@@ -2763,11 +2795,15 @@ function clearSavedUserEdits(saved) {
     }
     return clean(radio.value);
   }
-  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b/i;
+  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b|^(?:invalid\s*date|nan)$/i;
   function fieldValue(el) {
     const tag = el.tagName.toLowerCase();
     if (tag === "select") return clean(el.options[el.selectedIndex]?.textContent);
     if (el.getAttribute("role") === "radiogroup") return clean(el.querySelector("[role='radio'][aria-checked='true']")?.textContent);
+    if (el.classList?.contains("phoenix-radio-group")) {
+      const checked = Array.from(el.querySelectorAll(".phoenix-radio")).find((choice) => choice.classList.contains("phoenix-radio--checked") || !!choice.querySelector(".phoenix-radio__circle--checked, .phoenix-radio__dot--checked"));
+      return clean((checked?.querySelector?.(".phoenix-radio__radio-text") || checked)?.textContent);
+    }
     if (el.isContentEditable && tag !== "input" && tag !== "textarea") return String(el.innerText || "").trim();
     if (tag === "input" || tag === "textarea") return String(el.value || "").trim();
     const shown = el.querySelector(".ant-select-selection-item, .ant-select-selection-selected-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .atsx-select-selection-selected-value, .ud__select__selector__selectItem, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .t-select__single, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text");
@@ -2827,9 +2863,9 @@ const BASIC_FIELD_RULES = [
   { keys: ["出生日期", "出生年月", "生日", "birth", "birthday", "birthdate"], not: /地点|出生地|place|city|country|province|省份|籍贯/i, get: (p) => p.birthDate, date: true, exactDay: true },
   // School/major/degree/GPA/dates are per education row — see
   // resolveRepeatField below. Only the page-wide "最高学历" stays flat.
-  { keys: ["最高学历毕业院校", "最高学历毕业学校", "最高学历院校", "最高学历学校", "最高学历就读院校"], get: (p) => highestEducation(p)?.school },
+  { keys: ["最高学历毕业院校", "最高学历毕业学校", "最高学历院校", "最高学历学校", "最高学历就读院校"], not: /地点|所在地|区域|地区|国家/, get: (p) => highestEducation(p)?.school },
   { keys: ["最高学历专业", "最高学历所学专业"], get: (p) => highestEducation(p)?.major },
-  { keys: ["最高学历所在地", "最高学历所在区域", "最高学历所在地区", "最高学历国家", "最高学历所在国家"], get: (p) => schoolCountry(highestEducation(p)?.school) || (p.nationality || p.ethnicity || p.hometown ? "中国" : null) },
+  { keys: ["最高学历所在地", "最高学历所在区域", "最高学历所在地区", "最高学历院校地点", "最高学历学校地点", "最高学历国家", "最高学历所在国家"], get: (p) => schoolCountry(highestEducation(p)?.school) || (p.nationality || p.ethnicity || p.hometown ? "中国" : null) },
   { keys: ["最高学历", "最高学位", "全日制最高学历", "全日制最高学位", "highest degree", "highest education"], not: /形式|方式|类型|性质|学校|院校|专业|时间|日期|证书|编号|所在地|区域|地区|国家/, get: (p) => highestEducation(p)?.degree, degree: true },
   // `learn`: the 网申资料 field a hand-typed answer here fills while it is blank.
   { keys: ["英语", "外语", "cet", "english", "语言能力"], not: /姓名|名字|name/i, get: (p) => p.english, english: true, learn: "english" },
@@ -2858,6 +2894,7 @@ const BASIC_FIELD_RULES = [
   { keys: ["职业资格", "技能证书", "资格证书"], get: (p) => p.certificates, learn: "certificates" },
   { keys: ["所在校区", "校区"], not: /是否|意向/, get: (p) => p.campusZone, learn: "campusZone" },
   { keys: ["挂科门数", "挂科数", "不及格门数"], get: (p) => p.failedCourses, learn: "failedCourses" },
+  { keys: ["是否有挂科", "有无挂科", "是否挂过科", "有无不及格"], get: (p) => { const v = String(p.failedCourses ?? "").trim(); if (!v) return null; return /^(?:0|无|没有|否)$/i.test(v) ? "否" : "是"; }, yesNo: true },
   { keys: ["籍贯", "户籍", "户口所在地", "家庭所在地", "家乡", "老家", "hometown"], not: /地址|详细|街道|门牌/, get: (p) => p.hometown, learn: "hometown" },
   { keys: ["民族", "ethnic", "ethnicity"], get: (p) => p.ethnicity, learn: "ethnicity" },
   { keys: ["微信", "wechat", "weixin"], get: (p) => p.wechat, learn: "wechat" },
@@ -2927,11 +2964,20 @@ const BASIC_FIELD_RULES = [
   { keys: ["是否全日制", "是否为全日制", "是否统招", "是否为统招"], not: /在校/, get: (p) => studyMode(p) ? (studyMode(p) === "全日制" ? "是" : "否") : null },
   // Only as a question: 「应届生求职登录」 is a page heading, not this.
   { keys: ["是否应届", "是否为应届"], not: /往届|非应届/, get: (p) => studyingNow(p) ? "是" : null },
+  { keys: ["应届/往届", "应届或往届", "是否应届毕业生", "应届生/往届生", "届别"], get: (p) => (educationRows(p).length ? (studyingNow(p) ? "应届" : "往届") : null) },
+  { keys: ["是否通过英语四级", "通过英语四级", "英语四级是否通过"], get: (p) => { const txt = `${p.english || ""} ${(p.languages || []).map((l) => `${l.name || ""} ${l.score || ""}`).join(" ")}`; return /cet\s*-?\s*[46]|四级|六级|ielts|雅思|toefl|托福|专[四八]/i.test(txt) ? "是" : null; }, yesNo: true },
+  { keys: ["是否通过英语六级", "通过英语六级", "英语六级是否通过"], get: (p) => { const txt = `${p.english || ""} ${(p.languages || []).map((l) => `${l.name || ""} ${l.score || ""}`).join(" ")}`; return /cet\s*-?\s*6|六级|专八/i.test(txt) ? "是" : null; }, yesNo: true },
+  { keys: ["海外留学经历", "是否为海外留学经历", "是否有海外留学经历", "是否海外留学"], not: /是否接受|愿意|意向/, get: (p) => { const rows = educationRows(p); if (!rows.length) return p.exchange || null; const abroad = rows.some((r) => { const c = schoolCountry(r.school); return c && !/中国/.test(c); }); return abroad ? "是" : "否"; }, yesNo: true },
+  { keys: ["是否有实习经历", "有无实习经历"], get: (p) => Array.isArray(p.experiences) ? (p.experiences.length > 0 ? "是" : "否") : null, yesNo: true },
+  { keys: ["是否有项目经历", "有无项目经历"], get: (p) => Array.isArray(p.projects) ? (p.projects.length > 0 ? "是" : "否") : null, yesNo: true },
+  { keys: ["是否有校园组织经历", "是否有校园经历", "是否有在校职务", "是否有社团经历"], get: (p) => Array.isArray(p.campus) ? (p.campus.length > 0 ? "是" : "否") : null, yesNo: true },
+  { keys: ["是否有获奖经历", "有无获奖经历", "是否有获奖情况"], get: (p) => Array.isArray(p.awards) ? (p.awards.length > 0 ? "是" : "否") : null, yesNo: true },
+  { keys: ["是否获得校级及以上奖学金", "是否获得过奖学金", "有无奖学金"], get: (p) => (p.awards || []).some((a) => SCHOLARSHIP_AWARD.test(a?.name || "")) ? "是" : null, yesNo: true },
   { keys: ["学习形式", "教育形式", "就读方式", "受教育类型", "教育类型", "教育方式", "培养方式", "招生类别"], studyForm: true, get: (p) => studyMode(p) },
   { keys: ["学习形式", "教育形式", "就读方式", "学历类型", "学历性质", "培养方式", "受教育类型", "教育类型", "教育方式", "招生类别"], get: (p) => studyMode(p) },
   // 国籍 is not the country of residence (studying in 新加坡 is still 中国): 民族 / 政治面貌 / 籍贯 say 中国.
   { keys: ["国籍"], not: /父|母|配偶|家庭|亲属|紧急/, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
-  { keys: ["招聘信息来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "how did you hear", "where did you hear"], get: (p) => p.jobSource, learn: "jobSource" },
+  { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "how did you hear", "where did you hear"], get: (p) => p.jobSource, learn: "jobSource" },
   // Seen filled by hand on 腾讯、网易、歌尔、中国移动 after v1.20.
   { keys: ["个人主页", "个人网站", "作品链接", "作品集链接", "作品地址", "个人博客", "github", "portfolio", "personal website"], not: /linkedin|领英/i, get: (p) => p.homepage, learn: "homepage" },
   { keys: ["实验室", "课题组", "所在实验室", "研究组"], not: /是否|安全|有无/, get: (p) => p.lab, learn: "lab" },
@@ -2940,7 +2986,8 @@ const BASIC_FIELD_RULES = [
   // 央国企 / 银行 / 军工院所高频专属字段自动推导
   { keys: ["专业技术职务", "技术职称", "专业技术资格", "职称等级", "现任职称", "最高职称"], get: (p) => p.professionalTitle || "无" },
   { keys: ["有无违法", "违法违纪", "犯罪记录", "受过何种处分", "处分记录", "违规违纪", "治安处罚", "失信记录", "不良记录"], get: () => "无", yesNo: true },
-  { keys: ["服从工作地点", "服从地点", "服从分配", "服从单位", "服从外派", "接受外派", "接受出差", "服从安排", "服从岗位", "工作地点调配", "异地调派", "地点调配", "异地调剂", "工作地调剂"], get: (p) => p.acceptAdjust || "是", yesNo: true },
+  { keys: ["服从工作地点", "服从地点", "接受地点调剂", "接受城市调剂", "服从调剂到", "服从分配", "服从单位", "服从外派", "接受外派", "接受出差", "服从安排", "服从岗位", "工作地点调配", "异地调派", "地点调配", "异地调剂", "工作地调剂"], get: (p) => p.acceptAdjust || "是", yesNo: true },
+  { keys: ["填表人签名", "本人签名", "申请人签名", "应聘人签名"], get: (p) => p.name },
   { keys: ["毕(结)业", "毕结业", "毕业情况", "学历状态", "是否毕业"], not: /时间|日期|院校|学校|论文|编号/, get: (p) => studyingNow(p) ? "在读" : "毕业" },
   { keys: ["毕业证书编号", "学位证书编号", "学历证书编号", "毕结业证书号"], get: (p) => p.certificateNo || (studyingNow(p) ? "暂未取得" : null) },
   { keys: ["邮政编码", "邮编", "postal code", "zip code"], get: (p) => p.postalCode || derivePostalCode(p.address || p.currentCity || p.hometown) },
@@ -3379,7 +3426,7 @@ function educationFieldKind(haystack, inSection, bare = "") {
   if ((inSection || /学校|院校|school|university/i.test(haystack)) && /(?:学校|院校)所在地|school.?location/i.test(haystack)) return "location";
   if (inSection && /^(?:学习形式|就读方式|教育形式|受教育类型|教育类型|教育方式)$/.test(bare)) return "mode";
   if (/学校|院校|school|university|college/i.test(haystack)) return /城市|所在地|地区|省份|类型|性质|层次|排名|city|type|rank/i.test(haystack) ? null : "school";
-  if (/专业|major|field of study/i.test(haystack)) return /技能|证书|资格|排名|方向|课程|实践|能力/.test(haystack) ? null : "major";
+  if (/专业|major|field of study/i.test(haystack)) return /技能|证书|资格|排名|方向|课程|实践|能力|第二专业|辅修|双学位/.test(haystack) ? null : "major";
   if (/学历|学位|degree|education.?level/i.test(haystack)) return "degree";
   if (/gpa|绩点|平均分|平均成绩|学习成绩|加权/i.test(haystack) || (inSection && /^成绩$/.test(bare))) return /排名|rank/i.test(haystack) ? null : "gpa";
   if (/学制/.test(bare || haystack)) return "years";
@@ -3422,13 +3469,13 @@ function awardPick(text) {
 }
 
 function awardFieldKind(haystack, bare, inSection) {
-  // 「获奖项」「获奖项目」「所获奖项」 (zhiye / 石头科技) name the award as well.
-  if (/(?:奖项|获奖|荣誉|奖励|奖学金|评优表彰|评优|表彰|证书)名称|award[ _-]*(?:name|title)|scholarship[ _-]*(?:name|title)|certificate[ _-]*(?:name|title)/i.test(haystack) || /^(?:获奖项目?|所获奖项|获得奖项|奖项名|荣誉称号|证书名)$/.test(bare) || (inSection && /^(?:名称|奖项|荣誉|奖励|证书|name|title)$/.test(bare))) return "name";
+  // 「获奖项」「获奖项目」「所获奖项」「竞赛名称」 (zhiye / 三一 / 石头科技) name the award as well.
+  if (/(?:奖项|获奖|荣誉|奖励|奖学金|评优表彰|评优|表彰|证书|竞赛)名称|award[ _-]*(?:name|title)|scholarship[ _-]*(?:name|title)|certificate[ _-]*(?:name|title)/i.test(haystack) || /^(?:获奖项目?|所获奖项|获得奖项|奖项名|荣誉称号|证书名|竞赛名称)$/.test(bare) || (inSection && /^(?:名称|奖项|荣誉|奖励|证书|name|title)$/.test(bare))) return "name";
   // 猎聘's 「奖学金情况」: the scholarships among the awards, in one box.
   if (/^(?:获得?)?奖学金(?:获得)?(?:情况|经历)?$/.test(bare)) return "summary";
   if (!inSection && !/获奖|奖项|荣誉|奖励|颁奖|award/i.test(haystack)) return null;
   if (/颁发|颁奖|授予|单位|机构|issuer|organi[sz]ation/i.test(haystack)) return "issuer";
-  if (/等级|级别|奖级|奖等|level|grade/i.test(haystack)) return "level";
+  if (/等级|级别|奖级|奖等|名次|level|grade/i.test(haystack)) return "level";
   if (/日期|时间|年月|年度|获得时间|date|year/i.test(haystack)) return "date";
   if (/描述|说明|介绍|内容|description|details/i.test(haystack)) return "description";
   if (/^(?:获奖情况|获奖经历|荣誉奖励|荣誉奖项|奖励荣誉|奖励情况|受到(?:的)?奖励|所获(?:奖励|荣誉|奖项)|获得(?:的)?(?:奖励|荣誉|奖项)|奖惩(?:情况|经历)?|在校获奖(?:情况)?|获奖|奖励|awards?|honou?rs?)$/.test(bare)) return "summary";
@@ -3855,7 +3902,16 @@ function repeatFieldValue(field, info, profile) {
     }
     const award = pool[info.row];
     if (!award) return null;
-    const value = info.kind === "date" ? formatDateForField(field, award.date) : info.kind === "summary" ? [award.name, award.level, award.issuer, award.date, award.description].filter(Boolean).join("；") : award[info.kind];
+    const isGradeBox = info.kind === "level" && /等级|奖等|名次|grade/i.test(fieldHaystack(field)) && !/级别|奖级/.test(field.label || "");
+    const awardGrade = () => {
+      if (award.grade) return award.grade;
+      const m = /(特等奖|一等奖|二等奖|三等奖|金奖|银奖|铜奖|优秀奖|优胜奖|一等|二等|三等|第[一二三四五六七八九十\d]+名)/.exec(String(award.name || ""));
+      return m ? m[1] : (award.level || null);
+    };
+    const value = info.kind === "date" ? formatDateForField(field, award.date)
+      : isGradeBox ? awardGrade()
+      : info.kind === "summary" ? [award.name, award.level, award.issuer, award.date, award.description].filter(Boolean).join("；")
+      : award[info.kind];
     return matchFieldOption(field, value);
   }
   if (info.group === "campus") {
@@ -4241,17 +4297,20 @@ function fillDetail(field, pair, filledSet, failedSet, reasons = {}) {
 
 // "有 2 段教育经历，页面只有 1 组" — most portals render one empty block and
 // hide the rest behind an 添加 button, which autofill deliberately never clicks.
-function missingRepeatCounts(profile, rowIndexes, all = false) {
+// 自动补齐栏目时的软上限：避免 20+ 条技能或 15+ 条获奖在单页上无限狂点「添加」把表单撑爆。
+const AUTO_EXPAND_LIMITS = { skill: 6, award: 8 };
+function missingRepeatCounts(profile, rowIndexes, all = false, forExpand = false) {
   // Cards already saved on the page count as shown.
   const seen = (group, kind) => Math.max(rowIndexes.get(`${group}:${kind}:in`) || 0, rowIndexes.get(`${group}:${kind}:out`) || 0) + (rowIndexes.get(`${group}:saved`) || 0);
+  const cap = (group, n) => (forExpand && AUTO_EXPAND_LIMITS[group] ? Math.min(n, AUTO_EXPAND_LIMITS[group]) : n);
   const checks = [
-    ["education", "school", educationRows(profile).length, "教育经历"],
-    ["experience", "company", (profile.experiences || []).length, "实习/工作经历"],
-    ["project", "name", (profile.projects || []).length, "项目经历"],
-    ["award", "name", (profile.awards || []).length, "获奖情况"],
-    ["campus", "name", (profile.campus || []).length, "校园经历"],
-    ["skill", "name", (profile.skills || []).length, "专业技能"],
-    ["language", "name", (profile.languages || []).length, "语言成绩"],
+    ["education", "school", cap("education", educationRows(profile).length), "教育经历"],
+    ["experience", "company", cap("experience", (profile.experiences || []).length), "实习/工作经历"],
+    ["project", "name", cap("project", (profile.projects || []).length), "项目经历"],
+    ["award", "name", cap("award", (profile.awards || []).length), "获奖情况"],
+    ["campus", "name", cap("campus", (profile.campus || []).length), "校园经历"],
+    ["skill", "name", cap("skill", (profile.skills || []).length), "专业技能"],
+    ["language", "name", cap("language", (profile.languages || []).length), "语言成绩"],
   ];
   const rows = checks.map(([group, kind, saved, label]) => ({ group, label, saved, shown: seen(group, kind) }));
   return all ? rows : rows.filter(({ saved, shown }) => shown > 0 && saved > shown);
@@ -4549,15 +4608,28 @@ function customValueAlternatives(value, kind = "", field = null) {
       if (item !== v && !out.includes(item)) out.push(item);
     }
   }
-  if (/^(?:中国|中国大陆|中国内地)$/.test(v) && (!field || /学历所在地|学历所在区域|学历所在地区|学校所在|国家|地区|区域/i.test(fieldHaystack(field)))) {
+  if (/^(?:中国|中国大陆|中国内地)$/.test(v) && (!field || /学历所在地|学历所在区域|学历所在地区|院校地点|学校地点|学校所在|国家|地区|区域/i.test(fieldHaystack(field)))) {
     for (const item of ["中国大陆", "中国内地", "国内", "大陆", "内地", "中国", "China", "Mainland China"]) {
       if (item !== v && !out.includes(item)) out.push(item);
     }
   }
-  if (/^(?:英国|美国|加拿大|澳大利亚|澳洲|日本|韩国|新加坡|德国|法国|瑞士|荷兰|海外|境外|国外)$/.test(v) && field && /学历所在地|学历所在区域|学历所在地区|学校所在/i.test(fieldHaystack(field))) {
+  if (/^(?:英国|美国|加拿大|澳大利亚|澳洲|日本|韩国|新加坡|德国|法国|瑞士|荷兰|海外|境外|国外)$/.test(v) && field && /学历所在地|学历所在区域|学历所在地区|院校地点|学校地点|学校所在/i.test(fieldHaystack(field))) {
     for (const item of ["海外", "国外", "境外", "海外及港澳台", "国外/境外"]) {
       if (item !== v && !out.includes(item)) out.push(item);
     }
+  }
+  // 民族简全称双向互转（「汉族」↔「汉」、「回族」↔「回」等），兼容单字选项列表。
+  if (/^[\u4e00-\u9fa5]{1,4}族$/.test(v) && (!field || /民族|ethnic/i.test(fieldHaystack(field)))) {
+    const shortEth = v.slice(0, -1);
+    if (shortEth && !out.includes(shortEth)) out.push(shortEth);
+  } else if (/^(?:汉|满|蒙|回|藏|维吾尔|苗|彝|壮|布依|朝鲜|侗|瑶|白|土家|哈尼|哈萨克|傣|黎|傈僳|佤|畲|高山|拉祜|水|东乡|纳西|景颇|柯尔克孜|土|达斡尔|仫佬|羌|布朗|撒拉|毛南|仡佬|锡伯|阿昌|普米|塔吉克|怒|乌孜别克|俄罗斯|鄂温克|德昂|保安|裕固|京|塔塔尔|独龙|鄂伦春|赫哲|门巴|珞巴|基诺)$/.test(v) && (!field || /民族|ethnic/i.test(fieldHaystack(field)))) {
+    const fullEth = `${v}族`;
+    if (!out.includes(fullEth)) out.push(fullEth);
+  }
+  if (/^应届/.test(v)) {
+    for (const item of ["应届生", "应届毕业生", "应届", "普通应届生", "是"]) if (item !== v && !out.includes(item)) out.push(item);
+  } else if (/^往届/.test(v)) {
+    for (const item of ["往届生", "往届毕业生", "往届", "非应届", "社会人员", "否"]) if (item !== v && !out.includes(item)) out.push(item);
   }
   if (/cet\s*-?\s*6|六级/i.test(v)) {
     for (const item of ["大学英语六级", "英语六级", "六级", "CET-6", "CET6", "大学英语六级（CET-6）"]) {
@@ -5188,7 +5260,7 @@ async function readSelectOptions(adapter, questions, frameById, initialUrl) {
 
 // 写完回头读一遍：网站把值吞掉（清空、弹回）的框不算填上，不然用户到提交时才发现。
 function readBackFilled(ids) {
-  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b/i;
+  const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b|^(?:invalid\s*date|nan)$/i;
   const roots = [document];
   for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
   const find = (selector) => { for (const root of roots) { const hit = root.querySelector(selector); if (hit) return hit; } return null; };
@@ -5905,7 +5977,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       parts.push(aiError ? `${stillManual} 个字段没能自动填（${aiError}）` : `${stillManual} 个字段简历里没有对应信息，需要自己填`);
     }
     const added = options.added || [];
-    const missing = missingRepeatCounts(profile, rowIndexes).filter(({ group }) => modules.has(group));
+    const missing = missingRepeatCounts(profile, rowIndexes, false, true).filter(({ group }) => modules.has(group));
     // 整类经历都已经以卡片存在页面上（上次存好的）：不再点「添加」弹一张空表出来。
     const cardsOnPage = savedRecordsOnPage(profile, pageText);
     const empty = emptyModules(profile, rowIndexes, fields).filter(({ group, saved }) => modules.has(moduleOfGroup(group)) && (cardsOnPage.get(group)?.size || 0) < saved);
@@ -6640,6 +6712,7 @@ module.exports = {
   citiesForField,
   dateParts,
   customDatePart,
+  customValueAlternatives,
   savedThirdPartyValue,
   ageFromBirthDate,
   dateRangeValue,
