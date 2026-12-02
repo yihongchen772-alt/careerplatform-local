@@ -58,6 +58,46 @@ async function backupDesktopData(dataDir, backupRoot) {
   return { backupPath: target, database: copied, attachmentCount: assets.filter(f => f.startsWith(path.join(source, "uploads") + path.sep)).length };
 }
 
+// Folder names backupDesktopData creates: 2026-11-27T11-09-41-638Z-33f724.
+const BACKUP_DIR_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
+const KEEP_BACKUPS = 8;
+
+/**
+ * The automatic backups taken before an update or a migration, oldest first.
+ * Only folders this module wrote (its name pattern plus its manifest or
+ * database) count: anything else in the folder is never touched.
+ */
+function listAutomaticBackups(backupRoot) {
+  const root = path.resolve(backupRoot);
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && BACKUP_DIR_NAME.test(entry.name))
+    .map(entry => path.join(root, entry.name))
+    .filter(dir => fs.existsSync(path.join(dir, "manifest.json")) || fs.existsSync(path.join(dir, "local.db")))
+    .sort();
+}
+
+/**
+ * Keeps the newest `keep` automatic backups and hands the older ones to
+ * `remove` (the app moves them to the Trash). Each backup is a full copy of
+ * the database and attachments (~80MB once the 校招信息库 is synced), and none
+ * were ever removed: one install had 110 of them, 3.8GB. Returns the removed.
+ */
+async function pruneAutomaticBackups(backupRoot, remove, keep = KEEP_BACKUPS) {
+  const all = listAutomaticBackups(backupRoot);
+  const old = all.slice(0, Math.max(0, all.length - Math.max(1, keep)));
+  const removed = [];
+  for (const dir of old) {
+    try {
+      await remove(dir);
+      removed.push(dir);
+    } catch {
+      // Left where it is; the next backup tries again.
+    }
+  }
+  return removed;
+}
+
 function validateEncryption(dataDir) {
   const file = path.join(dataDir, ".secret");
   if (!fs.existsSync(file)) throw new Error("The existing desktop encryption secret is missing. Do not generate a replacement.");
@@ -80,4 +120,4 @@ function validateEncryption(dataDir) {
 }
 
 
-module.exports = { inspectDatabase, backupDesktopData, validateEncryption, filesUnder };
+module.exports = { inspectDatabase, backupDesktopData, validateEncryption, filesUnder, listAutomaticBackups, pruneAutomaticBackups, KEEP_BACKUPS };

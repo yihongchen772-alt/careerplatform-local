@@ -11,6 +11,7 @@ const {
   decryptLanPayload,
   parsePairingTarget,
   listLanAddresses,
+  isPrivatePeerAddress,
 } = require("./lan-sync-crypto");
 
 const DEFAULT_SHARE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -138,6 +139,11 @@ function createLanSyncController({
     };
 
     const server = http.createServer((req, res) => {
+      if (!isPrivatePeerAddress(req.socket?.remoteAddress)) {
+        res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, message: "只接受同一局域网内的连接" }));
+        return;
+      }
       if (share !== state) {
         res.writeHead(410, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: false, message: "传输会话已关闭" }));

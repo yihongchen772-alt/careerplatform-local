@@ -155,6 +155,24 @@ function isPrivateLanHost(host) {
 }
 
 /**
+ * Whether a connecting socket's address is on the local network. The sender
+ * listens on every interface for its 5 minutes, and a laptop on a campus
+ * network often has a public address: only LAN peers may even ask.
+ */
+function isPrivatePeerAddress(remoteAddress) {
+  const raw = String(remoteAddress ?? "").trim().toLowerCase().replace(/%.*$/, "");
+  if (!raw) return false;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(raw);
+  if (mapped) return isPrivateLanHost(mapped[1]);
+  if (raw.includes(":")) {
+    if (raw === "::1") return true;
+    // fc00::/7 unique-local and fe80::/10 link-local.
+    return /^f[cd][0-9a-f]{0,2}:/.test(raw) || /^fe[89ab][0-9a-f]?:/.test(raw);
+  }
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(raw) && isPrivateLanHost(raw);
+}
+
+/**
  * Parses either a combined one-line token (`192.168.1.10:54321#482916`) or
  * separate address + 6-digit pairing code into validated `{ host, port, code }`.
  */
@@ -228,6 +246,7 @@ module.exports = {
   encryptLanPayload,
   decryptLanPayload,
   isPrivateLanHost,
+  isPrivatePeerAddress,
   parsePairingTarget,
   listLanAddresses,
 };

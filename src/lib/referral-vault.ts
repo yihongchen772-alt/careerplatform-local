@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { employerKeyOfUrl } from "@/lib/employer-key";
 
 export const referralCodeEntrySchema = z.object({
   id: z.string().min(1).max(80),
@@ -173,30 +174,27 @@ export function matchReferralCodeForPage(
   const pageUrl = (context.url ?? "").toLowerCase();
   const companyHint = `${context.companyName ?? ""} ${context.title ?? ""}`.toLowerCase();
 
-  let pageHost = "";
-  try {
-    if (pageUrl) pageHost = new URL(pageUrl).hostname.toLowerCase();
-  } catch { /* ignore */ }
-
-  // 1. Exact saved hostname match (ignoring generic ATS domains unless path matches)
-  const GENERIC_ATS = /(mokahr\.com|zhiye\.com|jobs\.feishu\.cn|hotjob\.cn|dayee\.com)$/i;
-  for (const entry of codes) {
-    if (!entry.url) continue;
-    try {
-      const saved = new URL(entry.url);
-      const savedHost = saved.hostname.toLowerCase();
-      if (pageHost && savedHost === pageHost) {
-        if (!GENERIC_ATS.test(savedHost)) return entry;
-        const savedSeg = saved.pathname.split("/").filter(Boolean)[0] ?? "";
-        if (savedSeg && pageUrl.includes(savedSeg.toLowerCase())) return entry;
-      }
-    } catch { /* ignore */ }
+  // 1. The saved link's employer is this page's employer. On a shared recruiting
+  // host that is the tenant, not the host: every Moka company is app.mokahr.com.
+  const pageEmployer = employerKeyOfUrl(pageUrl);
+  if (pageEmployer) {
+    for (const entry of codes) {
+      if (entry.url && employerKeyOfUrl(entry.url) === pageEmployer) return entry;
+    }
   }
 
-  // 2. Company name match against bound position company or page title/known host alias
+  // 2. Company name match against bound position company or page title/known host alias.
+  // Only the address itself counts, not its query (?from=baidu.com).
+  let pageAddress = "";
+  try {
+    if (pageUrl) {
+      const parsed = new URL(pageUrl);
+      pageAddress = `${parsed.hostname}${parsed.pathname}`;
+    }
+  } catch { /* ignore */ }
   let hostCompany = "";
   for (const [re, name] of KNOWN_HOST_COMPANY) {
-    if (pageUrl && re.test(pageUrl)) {
+    if (pageAddress && re.test(pageAddress)) {
       hostCompany = name.toLowerCase();
       break;
     }

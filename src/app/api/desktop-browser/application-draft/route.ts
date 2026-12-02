@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
-import { applicationDraftKey, applicationDraftSchema, storeApplicationDraft } from "@/lib/application-draft-store";
+import { applicationDraftKey, applicationDraftSchema, DEFAULT_DRAFT_NAME, DRAFT_SENT_GRACE_MS, draftAnsweredCount, draftWasSent, lastRecordedByEmployer, storeApplicationDraft } from "@/lib/application-draft-store";
 
 export async function GET(request: Request) {
   const user = await requireUser();
@@ -19,8 +19,34 @@ export async function GET(request: Request) {
     }
     return NextResponse.json(row);
   }
-  const rows = await db.applicationDraft.findMany({ where: { userId: user.id }, orderBy: { updatedAt: "desc" }, take: 50 });
-  return NextResponse.json(rows.map((row) => ({ id: row.id, name: row.name, url: row.url, updatedAt: row.updatedAt, contextKey: (row.content as { contextKey?: string }).contextKey || row.contextKey })));
+  // 「继续网申」 lists only real application forms not yet sent: a draft is saved
+  // for any page with boxes (search engines, login pages, a company's 订阅 box).
+  const days = Math.min(365, Math.max(0, Number(params.get("days")) || 0));
+  const rows = await db.applicationDraft.findMany({
+    where: { userId: user.id, ...(days ? { updatedAt: { gte: new Date(Date.now() - days * 86_400_000) } } : {}) },
+    orderBy: { updatedAt: "desc" },
+    take: 300,
+  });
+  const useful = rows
+    .map((row) => ({ row, answered: draftAnsweredCount(row.content), context: (row.content as { contextKey?: string }).contextKey || row.contextKey }))
+    .filter((item) => item.answered > 0);
+  const positionIdOf = (context: string) => (context.startsWith("job:v1:") ? context.slice(7).split("|")[0] : null);
+  const positionIds = [...new Set(useful.map((item) => positionIdOf(item.context)).filter((id): id is string => !!id))];
+  const oldest = useful.reduce((min, item) => Math.min(min, item.row.updatedAt.getTime()), Date.now());
+  const [recorded, positions] = await Promise.all([
+    // 投递 recorded since the oldest draft: a form whose employer got one after it was last touched was sent.
+    useful.length ? db.application.findMany({ where: { userId: user.id, applyUrl: { not: null }, createdAt: { gte: new Date(oldest - DRAFT_SENT_GRACE_MS) } }, select: { applyUrl: true, createdAt: true } }) : [],
+    positionIds.length ? db.position.findMany({ where: { userId: user.id, id: { in: positionIds } }, select: { id: true, title: true, status: true, company: { select: { name: true } } } }) : [],
+  ]);
+  const lastByEmployer = lastRecordedByEmployer(recorded);
+  const positionById = new Map(positions.map((position) => [position.id, position]));
+  const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
+  return NextResponse.json(useful.flatMap(({ row, answered, context }) => {
+    const position = positionIdOf(context) ? positionById.get(positionIdOf(context)!) : undefined;
+    if (position?.status === "APPLIED" || draftWasSent(row.url, row.updatedAt, lastByEmployer)) return [];
+    const name = position ? `${position.company.name} · ${position.title}` : row.name && row.name !== DEFAULT_DRAFT_NAME ? row.name : `${hostOf(row.url)} 的网申表`;
+    return [{ id: row.id, name, url: row.url, updatedAt: row.updatedAt, contextKey: context, answered }];
+  }).slice(0, 50));
 }
 export async function POST(request: Request) {
   const user = await requireUser();

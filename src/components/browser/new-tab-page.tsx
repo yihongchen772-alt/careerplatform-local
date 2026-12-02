@@ -6,13 +6,14 @@ import { displayUrl, type QuickLinks } from "@/components/browser/omnibox";
 import { cn } from "@/lib/utils";
 import type { DesktopBridgeHistoryEntry } from "@/types/desktop-bridge";
 
-type DraftEntry = { id: string; name: string; url: string; updatedAt?: string };
+type DraftEntry = { id: string; name: string; url: string; updatedAt?: string; answered?: number };
 
 function useSavedDrafts(): DraftEntry[] {
   const [drafts, setDrafts] = useState<DraftEntry[]>([]);
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/desktop-browser/application-draft")
+    // Forms answered in the last three weeks and not sent yet; older ones stay in 填写助手.
+    fetch("/api/desktop-browser/application-draft?days=21")
       .then((res) => (res.ok ? res.json() : null))
       .then((rows: DraftEntry[] | null) => {
         if (!cancelled && Array.isArray(rows)) setDrafts(rows.slice(0, 3));
@@ -23,6 +24,27 @@ function useSavedDrafts(): DraftEntry[] {
     };
   }, []);
   return drafts;
+}
+
+/**
+ * A page that rewrites its own address right after loading (Bing adds
+ * tracking parameters) was recorded twice: one row per title + page.
+ */
+function dedupeHistory(entries: DesktopBridgeHistoryEntry[]): DesktopBridgeHistoryEntry[] {
+  const seen = new Set<string>();
+  return entries.filter((entry) => {
+    let page = entry.url;
+    try {
+      const url = new URL(entry.url);
+      page = `${url.origin}${url.pathname}`;
+    } catch {
+      // Keep the raw address as the key.
+    }
+    const key = `${entry.title || ""}\n${page}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 type ExamLink = { key: string; label: string; relative: string; meetingUrl: string };
@@ -89,7 +111,7 @@ export function NewTabPage({
     ...links.companies.map((c) => ({ key: `c:${c.id}`, title: c.name, url: c.url, kind: "企业官网", icon: Building2 })),
   ];
   const tiles = (tileKind === "全部" ? allTiles.slice(0, 10) : allTiles.filter((t) => t.kind === tileKind).slice(0, 15));
-  const recent = history.slice(0, 5);
+  const recent = dedupeHistory(history).slice(0, 5);
   const exams = useExamLinks();
   const drafts = useSavedDrafts();
 
@@ -132,7 +154,7 @@ export function NewTabPage({
                 <li key={draft.id}>
                   <button type="button" title={draft.url} onClick={(event) => onOpen(draft.url, event.metaKey || event.ctrlKey)} className="flex w-full min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-foreground/[0.045]">
                     <span className="min-w-0 flex-1 truncate font-medium">{draft.name}</span>
-                    <span className="max-w-[14rem] truncate text-xs text-muted-foreground">{displayUrl(draft.url)}</span>
+                    <span className="max-w-[14rem] truncate text-xs text-muted-foreground">{draft.answered ? `已填 ${draft.answered} 项 · ` : ""}{displayUrl(draft.url)}</span>
                     <span className="shrink-0 text-xs font-medium text-primary">续填</span>
                   </button>
                 </li>

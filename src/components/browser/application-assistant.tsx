@@ -77,7 +77,7 @@ export function ApplicationAssistant({ bridge, status, busy, hasPage, resumeId, 
   const [length, setLength] = useState(200);
   const edits = useRef<NonNullable<DesktopBridgeAutofillOptions["previewEdits"]>>([]);
   const rememberEdits = useCallback((rows: NonNullable<DesktopBridgeAutofillOptions["previewEdits"]>) => { edits.current = rows; }, []);
-  const [drafts, setDrafts] = useState<{ id: string; name: string; url: string; contextKey: string }[]>([]);
+  const [drafts, setDrafts] = useState<{ id: string; name: string; url: string; contextKey: string; answered?: number }[]>([]);
   const loadProfileCards = useCallback((signal?: AbortSignal) => {
     return fetch(`/api/desktop-browser/profile?${new URLSearchParams({ resumeVersionId: resumeId, variantId })}`, { signal })
       .then((r) => r.json())
@@ -142,7 +142,7 @@ export function ApplicationAssistant({ bridge, status, busy, hasPage, resumeId, 
         )}
         {drafts.length > 0 && <details className="rounded-md border p-2 text-xs">
           <summary className="cursor-pointer font-medium">已保存的填写草稿（未提交，{drafts.length}）</summary>
-          <ul className="mt-2 space-y-1.5">{drafts.map((d) => <li key={d.id} className="flex items-center gap-2"><button type="button" className="min-w-0 flex-1 truncate text-left text-primary hover:underline" title={d.url} onClick={() => { if (d.contextKey.startsWith("job:v1:")) onPosition(d.contextKey.slice(7)); void bridge.navigate(d.url); }}>{d.name} · {d.url}</button><button type="button" className="shrink-0 text-muted-foreground hover:text-destructive" onClick={() => { if (window.confirm("删除这份填写草稿？")) fetch(`/api/desktop-browser/application-draft?id=${d.id}`, { method: "DELETE" }).then((r) => { if (r.ok) setDrafts((list) => list.filter((x) => x.id !== d.id)); }); }}>删除</button></li>)}</ul>
+          <ul className="mt-2 space-y-1.5">{drafts.map((d) => <li key={d.id} className="flex items-center gap-2"><button type="button" className="min-w-0 flex-1 truncate text-left text-primary hover:underline" title={d.url} onClick={() => { if (d.contextKey.startsWith("job:v1:")) onPosition(d.contextKey.slice(7)); void bridge.navigate(d.url); }}>{d.name}{d.answered ? ` · 已填 ${d.answered} 项` : ""}</button><button type="button" className="shrink-0 text-muted-foreground hover:text-destructive" onClick={() => { if (window.confirm("删除这份填写草稿？")) fetch(`/api/desktop-browser/application-draft?id=${d.id}`, { method: "DELETE" }).then((r) => { if (r.ok) setDrafts((list) => list.filter((x) => x.id !== d.id)); }); }}>删除</button></li>)}</ul>
           <p className="mt-2 text-muted-foreground">打开原页面后「扫描并预览」，会恢复同一简历和资料方案下的草稿。</p>
         </details>}
       </>}

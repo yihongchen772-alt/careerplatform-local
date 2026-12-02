@@ -192,6 +192,21 @@ async function runDataWorker(initialize = false, targetDir = activeProfileDataDi
 }
 async function backupUserData(targetDir = activeProfileDataDir()) { await runDataWorker(false, targetDir); }
 
+// Keeps the newest automatic backups; older ones go to the Trash, where they
+// can still be put back. A test run's scratch copy just deletes them.
+async function pruneOldBackups(dataDir) {
+  try {
+    const { pruneAutomaticBackups } = require("./data-backup.cjs");
+    const remove = process.env.CAREERPLATFORM_TEST_MODE === "1"
+      ? async (dir) => fs.rmSync(dir, { recursive: true, force: true })
+      : (dir) => shell.trashItem(dir);
+    const removed = await pruneAutomaticBackups(`${dataDir}-backups`, remove);
+    if (removed.length) console.log(`[backup] moved ${removed.length} old automatic backups to the Trash`);
+  } catch (error) {
+    console.error("[backup] cleaning old backups failed:", error && error.message ? error.message : error);
+  }
+}
+
 async function stopNextServer() {
   if (!serverProcess) return;
   const proc = serverProcess;
@@ -268,7 +283,10 @@ async function startNextServer() {
   const marker = path.join(userDataDir, ".last-migrated-version");
   const previousVersion = fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").trim() : "";
   const migrationsPending = !dbExisted || hasPendingMigrations(dbPath, path.join(appRoot, "prisma", "migrations"));
-  if (previousVersion !== app.getVersion() || migrationsPending) await backupUserData(userDataDir);
+  if (previousVersion !== app.getVersion() || migrationsPending) {
+    await backupUserData(userDataDir);
+    void pruneOldBackups(userDataDir);
+  }
   if (migrationsPending) {
     await runPrismaMigrate(appRoot, env);
   }
