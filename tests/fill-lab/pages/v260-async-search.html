@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>v2.6.0 异步防抖搜索下拉：城市 + 学校</title>
+  <style>
+    body { font: 14px sans-serif; max-width: 820px; margin: 20px auto; }
+    .form-row { margin: 14px 0; }
+    label { display: block; font-weight: 600; margin-bottom: 4px; }
+    .ant-select, .atsx-select { border: 1px solid #d1d5db; padding: 6px 10px; min-width: 240px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; background: #fff; }
+    .ant-select-selection-search-input, .atsx-select input { border: none; outline: none; min-width: 140px; }
+    .ant-select-selection-item, .atsx-select-selection-item { font-weight: 500; color: #111827; }
+    .ant-select-dropdown, .atsx-select-dropdown { border: 1px solid #d1d5db; background: #fff; width: 250px; margin-top: 4px; box-shadow: 0 4px 10px rgba(0,0,0,0.08); }
+    .hidden { display: none; }
+    .ant-select-item-option, .atsx-select-dropdown-menu-item { padding: 6px 10px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h2>基本信息与学历</h2>
+  <div class="form-row">
+    <label>现居城市</label>
+    <div id="city-wrap" class="ant-select" tabindex="0">
+      <input id="city-search" class="ant-select-selection-search-input" placeholder="搜索城市" />
+      <span class="ant-select-selection-item" style="display:none"></span>
+    </div>
+  </div>
+  <div class="form-row">
+    <label>毕业院校</label>
+    <div id="school-wrap" class="atsx-select" tabindex="0">
+      <input id="school-search" placeholder="搜索院校" />
+      <span class="atsx-select-selection-item" style="display:none"></span>
+    </div>
+  </div>
+
+  <script>
+    function setupAsyncDropdown({ wrapId, searchId, menuClass, optClass, defaults, searchFn }) {
+      const wrap = document.getElementById(wrapId);
+      const search = document.getElementById(searchId);
+      const itemEl = wrap.querySelector(".ant-select-selection-item, .atsx-select-selection-item");
+      const menu = document.createElement("div");
+      menu.className = `${menuClass} hidden`;
+      menu.setAttribute("role", "listbox");
+      document.body.appendChild(menu);
+
+      function render(list) {
+        menu.innerHTML = list.map((t) => `<div class="${optClass}" role="option">${t}</div>`).join("");
+        menu.querySelectorAll("." + optClass).forEach((opt) => {
+          opt.addEventListener("click", () => {
+            itemEl.textContent = opt.textContent.trim();
+            itemEl.style.display = "inline";
+            search.value = "";
+            menu.classList.add("hidden");
+          });
+        });
+      }
+
+      render(defaults);
+      wrap.addEventListener("click", () => {
+        menu.classList.remove("hidden");
+      });
+
+      let timer = null;
+      search.addEventListener("input", () => {
+        const q = search.value.trim();
+        clearTimeout(timer);
+        if (!q) { render(defaults); return; }
+        // Clear stale popular options while debouncing so premature clicks would fail
+        menu.innerHTML = "";
+        timer = setTimeout(() => {
+          menu.classList.remove("hidden");
+          render(searchFn(q));
+        }, 320);
+      });
+    }
+
+    setupAsyncDropdown({
+      wrapId: "city-wrap",
+      searchId: "city-search",
+      menuClass: "ant-select-dropdown",
+      optClass: "ant-select-item-option",
+      defaults: ["北京市", "上海市", "深圳市", "杭州市"],
+      searchFn: (q) => q.includes("成都") ? ["成都市", "成都高新区"] : [],
+    });
+
+    setupAsyncDropdown({
+      wrapId: "school-wrap",
+      searchId: "school-search",
+      menuClass: "atsx-select-dropdown",
+      optClass: "atsx-select-dropdown-menu-item",
+      defaults: ["清华大学", "北京大学"],
+      searchFn: (q) => q.includes("复旦") ? ["复旦大学", "复旦大学上海医学院"] : [],
+    });
+  </script>
+</body>
+</html>

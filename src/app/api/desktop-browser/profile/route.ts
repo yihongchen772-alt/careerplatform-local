@@ -19,8 +19,22 @@ export async function GET(request: Request) {
   const contextKey = params.get("contextKey") || null;
   const pageUrl = params.get("url") || null;
   if (contextKey && contextKey.length > 16384) return NextResponse.json({ error: "页面地址过长" }, { status: 400 });
+  let pageHost = "";
+  if (pageUrl) {
+    try {
+      pageHost = new URL(pageUrl).hostname.toLowerCase();
+    } catch {
+      pageHost = "";
+    }
+  }
+  const memoryScopeFilters: Array<{ contextKey: string | null }> = [{ contextKey: null }];
+  if (contextKey) memoryScopeFilters.push({ contextKey });
+  if (pageHost) {
+    memoryScopeFilters.push({ contextKey: pageHost });
+    memoryScopeFilters.push({ contextKey: `host:${pageHost}` });
+  }
   const fieldMemories = await db.autofillAnswer.findMany({
-    where: { userId: user.id, kind: "field", confirmed: true, OR: [{ contextKey: null }, { contextKey }] },
+    where: { userId: user.id, kind: "field", confirmed: true, OR: memoryScopeFilters },
     select: { questionLabel: true, answer: true, contextKey: true },
     orderBy: { updatedAt: "desc" },
   });

@@ -61,7 +61,7 @@ const bodySchema = z.object({
       z.object({
         id: z.string(),
         label: z.string(),
-        kind: z.enum(["essay", "short", "choice"]).default("essay"),
+        kind: z.enum(["essay", "short", "choice", "multi-choice"]).default("essay"),
         options: z.array(z.string()).optional(),
         /** The page section the field sits under (校园经历 / 工作经历 …). */
         section: z.string().max(60).optional(),
@@ -197,18 +197,18 @@ export async function POST(request: Request) {
     },
     orderBy: { updatedAt: "desc" },
   });
-  const answers: { id: string; answer: string; reused: boolean; remembered?: boolean; answerId?: string; suggestedProfileRef?: string }[] = [];
+  const answers: { id: string; answer: string; values?: string[]; reused: boolean; remembered?: boolean; answerId?: string; suggestedProfileRef?: string }[] = [];
   const schemaSuggestions: { id: string; fieldKey?: string; label: string; suggestedProfileRef: string; confidence: "high" | "medium" }[] = [];
   const validProfileRefs = new Set((parsed.data.profileChoices || []).map((c) => c.ref));
   const activeTrack = parsed.data.recruitmentType || profile?.recruitmentType || (position as { recruitmentType?: string | null } | null)?.recruitmentType || null;
   const needsGeneration: typeof questions = [];
   for (const q of questions) {
-    let best: { answer: string; score: number; id: string; confirmed: boolean } | null = null;
+    let best: { answer: string; values?: string[]; score: number; id: string; confirmed: boolean } | null = null;
     const isCompanySpecific = companySpecificQuestion(q.label);
     const plainKey = questionKey(q.label);
     const sectionedKey = q.section ? questionKey(`${q.section.trim()} · ${q.label}`) : plainKey;
     for (const c of cached) {
-      if (c.kind !== q.kind) continue;
+      if (c.kind !== q.kind && !(c.confirmed && c.kind === "field" && q.kind !== "essay")) continue;
       if (!c.confirmed) {
         const digestMatches = isCompanySpecific
           ? c.contextDigest === contextDigest
@@ -217,18 +217,30 @@ export async function POST(request: Request) {
       }
       if (c.contextKey && c.contextKey !== contextKey) continue;
       if (isCompanySpecific && !c.contextKey && !c.confirmed) continue;
-      if (q.kind === "choice" && (!q.options?.includes(c.answer))) continue;
+      let resolvedAnswer = c.answer;
+      let resolvedValues: string[] | undefined;
+      if (q.kind === "choice") {
+        const matchedOpt = matchChoiceOption(c.answer, q.options);
+        if (!matchedOpt) continue;
+        resolvedAnswer = matchedOpt;
+      } else if (q.kind === "multi-choice") {
+        const parts = c.answer.split(/[,，、;；/|]+/).map((s) => s.trim()).filter(Boolean);
+        const matchedOpts = [...new Set(parts.map((p) => matchChoiceOption(p, q.options)).filter((v): v is string => !!v))];
+        if (!matchedOpts.length) continue;
+        resolvedValues = matchedOpts;
+        resolvedAnswer = matchedOpts.join("、");
+      }
       const cKey = questionKey(c.questionLabel);
       const hasSectionPrefix = c.questionLabel.includes(" · ");
       const score = cKey === sectionedKey ? (q.section ? 2 : 1) : !hasSectionPrefix && cKey === plainKey ? 1 : 0;
       const threshold = 1;
       const rank = score + (c.confirmed ? 2 : 0) + (c.contextKey && c.contextKey === contextKey ? 1 : 0);
       if (score >= threshold && (!best || rank > best.score)) {
-        best = { answer: c.answer, score: rank, id: c.id, confirmed: c.confirmed };
+        best = { answer: resolvedAnswer, values: resolvedValues, score: rank, id: c.id, confirmed: c.confirmed };
       }
     }
     if (best && !q.validationError && !parsed.data.regenerate && (!q.maxLength || best.answer.length <= q.maxLength) && !alreadySaved(best.answer, q.saved)) {
-      answers.push({ id: q.id, answer: best.answer, reused: true, remembered: best.confirmed, answerId: best.id });
+      answers.push({ id: q.id, answer: best.answer, ...(best.values ? { values: best.values } : {}), reused: true, remembered: best.confirmed, answerId: best.id });
     } else {
       needsGeneration.push(q);
     }
@@ -347,11 +359,12 @@ export async function POST(request: Request) {
             `结构化短字段——严格基于简历与已知信息查出确切的值，每个只给这一个值本身，不要加任何解释或标点：\n` +
               `- 【精准第一红线】严禁编造或猜测简历与已知信息中不存在的公司、时间、成绩、薪资、证件号、推荐码、家庭成员、导师姓名、验证码或具体数字；遇到没有可靠依据或私有合规字段，一律输出 ${NEEDS_MANUAL_INPUT}\n` +
               `- 是"从选项里选"的题，只能原样输出给出的可选项之一；能由真实简历/已知信息确定推出时选最贴切的一项（例如简历里有学生会职务，"是否担任过学生干部"选"是"），无法确定时输出 ${NEEDS_MANUAL_INPUT}\n` +
+              `- 若标注【多选】，可在 values 数组（或用顿号「、」拼接在 answer 中）输出 1 个或多个原样来自可选项的匹配项；无法确定时输出 ${NEEDS_MANUAL_INPUT}\n` +
               `- 日期字段请按标准年月/年月日格式输出（如 2026-06 或 2002-05-15），且必须来自真实经历${schemaHint}\n\n` +
               shortFields
                 .map(
                   (q) =>
-                    `- [id:${q.id}] ${q.label}${sectionNote(q)}${extraContextNote(q)}${q.maxLength ? `（最多 ${q.maxLength} 字）` : ""}` + (q.options?.length ? `（可选项：${q.options.join("/")}）` : "") + errorNote(q)
+                    `- [id:${q.id}] ${q.kind === "multi-choice" ? "【多选】" : ""}${q.label}${sectionNote(q)}${extraContextNote(q)}${q.maxLength ? `（最多 ${q.maxLength} 字）` : ""}` + (q.options?.length ? `（可选项：${q.options.join("/")}）` : "") + errorNote(q)
                 )
                 .join("\n")
           );
@@ -362,6 +375,7 @@ export async function POST(request: Request) {
           : "你在帮一个应届生填网申表单。下面是他的简历文件，以及网申页面上检测到的、需要你帮忙填的字段（文字是从页面上抓取的，可能不完整或带一些无关字符，尽量按大意理解）。";
         const prompt = `${introLine}\n\n${sections.join("\n\n")}`;
 
+        const hasMultiChoice = shortFields.some((q) => q.kind === "multi-choice");
         const schema: GeminiSchema = {
           type: "OBJECT",
           properties: {
@@ -372,6 +386,7 @@ export async function POST(request: Request) {
                 properties: {
                   id: { type: "STRING" },
                   answer: { type: "STRING" },
+                  ...(hasMultiChoice ? { values: { type: "ARRAY", items: { type: "STRING" } } } : {}),
                   ...(validProfileRefs.size > 0 ? { suggestedProfileRef: { type: "STRING" } } : {}),
                 },
                 required: ["id", "answer"],
@@ -404,7 +419,8 @@ export async function POST(request: Request) {
           answers: z.array(
             z.object({
               id: z.string(),
-              answer: z.string(),
+              answer: z.union([z.string(), z.array(z.string())]),
+              values: z.array(z.string()).optional(),
               suggestedProfileRef: z.string().optional(),
             })
           ),
@@ -412,18 +428,13 @@ export async function POST(request: Request) {
         const result = resultSchema.safeParse(raw);
         if (result.success) {
           const questionById = new Map(needsGeneration.map((q) => [q.id, q]));
-          const prepared: { id: string; value: string; suggestedProfileRef?: string; save?: { userId: string; resumeVersionId: string; questionLabel: string; answer: string; kind: string; contextKey: string | null; contextDigest: string } }[] = [];
+          const prepared: { id: string; value: string; values?: string[]; suggestedProfileRef?: string; save?: { userId: string; resumeVersionId: string; questionLabel: string; answer: string; kind: string; contextKey: string | null; contextDigest: string } }[] = [];
           for (const a of result.data.answers) {
             const question = questionById.get(a.id);
             if (!question) continue;
-            // A "couldn't find it" isn't a real answer — caching it would
-            // make a different site's rephrasing of the same question reuse
-            // a non-answer instead of getting its own fresh attempt. No
-            // answerId either: nothing gets written to the page for these
-            // (see the kind!=="essay" sentinel check in browser-view.js), so
-            // there's nothing a user could later correct.
-            const isSentinel = a.answer.trim().toUpperCase() === NEEDS_MANUAL_INPUT ||
-              /简历里没有相关信息|需要自己填/.test(a.answer);
+            const rawAnswerText = Array.isArray(a.answer) ? a.answer.join("、") : a.answer;
+            const isSentinel = rawAnswerText.trim().toUpperCase() === NEEDS_MANUAL_INPUT ||
+              /简历里没有相关信息|需要自己填/.test(rawAnswerText);
             const rawRef = typeof a.suggestedProfileRef === "string" ? a.suggestedProfileRef.trim() : "";
             const suggestedProfileRef =
               rawRef && validProfileRefs.has(rawRef) && question.kind !== "essay" ? rawRef : undefined;
@@ -436,11 +447,28 @@ export async function POST(request: Request) {
                 confidence: question.kind === "short" ? "high" : "medium",
               });
             }
-            let value = a.answer.trim();
+            let value = rawAnswerText.trim();
+            let multiValues: string[] | undefined;
             if (!isSentinel && question.kind === "choice") {
               const matched = matchChoiceOption(value, question.options);
               if (!matched) continue;
               value = matched;
+            } else if (!isSentinel && question.kind === "multi-choice") {
+              const rawItems = Array.isArray(a.values) && a.values.length
+                ? a.values
+                : Array.isArray(a.answer)
+                  ? a.answer
+                  : value.split(/[,，、;；/|]+/);
+              const matched = [...new Set(
+                rawItems
+                  .map((item) => String(item || "").trim())
+                  .filter((item) => item && item.toUpperCase() !== NEEDS_MANUAL_INPUT)
+                  .map((item) => matchChoiceOption(item, question.options))
+                  .filter((v): v is string => !!v)
+              )];
+              if (!matched.length) continue;
+              multiValues = matched;
+              value = matched.join("、");
             }
             if (!isSentinel && question.maxLength && value.length > question.maxLength) {
               if (question.kind === "essay") {
@@ -456,6 +484,7 @@ export async function POST(request: Request) {
             prepared.push({
               id: a.id,
               value,
+              ...(multiValues ? { values: multiValues } : {}),
               suggestedProfileRef,
               save: shouldSave
                 ? {
@@ -482,6 +511,7 @@ export async function POST(request: Request) {
             answers.push({
               id: item.id,
               answer: item.value,
+              ...(item.values ? { values: item.values } : {}),
               reused: false,
               answerId,
               ...(item.suggestedProfileRef ? { suggestedProfileRef: item.suggestedProfileRef } : {}),

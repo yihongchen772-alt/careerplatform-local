@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>v2.6.0 同校本硕 + 专业门类/专业级联 + 搜索防重复</title>
+  <style>
+    body { font: 14px sans-serif; max-width: 860px; margin: 20px auto; }
+    .edu-block { border: 1px solid #e5e7eb; padding: 14px; margin: 12px 0; border-radius: 6px; }
+    .form-row { margin: 10px 0; }
+    label { display: block; font-weight: 600; margin-bottom: 4px; }
+    input, select { padding: 6px 8px; min-width: 240px; }
+    .ant-select { border: 1px solid #d1d5db; padding: 6px 10px; min-width: 240px; display: inline-flex; align-items: center; gap: 6px; position: relative; cursor: pointer; background: #fff; }
+    .ant-select-selection-item { color: #111827; font-weight: 500; }
+    .ant-select-selection-placeholder { color: #9ca3af; }
+    .ant-select-selection-search-input { border: none; outline: none; min-width: 110px; padding: 0; }
+    .ant-select-dropdown { border: 1px solid #d1d5db; background: #fff; width: 260px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); margin-top: 4px; }
+    .ant-select-dropdown-hidden { display: none; }
+    .ant-select-item-option { padding: 6px 10px; cursor: pointer; }
+    .ant-select-item-option:hover { background: #f3f4f6; }
+  </style>
+</head>
+<body>
+  <section id="edu-sec">
+    <h2>教育经历</h2>
+    <div class="edu-block" data-row="0">
+      <div class="form-row">
+        <label for="e0-school">学校名称</label>
+        <input id="e0-school" placeholder="请输入学校名称" />
+      </div>
+      <div class="form-row">
+        <label for="e0-deg">学历</label>
+        <select id="e0-deg">
+          <option value="">请选择</option>
+          <option value="大专">大专</option>
+          <option value="本科">本科</option>
+          <option value="硕士">硕士</option>
+          <option value="博士">博士</option>
+        </select>
+      </div>
+      <!-- Split 专业门类 + 专业 under consecutive "专业" labels -->
+      <div class="form-row">
+        <label>专业</label>
+        <div id="e0-cat" class="ant-select" tabindex="0">
+          <span class="ant-select-selection-placeholder">请选择专业门类</span>
+          <span class="ant-select-selection-item" style="display:none"></span>
+        </div>
+        <div id="e0-major" class="ant-select" tabindex="0">
+          <input id="e0-major-search" class="ant-select-selection-search-input" placeholder="请先选专业门类后搜索专业" />
+          <span class="ant-select-selection-item" style="display:none"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="edu-block" data-row="1">
+      <div class="form-row">
+        <label for="e1-school">学校名称</label>
+        <input id="e1-school" placeholder="请输入学校名称" />
+      </div>
+      <div class="form-row">
+        <label for="e1-deg">学历</label>
+        <select id="e1-deg">
+          <option value="">请选择</option>
+          <option value="大专">大专</option>
+          <option value="本科">本科</option>
+          <option value="硕士">硕士</option>
+          <option value="博士">博士</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="e1-major">专业名称</label>
+        <input id="e1-major" placeholder="请输入专业名称" />
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const catWrap = document.getElementById("e0-cat");
+    const catMenu = document.createElement("div");
+    catMenu.className = "ant-select-dropdown ant-select-dropdown-hidden";
+    catMenu.setAttribute("role", "listbox");
+    catMenu.innerHTML = ["工学", "理学", "管理学"].map((v) => `<div class="ant-select-item-option" role="option">${v}</div>`).join("");
+    document.body.appendChild(catMenu);
+
+    const majorWrap = document.getElementById("e0-major");
+    const majorSearch = document.getElementById("e0-major-search");
+    const majorMenu = document.createElement("div");
+    majorMenu.className = "ant-select-dropdown ant-select-dropdown-hidden";
+    majorMenu.setAttribute("role", "listbox");
+    document.body.appendChild(majorMenu);
+
+    let selectedCat = "";
+    const MAJORS_BY_CAT = {
+      "工学": ["083500 软件工程", "081200 计算机科学与技术", "085404 计算机技术"],
+      "理学": ["070100 数学", "071400 统计学"],
+      "管理学": ["120100 管理科学与工程"],
+    };
+
+    function renderMajorOptions(filter = "") {
+      const list = MAJORS_BY_CAT[selectedCat] || [];
+      const shown = filter ? list.filter((x) => x.includes(filter)) : list;
+      majorMenu.innerHTML = shown.map((v) => `<div class="ant-select-item-option" role="option">${v}</div>`).join("");
+      majorMenu.querySelectorAll(".ant-select-item-option").forEach((opt) => {
+        opt.addEventListener("click", () => {
+          const item = majorWrap.querySelector(".ant-select-selection-item");
+          item.textContent = opt.textContent;
+          item.style.display = "inline";
+          majorSearch.value = "";
+          majorMenu.classList.add("ant-select-dropdown-hidden");
+        });
+      });
+    }
+
+    catWrap.addEventListener("click", () => {
+      majorMenu.classList.add("ant-select-dropdown-hidden");
+      catMenu.classList.remove("ant-select-dropdown-hidden");
+    });
+    catMenu.querySelectorAll(".ant-select-item-option").forEach((opt) => {
+      opt.addEventListener("click", () => {
+        selectedCat = opt.textContent.trim();
+        catWrap.querySelector(".ant-select-selection-placeholder").style.display = "none";
+        const item = catWrap.querySelector(".ant-select-selection-item");
+        item.textContent = selectedCat;
+        item.style.display = "inline";
+        catMenu.classList.add("ant-select-dropdown-hidden");
+        renderMajorOptions();
+      });
+    });
+
+    majorWrap.addEventListener("click", () => {
+      catMenu.classList.add("ant-select-dropdown-hidden");
+      renderMajorOptions(majorSearch.value.trim());
+      majorMenu.classList.remove("ant-select-dropdown-hidden");
+    });
+    majorSearch.addEventListener("input", () => {
+      renderMajorOptions(majorSearch.value.trim());
+      majorMenu.classList.remove("ant-select-dropdown-hidden");
+    });
+  </script>
+</body>
+</html>

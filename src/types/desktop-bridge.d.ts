@@ -1,7 +1,7 @@
 import type { AutopilotMode, AutopilotTabState, PageStateSnapshot } from "@/lib/autopilot-engine";
 
 export type DesktopBridgeTabFillState = {
-  status: "idle" | "queued" | "loading" | "filling" | "ready" | "needs_login" | "recorded" | "error";
+  status: "idle" | "queued" | "loading" | "filling" | "ready" | "needs_login" | "recorded" | "error" | "skipped";
   filled: number;
   manual: number;
   deliberate?: number;
@@ -35,6 +35,8 @@ export type DesktopBridgeTab = {
   canGoBack: boolean;
   canGoForward: boolean;
   zoomFactor: number;
+  pinned?: boolean;
+  muted?: boolean;
   /** The site's icon as a data URL, once the page reports one. */
   favicon?: string | null;
   fillState?: DesktopBridgeTabFillState | null;
@@ -42,7 +44,18 @@ export type DesktopBridgeTab = {
   positionId?: string | null;
   resumeVersionId?: string | null;
   variantId?: string | null;
+  attachmentOverrides?: Record<string, string>;
   lastStatus?: DesktopBridgeAutofillStatus | null;
+};
+
+export type DesktopBridgeSessionEntry = {
+  url: string;
+  title: string;
+  pinned?: boolean;
+  positionId?: string;
+  resumeVersionId?: string;
+  variantId?: string;
+  active?: boolean;
 };
 
 export type DesktopBridgeTabsState = { tabs: DesktopBridgeTab[]; activeId: number | null; batchRunning?: boolean };
@@ -160,6 +173,9 @@ export type DesktopBridgeInspectorAction = {
   mappingKey?: string;
   label: string;
   value?: string;
+  crossSite?: boolean;
+  isChoice?: boolean;
+  pageUrl?: string;
   source?: string;
   confidence?: string;
   undone?: boolean;
@@ -193,7 +209,7 @@ export type DesktopBridgePageProblem = { tabId: number; kind: "load" | "crash" |
 export type DesktopBridgeHistoryEntry = { url: string; title: string; at: number };
 
 export type DesktopBridgeShortcut = {
-  action: "new-tab" | "close-tab" | "focus-address" | "find" | "autofill" | "toggle-assistant";
+  action: "new-tab" | "close-tab" | "reopen-closed-tab" | "batch-next-ready" | "focus-address" | "find" | "autofill" | "toggle-assistant";
   tabId: number;
 };
 
@@ -227,7 +243,8 @@ export type DesktopBridge = {
   undoAutofill(): Promise<{ cleared: number }>;
   undoField?(fieldId: string, tabId?: number): Promise<{ undone: boolean; id: string; label?: string }>;
   cancelAutofill(tabId?: number): Promise<void>;
-  saveCorrections(resumeVersionId?: string, onlyUserEdited?: boolean, positionId?: string, variantId?: string, discover?: boolean): Promise<{ saved: number; handTyped?: number; pending?: number; pendingTotal?: number; draftSaved?: boolean; unchanged?: number; learned?: { id: string; label: string }[] }>;
+  saveCorrections(resumeVersionId?: string, onlyUserEdited?: boolean, positionId?: string, variantId?: string, discover?: boolean, options?: { flushImmediately?: boolean }): Promise<{ saved: number; handTyped?: number; pending?: number; pendingTotal?: number; draftSaved?: boolean; unchanged?: number; learned?: { id: string; label: string }[] }>;
+  rememberField?(payload: { tabId?: number; label: string; value: string; mappingKey?: string; fieldId?: string; host?: string; pageUrl?: string; crossSite?: boolean }): Promise<{ ok?: boolean; id?: string }>;
   /** 「这页没填好」: saves the page's form structure (no filled-in values) as a file and shows it in Finder. */
   captureSample(note?: string): Promise<{ file: string; fields: number }>;
   /** 填写统计.json: per site, how much 一键填写 filled and how much was typed by hand afterwards. */
@@ -254,11 +271,26 @@ export type DesktopBridge = {
   switchTab(id: number): Promise<void>;
   closeTab(id: number): Promise<void>;
   getTabs(): Promise<DesktopBridgeTabsState>;
+  tabPin?(tabId: number, pinned?: boolean): Promise<{ ok: boolean; pinned: boolean }>;
+  tabReopenClosed?(): Promise<{ reopened: boolean; tabId?: number; url?: string }>;
+  tabDuplicate?(tabId?: number): Promise<{ tabId: number | null }>;
+  tabCloseOthers?(tabId?: number): Promise<{ closed: number }>;
+  tabCloseRight?(tabId?: number): Promise<{ closed: number }>;
+  tabMute?(tabId?: number, muted?: boolean): Promise<{ ok: boolean; muted: boolean }>;
+  toggleDevtools?(tabId?: number): Promise<{ opened: boolean }>;
+  showTabMenu?(tabId: number): Promise<void>;
+  getLastSession?(): Promise<DesktopBridgeSessionEntry[]>;
+  restoreSession?(): Promise<{ restored: number; tabIds: number[] }>;
+  dismissLastSession?(): Promise<void>;
   bindPosition?(positionId: string | null, tabId?: number): Promise<void>;
-  setTabProfile?(profile: { resumeVersionId?: string | null; variantId?: string | null }, tabId?: number): Promise<void>;
+  setTabProfile?(profile: { resumeVersionId?: string | null; variantId?: string | null; attachmentOverrides?: Record<string, string | null> }, tabId?: number): Promise<boolean>;
   openBatch?(jobs: DesktopBridgeBatchJob[], options?: { autoFill?: boolean; resumeVersionId?: string; variantId?: string; modules?: DesktopBridgeAutofillModule[]; expandBlocks?: boolean; saveBlocks?: boolean }): Promise<{ opened: number; tabIds: number[] }>;
   fillAllPending?(resumeVersionId?: string, options?: DesktopBridgeAutofillOptions): Promise<{ started: number }>;
   stopBatch?(): Promise<void>;
+  batchReorder?(tabId: number, direction: "up" | "down" | "top" | number[]): Promise<{ ok: boolean }>;
+  batchSkip?(tabId?: number): Promise<{ ok: boolean }>;
+  batchRetry?(tabId?: number, resumeVersionId?: string, options?: DesktopBridgeAutofillOptions): Promise<unknown>;
+  batchNextReady?(): Promise<{ switched: boolean; tabId: number | null; remainingReady: number }>;
   getSavedBatchQueue?(): Promise<DesktopBridgeSavedBatchItem[]>;
   resumeBatchQueue?(): Promise<{ opened: number; tabIds: number[] }>;
   clearSavedBatchQueue?(): Promise<void>;

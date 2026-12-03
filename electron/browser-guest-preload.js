@@ -419,26 +419,45 @@ document.addEventListener("click", (event) => {
   const target = event.target && event.target.closest ? event.target.closest('button, [role="button"], input[type="submit"], input[type="button"], a, [class*="btn"], [class*="button"]') : null;
   if (!target) return;
   const text = buttonText(target);
-  if (text && text.length <= 12 && SEND_TEXT.test(text) && reportSentForm(target, text)) watchForSuccess(text);
+  if (text && text.length <= 24 && SEND_TEXT.test(text) && reportSentForm(target, text)) watchForSuccess(text);
 }, true);
 
 // Relay in-page floating field inspector HUD button clicks from the page world
 // across Electron's isolated world to the main process (authenticated by per-tab nonce).
 const ALLOWED_INSPECTOR_ACTIONS = new Set(["undo-field", "remember-field", "ask-xiaoou"]);
-window.addEventListener("message", (event) => {
-  if (event.source !== window || !event.data || event.data.__cpInspectorAction !== true) return;
-  const detail = event.data.detail;
-  if (!detail || typeof detail !== "object") return;
+function sanitizeInspectorActionMessage(data) {
+  if (!data || typeof data !== "object") return null;
+  let detail = null;
+  if (data.__cpInspectorAction === true && data.detail && typeof data.detail === "object") {
+    detail = data.detail;
+  } else if (data.source === "jobcompass-hud") {
+    detail = data.detail && typeof data.detail === "object" ? data.detail : data;
+  } else {
+    return null;
+  }
   const action = String(detail.action || "");
-  if (!ALLOWED_INSPECTOR_ACTIONS.has(action)) return;
-  ipcRenderer.send("browser-guest:inspector-action", {
-    nonce: typeof event.data.nonce === "string" ? event.data.nonce.slice(0, 128) : "",
+  if (!ALLOWED_INSPECTOR_ACTIONS.has(action)) return null;
+  return {
+    nonce: typeof data.nonce === "string" ? data.nonce.slice(0, 128) : "",
     action,
     fieldId: String(detail.fieldId || "").slice(0, 160),
     mappingKey: String(detail.mappingKey || "").slice(0, 400),
     label: String(detail.label || "").slice(0, 200),
-    value: String(detail.value || "").slice(0, 1200),
+    value: String(detail.value || "").trim().slice(0, 2000),
+    crossSite: Boolean(detail.crossSite),
+    isChoice: Boolean(detail.isChoice),
     source: String(detail.source || "").slice(0, 40),
     confidence: String(detail.confidence || "").slice(0, 20),
-  });
+  };
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window) return;
+  const sanitized = sanitizeInspectorActionMessage(event.data);
+  if (!sanitized) return;
+  ipcRenderer.send("browser-guest:inspector-action", sanitized);
 });
+
+if (typeof module === "object" && module && module.exports) {
+  module.exports = { sanitizeInspectorActionMessage };
+}

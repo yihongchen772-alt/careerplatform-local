@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EXTRA_FIELDS, PERSONAL_FIELDS, SOCIAL_FIELDS, type ApplicationProfile, type LearnedEntry } from "@/lib/application-profile";
-import { MEMORY_CATEGORIES, MEMORY_LISTS, memoryAnchor, memoryContent, sameMemoryEntity, type MemoryCapture, type MemoryCategory, type MemoryContent } from "@/lib/application-memory";
+import { MEMORY_CATEGORIES, MEMORY_LISTS, memoryAnchor, memoryContent, memoryValueKey, sameMemoryEntity, type MemoryCapture, type MemoryCategory, type MemoryContent } from "@/lib/application-memory";
 
 // What the applicant types into a 网申 by hand is usually something 网申资料
 // does not have yet (研究方向, 是否接受调剂, a 校园经历). Asking them to review
@@ -251,8 +251,11 @@ export function learnFromPage(base: ApplicationProfile, user: { preferredCities:
     const matches = rows.map((row, i) => (sameMemoryEntity(category, row, content) ? i : -1)).filter((i) => i >= 0);
     if (matches.length === 1) {
       // The same 经历 as a saved row: only its blanks are taken from the page.
+      // Any differing non-blank field must NOT be consumed so pending-application-change
+      // can surface the user's edit instead of swallowing it.
       const row = rows[matches[0]];
       const added = Object.fromEntries(Object.entries(filled).filter(([key]) => !row[key]));
+      const hasConflict = Object.entries(filled).some(([key, value]) => !!row[key] && memoryValueKey(key, row[key]) !== memoryValueKey(key, value));
       if (Object.keys(added).length) {
         const next = { ...row, ...added };
         rows[matches[0]] = next;
@@ -262,7 +265,7 @@ export function learnFromPage(base: ApplicationProfile, user: { preferredCities:
         changed = true;
         notice(created);
       }
-      consumedRecords.add(index);
+      if (!hasConflict) consumedRecords.add(index);
       continue;
     }
     if (matches.length > 1) continue;

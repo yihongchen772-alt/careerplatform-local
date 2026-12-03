@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Bot, ClipboardCheck, Compass, Crosshair, Download, Pause, Play, RefreshCw, Smartphone, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, ClipboardCheck, Compass, Crosshair, Download, History, Pause, Play, RefreshCw, Smartphone, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { AiProgress } from "@/components/ui/ai-progress";
@@ -55,6 +55,7 @@ import type {
   DesktopBridgeAutofillStatus,
   DesktopBridgeHistoryEntry,
   DesktopBridgePageProblem,
+  DesktopBridgeSessionEntry,
   DesktopBridgeTab,
   DesktopBridgeTabsState,
 } from "@/types/desktop-bridge";
@@ -267,6 +268,7 @@ export function EmbeddedBrowser({
   // prompt or, with 自动填每一页 on, just fill it.
   const [detected, setDetected] = useState<{ tabId: number; count: number; signature: string; typing?: boolean } | null>(null);
   const [savedBatchCount, setSavedBatchCount] = useState(0);
+  const [lastSessionTabs, setLastSessionTabs] = useState<DesktopBridgeSessionEntry[]>([]);
   const [submitted, setSubmitted] = useState<{
     tabId: number;
     url: string;
@@ -321,7 +323,7 @@ export function EmbeddedBrowser({
   // Latest values for the long-lived IPC listener below, updated in an
   // effect (the lint rule forbids touching refs during render).
   const positionId = tabsState.activeId === null ? "" : jobBindings[tabsState.activeId] || "";
-  const shortcutActionsRef = useRef({ toggleAssistant: () => {}, triggerAutofill: () => {} });
+  const shortcutActionsRef = useRef({ toggleAssistant: () => {}, triggerAutofill: () => {}, nextReady: () => {}, closeTabGuarded: (_tabId?: number) => {} });
   const liveRef = useRef({ positionId, resumeVersionId, autoFill, autofilling, expandBlocks, variantChoice, fillModules });
   useEffect(() => {
     liveRef.current = { positionId, resumeVersionId, autoFill, autofilling, expandBlocks, variantChoice, fillModules };
@@ -709,7 +711,9 @@ export function EmbeddedBrowser({
     });
     const offShortcut = bridge.onShortcut(({ action, tabId }) => {
       if (action === "new-tab") void bridge.newTab();
-      else if (action === "close-tab") void bridge.closeTab(tabId);
+      else if (action === "close-tab") shortcutActionsRef.current.closeTabGuarded(tabId);
+      else if (action === "reopen-closed-tab") void bridge.tabReopenClosed?.();
+      else if (action === "batch-next-ready") shortcutActionsRef.current.nextReady();
       else if (action === "focus-address") addressRef.current?.focus();
       else if (action === "autofill") shortcutActionsRef.current.triggerAutofill();
       else if (action === "toggle-assistant") shortcutActionsRef.current.toggleAssistant();
@@ -752,11 +756,49 @@ export function EmbeddedBrowser({
       }
       if (evt.action === "remember-field") {
         const live = liveRef.current;
+        const trimmedValue = typeof evt.value === "string" ? evt.value.trim() : "";
+        if (trimmedValue) {
+          const pageUrl = evt.pageUrl || currentUrlRef.current || "";
+          const host = hostOf(pageUrl) || "";
+          const crossSite = !!evt.crossSite;
+          void fetch("/api/desktop-browser/remember-field", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              label: evt.label || "字段",
+              value: trimmedValue,
+              mappingKey: evt.mappingKey || "",
+              fieldId: evt.fieldId || "",
+              host,
+              pageUrl,
+              contextKey: live.positionId ? `job:v1:${live.positionId}` : undefined,
+              crossSite,
+            }),
+          })
+            .then(async (res) => {
+              const body = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(body.error || "记住字段失败");
+              const preview = trimmedValue.length > 24 ? `${trimmedValue.slice(0, 24)}…` : trimmedValue;
+              toast.success(`已记住「${evt.label || "该字段"}」= ${preview}（${crossSite ? "跨站通用" : "当前网站"}）`);
+              setPendingRefreshToken((n) => n + 1);
+              void fetch("/api/desktop-browser/pending-changes", { cache: "no-store" })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d: { total?: number } | null) => {
+                  if (typeof d?.total === "number") setPendingChangeCount(d.total);
+                })
+                .catch(() => {});
+            })
+            .catch((err) => {
+              toast.error(err instanceof Error ? err.message : "记住字段失败");
+            });
+          return;
+        }
         void bridge
-          .saveCorrections(live.resumeVersionId || undefined, true, live.positionId || undefined, live.variantChoice || undefined, true)
+          .saveCorrections(live.resumeVersionId || undefined, true, live.positionId || undefined, live.variantChoice || undefined, true, { flushImmediately: true })
           .then((res) => {
-            if ((res?.saved || 0) > 0 || (res?.handTyped || 0) > 0) {
+            if ((res?.saved || 0) > 0 || (res?.handTyped || 0) > 0 || (res?.pending || 0) > 0) {
               toast.success(`已记住「${evt.label || "该字段"}」的新内容，后续网申自动复用`);
+              if (typeof res?.pendingTotal === "number") setPendingChangeCount(res.pendingTotal);
               setPendingRefreshToken((n) => n + 1);
             } else {
               toast.info(`请先在网页上修改「${evt.label || "该字段"}」后再点击「修正并记住」`);
@@ -788,6 +830,9 @@ export function EmbeddedBrowser({
       if (restored) setStatus(restored);
       void bridge.getSavedBatchQueue?.().then((items) => {
         if (Array.isArray(items) && items.length > 0) setSavedBatchCount(items.length);
+      }).catch(() => {});
+      void bridge.getLastSession?.().then((items) => {
+        if (Array.isArray(items) && items.length > 0) setLastSessionTabs(items);
       }).catch(() => {});
       if (initialUrl) {
         if (bridge.openUrl) {
@@ -1100,6 +1145,16 @@ export function EmbeddedBrowser({
         }
         return;
       }
+      if (e.shiftKey && key === "t") {
+        e.preventDefault();
+        void bridge.tabReopenClosed?.();
+        return;
+      }
+      if (e.shiftKey && (e.key === "]" || e.key === "}" || e.code === "BracketRight")) {
+        e.preventDefault();
+        shortcutActionsRef.current.nextReady();
+        return;
+      }
       if (e.shiftKey && key === "f") {
         e.preventDefault();
         shortcutActionsRef.current.triggerAutofill();
@@ -1115,7 +1170,7 @@ export function EmbeddedBrowser({
         void bridge.newTab();
       } else if (key === "w" && activeTab) {
         e.preventDefault();
-        void bridge.closeTab(activeTab.id);
+        shortcutActionsRef.current.closeTabGuarded(activeTab.id);
       } else if (key === "l") {
         // ⌘K stays the App's global search; ⌘L is the browser's address bar.
         e.preventDefault();
@@ -1196,10 +1251,39 @@ export function EmbeddedBrowser({
       });
   }
 
+  const handleNextReadyTab = useCallback(async () => {
+    if (!bridge) return;
+    if (bridge.batchNextReady) {
+      const res = await bridge.batchNextReady().catch(() => null);
+      if (res?.switched) return;
+    }
+    const ready = tabsState.tabs.find((t) => t.fillState?.status === "ready" && t.id !== tabsState.activeId)
+      || tabsState.tabs.find((t) => t.fillState?.status === "ready");
+    if (ready) {
+      await bridge.switchTab(ready.id);
+    } else {
+      toast.info("当前没有待核对提交的预填标签页");
+    }
+  }, [bridge, tabsState.tabs, tabsState.activeId]);
+
+  const handleCloseTabGuarded = useCallback((targetTabId?: number) => {
+    if (!bridge) return;
+    const id = targetTabId ?? tabsState.activeId;
+    if (id == null) return;
+    const target = tabsState.tabs.find((t) => t.id === id);
+    if (target?.pinned) {
+      toast.info("已固定标签页不能通过快捷键关闭；右键标签页可取消固定或关闭");
+      return;
+    }
+    void bridge.closeTab(id);
+  }, [bridge, tabsState.tabs, tabsState.activeId]);
+
   useEffect(() => {
     shortcutActionsRef.current = {
       triggerAutofill: () => handleAutofill(),
       toggleAssistant: () => (assistantOpen ? closePanel() : openPanel()),
+      nextReady: () => void handleNextReadyTab(),
+      closeTabGuarded: (id) => handleCloseTabGuarded(id),
     };
   });
 
@@ -1683,6 +1767,8 @@ export function EmbeddedBrowser({
           onClose={(id) => void bridge.closeTab(id)}
           onNew={() => void bridge.newTab().then(() => setTimeout(() => addressRef.current?.focus(), 80))}
           onToggleExpanded={() => setExpanded(!expanded)}
+          onTabMenu={(id) => void bridge.showTabMenu?.(id)}
+          onTogglePin={(id) => void bridge.tabPin?.(id)}
         />
 
         {/* toolbar */}
@@ -1742,6 +1828,19 @@ export function EmbeddedBrowser({
             >
               {tabsState.batchRunning ? <Loader2 className="size-3.5 animate-spin text-primary" /> : <ClipboardCheck className="size-3.5" />}
               待确认清单 {readyConfirmCount > 0 ? `${readyConfirmCount}/${confirmCandidates.length}` : confirmCandidates.length}
+            </button>
+          )}
+
+          {readyConfirmCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleNextReadyTab()}
+              title={`跳到下一个待核对提交的岗位 (${mod}⇧])`}
+              className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-emerald-700"
+            >
+              <ArrowUpRight className="size-3.5" />
+              下一个待核对
+              <span className="rounded-full bg-white/20 px-1.5 text-[10px] leading-4">{readyConfirmCount}</span>
             </button>
           )}
 
@@ -1856,6 +1955,14 @@ export function EmbeddedBrowser({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
               <DropdownMenuItem onClick={() => void bridge.newTab().then(() => setTimeout(() => addressRef.current?.focus(), 80))}><Plus />新建标签页<DropdownMenuShortcut>{mod}T</DropdownMenuShortcut></DropdownMenuItem>
+              {bridge.tabReopenClosed && (
+                <DropdownMenuItem onClick={() => void bridge.tabReopenClosed?.()}><History />重新打开关闭的标签<DropdownMenuShortcut>{mod}⇧T</DropdownMenuShortcut></DropdownMenuItem>
+              )}
+              {lastSessionTabs.length > 0 && bridge.restoreSession && (
+                <DropdownMenuItem onClick={() => { setLastSessionTabs([]); void bridge.restoreSession?.(); }}>
+                  <History />恢复上次未关标签页 ({lastSessionTabs.length})
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
               <div className="flex items-center gap-1 px-1.5 py-1 text-sm">
                 <span className="flex-1">缩放</span>
@@ -2094,6 +2201,12 @@ export function EmbeddedBrowser({
             onClose={() => setRecordedBar(null)}
             closeLabel="知道了"
             actions={<>
+              {readyConfirmCount > 0 && (
+                <Button size="xs" onClick={() => void handleNextReadyTab()}>
+                  <ArrowUpRight />
+                  下一个待核对 ({readyConfirmCount})
+                </Button>
+              )}
               <Button size="xs" variant="outline" onClick={() => router.push(`/applications/${encodeURIComponent(recordedBar.id)}`)}>打开这条投递</Button>
               <Button size="xs" variant="outline" onClick={() => void undoRecorded()}><Undo2 />撤销</Button>
             </>}
@@ -2294,12 +2407,44 @@ export function EmbeddedBrowser({
         >
           {/* App-drawn, not a page view: it can stay under an open menu. */}
           {!currentUrl && (
-            <NewTabPage
-              links={quickLinks}
-              history={history}
-              onOpen={openUrl}
-              onFocusAddress={() => addressRef.current?.focus()}
-            />
+            <>
+              <NewTabPage
+                links={quickLinks}
+                history={history}
+                onOpen={openUrl}
+                onFocusAddress={() => addressRef.current?.focus()}
+              />
+              {lastSessionTabs.length > 0 && bridge.restoreSession && (
+                <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-4">
+                  <div className="pointer-events-auto flex max-w-xl items-center gap-2.5 rounded-full border bg-card/95 py-1.5 pr-2 pl-3.5 text-xs shadow-md backdrop-blur">
+                    <History className="size-3.5 shrink-0 text-primary" />
+                    <span className="truncate text-foreground">
+                      上次浏览还有 <strong>{lastSessionTabs.length}</strong> 个未关标签页
+                    </span>
+                    <Button
+                      size="xs"
+                      onClick={() => {
+                        setLastSessionTabs([]);
+                        void bridge.restoreSession?.();
+                      }}
+                    >
+                      恢复上次未关标签页 ({lastSessionTabs.length})
+                    </Button>
+                    <button
+                      type="button"
+                      aria-label="忽略上次标签页"
+                      onClick={() => {
+                        setLastSessionTabs([]);
+                        void bridge.dismissLastSession?.();
+                      }}
+                      className="grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
           {showFrozen && (
             // The page's own pixels, a moment old, while App menus cover it.
@@ -2349,6 +2494,9 @@ export function EmbeddedBrowser({
               resumeId={resumeVersionId}
               variantId={variantChoice}
               positionId={positionId}
+              resumeVersions={resumeVersions}
+              activeTabInfo={activeTab ?? null}
+              onResumeChange={selectResumeVersion}
               tab={assistantTab}
               onTab={setAssistantTab}
               onClose={closePanel}

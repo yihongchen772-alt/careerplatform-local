@@ -374,14 +374,14 @@ function cancelFill(tabId, reason = "已停止填写，已填入的内容保留"
   tabFrames(tabId).then((frames) => Promise.all(frames.map((frameId) => runInFrame(tabId, frameId, () => document.documentElement.removeAttribute("data-cp-task")).catch(() => {})))).catch(() => {});
 }
 
-async function saveTab(tabId, onlyUserEdited = false) {
+async function saveTab(tabId, onlyUserEdited = false, opts = {}) {
   if (remembering.has(tabId) || running.has(tabId)) return { saved: 0 };
   remembering.add(tabId);
   let dispose;
   try {
     const context = await adapterFor(tabId); dispose = context.dispose;
     const { resumeVersionId, variantId, autoRemember } = await settings();
-    const result = await core.saveCorrectionsCore(context.adapter, resumeVersionId || undefined, onlyUserEdited, variantId || undefined, !onlyUserEdited || autoRemember !== false);
+    const result = await core.saveCorrectionsCore(context.adapter, resumeVersionId || undefined, onlyUserEdited, variantId || undefined, !onlyUserEdited || autoRemember !== false, opts);
     if (result?.handTyped) {
       const url = context.adapter.url();
       api("fill-stats", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, typed: result.handTyped }) }).catch(() => {});
@@ -411,13 +411,16 @@ function installMemoryWatcher(enabled) {
   let timer;
   const queue = (event) => {
     if (!window.__cpAutoMemoryEnabled || !event.isTrusted) return;
-    if (!event.target?.closest?.("input, textarea, select, .ant-select, .el-select, [role='option'], [role='combobox']")) return;
+    if (!event.target?.closest?.("input, textarea, select, .ant-select, .atsx-select, .el-select, .arco-select, .semi-select, .next-select, .phoenix-select, [class*='sd-Select-container'], [role='option'], [role='combobox'], [role='radio'], [role='checkbox'], [contenteditable='true'], [contenteditable='']")) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (window.__cpAutoMemoryEnabled) chrome.runtime.sendMessage({ type: "auto-memory", url: location.href }).catch(() => {});
     }, 2800);
   };
   for (const event of ["input", "change", "focusout", "click"]) document.addEventListener(event, queue, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") queue(event);
+  }, true);
 }
 
 function installSubmitFlush() {
@@ -764,8 +767,8 @@ const handlers = {
     return { started: true };
   },
   async cancel({ tabId }) { cancelFill(tabId); return { stopped: true }; },
-  async save({ tabId }) {
-    return saveTab(tabId);
+  async save({ tabId, flushImmediately = true, immediateConfirm = true }) {
+    return saveTab(tabId, false, { flushImmediately, immediateConfirm });
   },
   async capture({ tabId }) {
     const page = await pageInfo(tabId);

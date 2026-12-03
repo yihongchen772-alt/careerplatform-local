@@ -1,12 +1,15 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ClipboardCopy, Crosshair, FileText, ListChecks, NotebookPen, Plus, ScanSearch, Settings2, Sparkles, SquareDashedMousePointer, Trash2, Undo2, UserPlus, X } from "lucide-react";
+import { AlertCircle, Briefcase, CheckCircle2, ClipboardCopy, Crosshair, FileText, FolderKanban, GraduationCap, ListChecks, NotebookPen, Paperclip, Plus, ScanSearch, Settings2, Sparkles, SquareDashedMousePointer, Trash2, Undo2, Upload, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { InlinePendingReview } from "@/components/browser/inline-pending-review";
 import { saveQuickPersonalProfile } from "@/lib/actions/account";
+import { addAttachment, pinLibraryAttachment } from "@/lib/actions/attachments";
+import { acceptPendingApplicationChange } from "@/lib/actions/pending-application-change";
+import { ATTACHMENT_ROLE_META, type AttachmentRole } from "@/lib/attachment-roles";
 import { cn } from "@/lib/utils";
-import type { DesktopBridge, DesktopBridgeAutofillOptions, DesktopBridgeAutofillStatus, DesktopBridgeFillSource, FillPlan } from "@/types/desktop-bridge";
+import type { ApplicationSnapshot, DesktopBridge, DesktopBridgeAutofillOptions, DesktopBridgeAutofillStatus, DesktopBridgeFillSource, DesktopBridgeTab, FillPlan } from "@/types/desktop-bridge";
 import { copyText } from "@/lib/copy-text";
 
 export type AssistantTab = "preview" | "result" | "cards" | "pending" | "settings";
@@ -64,8 +67,12 @@ const TABS: { id: AssistantTab; label: string; icon: typeof ScanSearch }[] = [
  * fill settings. It sits beside the page, so the page stays visible and
  * clickable while it is open.
  */
-export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl, resumeId, variantId, positionId, onRegion, tab, onTab, onClose, onPosition, onPreview, onApply, settings, onOpenProfile, pendingCount = 0, pendingRefreshToken = 0, onPendingCountChange, onOpenSettingsPending }: {
-  bridge: DesktopBridge; status: DesktopBridgeAutofillStatus | null; busy: boolean; hasPage: boolean; currentUrl?: string; resumeId: string; variantId: string; positionId: string; onRegion: () => void;
+export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl, resumeId, variantId, positionId, resumeVersions = [], activeTabInfo = null, onResumeChange, onRegion, tab, onTab, onClose, onPosition, onPreview, onApply, settings, onOpenProfile, pendingCount = 0, pendingRefreshToken = 0, onPendingCountChange, onOpenSettingsPending }: {
+  bridge: DesktopBridge; status: DesktopBridgeAutofillStatus | null; busy: boolean; hasPage: boolean; currentUrl?: string; resumeId: string; variantId: string; positionId: string;
+  resumeVersions?: { id: string; name: string; isDefault: boolean }[];
+  activeTabInfo?: DesktopBridgeTab | null;
+  onResumeChange?: (id: string) => void;
+  onRegion: () => void;
   tab: AssistantTab; onTab: (tab: AssistantTab) => void; onClose: () => void;
   onPosition: (id: string) => void; onPreview: (extra?: DesktopBridgeAutofillOptions) => void; onApply: (options: DesktopBridgeAutofillOptions) => void;
   settings: React.ReactNode; onOpenProfile: () => void;
@@ -159,6 +166,9 @@ export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl
           cards={cards}
           rawProfile={rawProfile}
           variantId={variantId}
+          resumeId={resumeId}
+          positionId={positionId}
+          currentUrl={currentUrl}
           bridge={bridge}
           hasPage={hasPage}
           onReload={() => loadProfileCards()}
@@ -168,7 +178,21 @@ export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl
 
       {tab === "pending" && <InlinePendingReview active={tab === "pending"} refreshToken={pendingRefreshToken} onCountChange={onPendingCountChange} onOpenFullPage={onOpenSettingsPending} />}
 
-      {tab === "settings" && settings}
+      {tab === "settings" && (
+        <div className="space-y-5">
+          <PageGapAndAttachmentWorkbench
+            bridge={bridge}
+            hasPage={hasPage}
+            busy={busy}
+            resumeId={activeTabInfo?.resumeVersionId || resumeId}
+            resumeVersions={resumeVersions}
+            activeTabInfo={activeTabInfo}
+            onResumeChange={onResumeChange}
+            onOpenCards={() => onTab("cards")}
+          />
+          {settings}
+        </div>
+      )}
     </div>
   </aside>;
 }
@@ -188,14 +212,296 @@ const QUICK_PERSONAL_SLOTS: { key: string; label: string; placeholder: string }[
   { key: "emergencyPhone", label: "紧急联系人电话", placeholder: "联系人手机号" },
 ];
 
+type QuickRecordCategory = "education" | "experience" | "project";
+
+const QUICK_RECORD_TABS: { id: QuickRecordCategory; label: string; icon: typeof GraduationCap }[] = [
+  { id: "education", label: "教育经历", icon: GraduationCap },
+  { id: "experience", label: "实习/工作", icon: Briefcase },
+  { id: "project", label: "项目经历", icon: FolderKanban },
+];
+
+const WORKBENCH_ROLES: AttachmentRole[] = ["photo", "transcript", "language", "portfolio", "enrollment", "certificate"];
+
+type ResolvedAttachmentOption = {
+  id: string;
+  role: AttachmentRole;
+  category: string;
+  name: string;
+  uploadName: string;
+};
+
+function PageGapAndAttachmentWorkbench({
+  bridge,
+  hasPage,
+  busy,
+  resumeId,
+  resumeVersions,
+  activeTabInfo,
+  onResumeChange,
+  onOpenCards,
+}: {
+  bridge: DesktopBridge;
+  hasPage: boolean;
+  busy: boolean;
+  resumeId: string;
+  resumeVersions: { id: string; name: string; isDefault: boolean }[];
+  activeTabInfo: DesktopBridgeTab | null;
+  onResumeChange?: (id: string) => void;
+  onOpenCards: () => void;
+}) {
+  const [attachments, setAttachments] = useState<ResolvedAttachmentOption[]>([]);
+  const [extraByRole, setExtraByRole] = useState<Partial<Record<AttachmentRole, ResolvedAttachmentOption[]>>>({});
+  const [uploadingRole, setUploadingRole] = useState<AttachmentRole | null>(null);
+  const [checkingGap, setCheckingGap] = useState(false);
+  const [snapshot, setSnapshot] = useState<ApplicationSnapshot | null>(null);
+  const fileInputsRef = useRef<Partial<Record<AttachmentRole, HTMLInputElement | null>>>({});
+
+  const loadAttachments = useCallback((signal?: AbortSignal) => {
+    return fetch("/api/desktop-browser/attachments", { cache: "no-store", signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { attachments?: ResolvedAttachmentOption[] } | null) => {
+        if (Array.isArray(data?.attachments)) setAttachments(data.attachments);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadAttachments(controller.signal);
+    return () => controller.abort();
+  }, [loadAttachments]);
+
+  const overrides = activeTabInfo?.attachmentOverrides || {};
+
+  async function setRoleOverride(role: AttachmentRole, value: string) {
+    const nextVal = value === "__auto__" ? null : value;
+    await bridge.setTabProfile?.({ attachmentOverrides: { [role]: nextVal } }, activeTabInfo?.id).catch(() => false);
+    if (nextVal === "") toast.info(`本标签页已设为跳过上传「${ATTACHMENT_ROLE_META[role].category}」`);
+    else if (nextVal) toast.success(`本标签页已切换「${ATTACHMENT_ROLE_META[role].category}」附件`);
+    else toast.success(`已恢复默认「${ATTACHMENT_ROLE_META[role].category}」匹配`);
+  }
+
+  async function handleQuickUpload(role: AttachmentRole, file: File | undefined) {
+    if (!file) return;
+    setUploadingRole(role);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const upRes = await fetch("/api/upload/library", { method: "POST", body: form });
+      const upData = await upRes.json().catch(() => ({}));
+      if (!upRes.ok || !upData?.url) throw new Error(upData?.error || "上传文件失败");
+      const category = ATTACHMENT_ROLE_META[role].category;
+      const created = await addAttachment({ category, url: upData.url, name: upData.name || file.name });
+      await pinLibraryAttachment(role, created.id).catch(() => null);
+      const item: ResolvedAttachmentOption = {
+        id: created.id,
+        role,
+        category,
+        name: created.name,
+        uploadName: created.name,
+      };
+      setExtraByRole((prev) => ({
+        ...prev,
+        [role]: [item, ...(prev[role] || []).filter((x) => x.id !== item.id)],
+      }));
+      await bridge.setTabProfile?.({ attachmentOverrides: { [role]: created.id } }, activeTabInfo?.id).catch(() => false);
+      await loadAttachments();
+      toast.success(`已上传并绑定「${created.name}」到当前标签页`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "上传失败");
+    } finally {
+      setUploadingRole(null);
+    }
+  }
+
+  async function runGapCheck() {
+    if (!hasPage || checkingGap) return;
+    setCheckingGap(true);
+    try {
+      const snap = await bridge.applicationSnapshot({ detailed: true });
+      setSnapshot(snap);
+      if (!snap) toast.info("当前页面暂不支持表单扫描");
+    } catch {
+      toast.error("扫描本页缺口失败");
+    } finally {
+      setCheckingGap(false);
+    }
+  }
+
+  const requiredMissing = (snapshot?.formFields || []).filter((f) => f.required && !f.filled);
+  const validationErrors = (snapshot?.formFields || []).filter((f) => !!f.validationError);
+  const uploadSlots = snapshot?.uploadSlots || [];
+
+  return (
+    <section className="space-y-3 rounded-lg border bg-background/70 p-2.5 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 font-medium text-foreground">
+          <Paperclip className="size-3.5 text-primary" />
+          本页缺口自检 & 附件预览
+        </span>
+        <Button size="xs" variant="outline" disabled={!hasPage || busy || checkingGap} onClick={() => void runGapCheck()}>
+          <ScanSearch className="size-3" />
+          {checkingGap ? "检查中…" : "自检本页缺口"}
+        </Button>
+      </div>
+
+      {resumeVersions.length > 0 && (
+        <label className="block space-y-1">
+          <span className="text-[11px] text-muted-foreground">当前标签页将上传的简历版本</span>
+          <select
+            aria-label="当前标签页简历版本"
+            disabled={busy}
+            value={resumeId || "none"}
+            onChange={(e) => onResumeChange?.(e.target.value === "none" ? "" : e.target.value)}
+            className={panelSelect}
+          >
+            {resumeVersions.map((r) => (
+              <option key={r.id} value={r.id}>{r.name}{r.isDefault ? "（默认）" : ""}</option>
+            ))}
+            <option value="none">本页不自动传简历</option>
+          </select>
+        </label>
+      )}
+
+      <div className="space-y-1.5">
+        <p className="text-[11px] text-muted-foreground">证明附件预览与单页覆盖（支持直接上传并绑定）</p>
+        {WORKBENCH_ROLES.map((role) => {
+          const meta = ATTACHMENT_ROLE_META[role];
+          const defaultItem = attachments.find((a) => a.role === role) || null;
+          const extras = extraByRole[role] || [];
+          const options = [
+            ...(defaultItem ? [defaultItem] : []),
+            ...extras.filter((x) => x.id !== defaultItem?.id),
+          ];
+          const overrideVal = overrides[role];
+          const selectVal = overrideVal === "" ? "" : overrideVal && options.some((o) => o.id === overrideVal) ? overrideVal : "__auto__";
+          const effectiveItem = overrideVal === "" ? null : options.find((o) => o.id === overrideVal) || defaultItem;
+          return (
+            <div key={role} className="space-y-1 rounded-md border bg-card/60 p-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="font-medium text-foreground">{meta.category}</span>
+                <span className={cn("truncate text-[10px]", effectiveItem ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>
+                  {overrideVal === "" ? "本页跳过" : effectiveItem ? `将传：${effectiveItem.uploadName || effectiveItem.name}` : "未配置"}
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <select
+                  aria-label={`${meta.category}附件选择`}
+                  disabled={busy}
+                  value={selectVal}
+                  onChange={(e) => void setRoleOverride(role, e.target.value)}
+                  className={cn(panelSelect, "h-7 text-[11px]")}
+                >
+                  <option value="__auto__">
+                    {defaultItem ? `默认（${defaultItem.name}）` : "自动匹配（暂无默认文件）"}
+                  </option>
+                  {options.filter((o) => o.id !== defaultItem?.id).map((o) => (
+                    <option key={o.id} value={o.id}>{o.name}</option>
+                  ))}
+                  <option value="">本页跳过不上传</option>
+                </select>
+                <input
+                  ref={(el) => { fileInputsRef.current[role] = el; }}
+                  type="file"
+                  className="hidden"
+                  accept={role === "photo" ? "image/*" : ".pdf,.jpg,.jpeg,.png,.doc,.docx,.zip"}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    void handleQuickUpload(role, file);
+                  }}
+                />
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="h-7 shrink-0 px-1.5 text-[11px]"
+                  disabled={uploadingRole === role}
+                  onClick={() => fileInputsRef.current[role]?.click()}
+                  title={`上传新的${meta.category}并绑定到当前标签页`}
+                >
+                  <Upload className="size-3" />
+                  {uploadingRole === role ? "上传中" : "上传"}
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {snapshot && (
+        <div className="space-y-2 border-t pt-2">
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-foreground">本页表单自检结果</span>
+            <button type="button" className="text-[11px] text-primary hover:underline" onClick={onOpenCards}>
+              去快速补录资料 →
+            </button>
+          </div>
+          {requiredMissing.length === 0 && validationErrors.length === 0 ? (
+            <p className="flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+              <CheckCircle2 className="size-3.5" />
+              未发现必填空缺或校验报错
+            </p>
+          ) : (
+            <div className="space-y-1">
+              {validationErrors.map((f) => (
+                <button
+                  key={`err-${f.id}`}
+                  type="button"
+                  onClick={() => void bridge.focusField(f.id)}
+                  className="flex w-full items-start gap-1.5 rounded bg-destructive/10 px-1.5 py-1 text-left text-[11px] text-destructive hover:bg-destructive/15"
+                >
+                  <AlertCircle className="mt-0.5 size-3 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{f.label}：{f.validationError}</span>
+                </button>
+              ))}
+              {requiredMissing.slice(0, 8).map((f) => (
+                <button
+                  key={`req-${f.id}`}
+                  type="button"
+                  onClick={() => void bridge.focusField(f.id)}
+                  className="flex w-full items-start gap-1.5 rounded bg-amber-500/10 px-1.5 py-1 text-left text-[11px] text-amber-800 hover:bg-amber-500/15 dark:text-amber-300"
+                >
+                  <Crosshair className="mt-0.5 size-3 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">必填未填：{f.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {uploadSlots.length > 0 && (
+            <div className="space-y-1">
+              <span className="text-[11px] text-muted-foreground">页面检测到的上传槽位（{uploadSlots.length}）</span>
+              {uploadSlots.map((slot, i) => {
+                const matchedRole = WORKBENCH_ROLES.find((r) => slot.fileKind === r || ATTACHMENT_ROLE_META[r].category === slot.fileKind);
+                const readyAttach = matchedRole && overrides[matchedRole] !== "" && (overrides[matchedRole] || attachments.some((a) => a.role === matchedRole));
+                return (
+                  <div key={`${slot.label}-${i}`} className="flex items-center justify-between rounded border px-2 py-1 text-[11px]">
+                    <span className="truncate">{slot.label}</span>
+                    <span className={slot.uploaded || readyAttach ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-300"}>
+                      {slot.uploaded ? "页内已上传" : readyAttach ? "已就绪（填写时自动上传）" : "缺文件，请上方上传"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /**
  * 资料点填: click into a box on the page, then a card here, and the value goes
- * in at the caret (⌘Z takes it back). Also supports inline editing/adding custom slots.
+ * in at the caret (⌘Z takes it back). Also supports inline editing/adding custom slots
+ * AND inline quick-entry of education/experience/project records.
  */
 function ProfileCards({
   cards,
   rawProfile,
   variantId,
+  resumeId,
+  positionId,
+  currentUrl,
   bridge,
   hasPage,
   onReload,
@@ -204,6 +510,9 @@ function ProfileCards({
   cards: Card[];
   rawProfile: Record<string, unknown>;
   variantId: string;
+  resumeId: string;
+  positionId: string;
+  currentUrl?: string;
   bridge: DesktopBridge;
   hasPage: boolean;
   onReload: () => Promise<void>;
@@ -215,11 +524,85 @@ function ProfileCards({
   const [extrasDraft, setExtrasDraft] = useState<Record<string, string>>({});
   const [customDraft, setCustomDraft] = useState<CustomFieldItem[]>([]);
 
+  // Inline 快速补录经历/教育/项目 mini-drawer state
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [recordCategory, setRecordCategory] = useState<QuickRecordCategory>("experience");
+  const [recordSaving, setRecordSaving] = useState(false);
+  const [recordDraft, setRecordDraft] = useState<Record<string, string>>({});
+
+  function openRecordDrawer(cat?: QuickRecordCategory) {
+    if (cat) setRecordCategory(cat);
+    if (!recordOpen || cat) {
+      setRecordDraft({});
+      setRecordOpen(true);
+      setEditing(false);
+    } else {
+      setRecordOpen(false);
+    }
+  }
+
+  async function saveQuickRecord() {
+    if (recordSaving) return;
+    const content: Record<string, string> = {};
+    for (const [k, v] of Object.entries(recordDraft)) {
+      const trimmed = v.trim();
+      if (trimmed) content[k] = trimmed;
+    }
+    const anchorKey = recordCategory === "education" ? "school" : recordCategory === "experience" ? "company" : "name";
+    if (!content[anchorKey]) {
+      toast.error(recordCategory === "education" ? "请填写学校名称" : recordCategory === "experience" ? "请填写单位/公司名称" : "请填写项目名称");
+      return;
+    }
+    setRecordSaving(true);
+    try {
+      const captureKey = `quick:${recordCategory}:${Date.now().toString(36)}`;
+      const sourceUrl = currentUrl && /^https?:/i.test(currentUrl) ? currentUrl : "http://localhost/browser";
+      const stageRes = await fetch("/api/desktop-browser/save-corrections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "stage",
+          resumeVersionId: resumeId || undefined,
+          variantId: variantId && variantId !== "default" ? variantId : undefined,
+          contextKey: positionId ? `job:v1:${positionId}` : null,
+          sourceUrl,
+          records: [{ category: recordCategory, content, captureKey }],
+        }),
+      });
+      const stageData = await stageRes.json().catch(() => ({}));
+      if (!stageRes.ok) throw new Error(stageData?.error || "保存失败");
+
+      const pendingRes = await fetch("/api/desktop-browser/pending-changes", { cache: "no-store" });
+      const pendingData = await pendingRes.json().catch(() => null) as {
+        items?: { id: string; kind: string; revision: number; payload?: { captureKey?: string } }[];
+      } | null;
+      const matched = pendingData?.items?.find((item) => item.kind === "record" && item.payload?.captureKey === captureKey);
+      if (matched) {
+        const acc = await acceptPendingApplicationChange(matched.id, {
+          revision: matched.revision,
+          enableAutomatic: true,
+          toResumeTemplate: true,
+          content,
+        });
+        if (!acc.ok) throw new Error(acc.message);
+      }
+      await onReload();
+      setRecordOpen(false);
+      setRecordDraft({});
+      toast.success("已快速补录并同步到网申资料，点卡片可直接填入，一键填写也会识别");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "补录失败");
+    } finally {
+      setRecordSaving(false);
+    }
+  }
+
   function openEditor() {
     if (editing) {
       setEditing(false);
       return;
     }
+    setRecordOpen(false);
     const nextExtras: Record<string, string> = {};
     for (const slot of QUICK_PERSONAL_SLOTS) {
       const val = rawProfile[slot.key];
@@ -270,14 +653,134 @@ function ProfileCards({
   return (
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <Button size="xs" variant={editing ? "default" : "outline"} onClick={openEditor}>
-          <UserPlus className="size-3.5" />
-          {editing ? "收起补充面板" : "补充个人资料 / 自定义空栏"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-1">
+          <Button size="xs" variant={editing ? "default" : "outline"} onClick={openEditor}>
+            <UserPlus className="size-3.5" />
+            {editing ? "收起个人资料" : "补充个人资料"}
+          </Button>
+          <Button size="xs" variant={recordOpen ? "default" : "outline"} onClick={() => openRecordDrawer()}>
+            <Plus className="size-3.5" />
+            {recordOpen ? "收起补录" : "快速补录经历"}
+          </Button>
+        </div>
         <button type="button" className="text-[11px] text-primary hover:underline" onClick={onOpenProfile}>
           完整设置 →
         </button>
       </div>
+
+      {recordOpen && (
+        <div className="space-y-2.5 rounded-lg border bg-background/85 p-2.5 text-xs">
+          <div className="flex items-center gap-1 rounded-md bg-muted p-0.5">
+            {QUICK_RECORD_TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => { setRecordCategory(id); setRecordDraft({}); }}
+                className={cn(
+                  "flex h-6 flex-1 items-center justify-center gap-1 rounded text-[11px] transition-colors",
+                  recordCategory === id ? "bg-card font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Icon className="size-3" />
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {recordCategory === "education" && (
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="col-span-2 block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">学校全称 *</span>
+                <input type="text" placeholder="如：复旦大学" value={recordDraft.school ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, school: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">学历</span>
+                <input type="text" placeholder="本科 / 硕士" value={recordDraft.degree ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, degree: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">专业</span>
+                <input type="text" placeholder="计算机科学与技术" value={recordDraft.major ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, major: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">开始时间</span>
+                <input type="text" placeholder="2022-09" value={recordDraft.start ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, start: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">结束时间</span>
+                <input type="text" placeholder="2026-06" value={recordDraft.end ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, end: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="col-span-2 block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">GPA / 成绩</span>
+                <input type="text" placeholder="如：3.85/4.0" value={recordDraft.gpa ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, gpa: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+            </div>
+          )}
+
+          {recordCategory === "experience" && (
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="col-span-2 block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">单位 / 公司名称 *</span>
+                <input type="text" placeholder="如：字节跳动" value={recordDraft.company ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, company: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">职位名称</span>
+                <input type="text" placeholder="算法实习生" value={recordDraft.role ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, role: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">部门</span>
+                <input type="text" placeholder="选填" value={recordDraft.department ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, department: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">开始时间</span>
+                <input type="text" placeholder="2025-06" value={recordDraft.start ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, start: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">结束时间</span>
+                <input type="text" placeholder="2025-09 / 至今" value={recordDraft.end ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, end: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="col-span-2 block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">工作内容与成果</span>
+                <textarea placeholder="简述负责模块与量化成果" value={recordDraft.description ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, description: e.target.value }))} className={cn(panelText, "min-h-14")} />
+              </label>
+            </div>
+          )}
+
+          {recordCategory === "project" && (
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="col-span-2 block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">项目名称 *</span>
+                <input type="text" placeholder="如：多模态具身导航系统" value={recordDraft.name ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, name: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">担任角色</span>
+                <input type="text" placeholder="核心开发者" value={recordDraft.role ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, role: e.target.value }))} className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring" />
+              </label>
+              <label className="block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">起止时间</span>
+                <div className="flex gap-1">
+                  <input type="text" placeholder="2024-09" value={recordDraft.start ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, start: e.target.value }))} className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-1.5 text-xs outline-none focus-visible:border-ring" />
+                  <input type="text" placeholder="2025-03" value={recordDraft.end ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, end: e.target.value }))} className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-1.5 text-xs outline-none focus-visible:border-ring" />
+                </div>
+              </label>
+              <label className="col-span-2 block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">项目描述</span>
+                <textarea placeholder="项目背景与目标" value={recordDraft.description ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, description: e.target.value }))} className={cn(panelText, "min-h-12")} />
+              </label>
+              <label className="col-span-2 block space-y-0.5">
+                <span className="text-[11px] text-muted-foreground">个人职责与成果</span>
+                <textarea placeholder="本人承担工作与关键指标" value={recordDraft.responsibilities ?? ""} onChange={(e) => setRecordDraft((d) => ({ ...d, responsibilities: e.target.value }))} className={cn(panelText, "min-h-12")} />
+              </label>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-1.5 pt-1">
+            <Button size="xs" variant="ghost" onClick={() => setRecordOpen(false)}>取消</Button>
+            <Button size="xs" disabled={recordSaving} onClick={() => void saveQuickRecord()}>
+              {recordSaving ? "保存中…" : "保存并同步"}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {editing && (
         <div className="space-y-3 rounded-lg border bg-background/80 p-2.5 text-xs">

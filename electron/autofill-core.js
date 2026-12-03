@@ -469,12 +469,30 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   function selectedText(container) {
     // Multi-select tag lists: join all selected tags cleanly.
     const multiTags = typeof container.querySelectorAll === "function"
-      ? Array.from(container.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t))
+      ? Array.from(container.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .ud__select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t))
       : [];
     if (multiTags.length) return [...new Set(multiTags)].join("、");
-    const shown = container.querySelector(".ant-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .ud__select__selector__selectItem, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, .sapMSelectListItemText, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .el-cascader__tags, .select2-selection__rendered, .chosen-single span");
+    const primaryShown = container.querySelector(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, .sapMSelectListItemText, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .el-cascader__tags, .select2-selection__rendered, .chosen-single span");
     // Some portals print their prompt ("输入工作单位名称") where the choice goes.
-    if (shown && clean(shown.textContent) && !PLACEHOLDER_TEXT.test(clean(shown.textContent))) return clean(shown.textContent);
+    if (primaryShown) {
+      const val = clean(primaryShown.textContent || primaryShown.getAttribute?.("title"));
+      if (val && !PLACEHOLDER_TEXT.test(val)) return val;
+    }
+    const rendered = container.querySelector(".ant-select-selection__rendered");
+    if (rendered) {
+      const val = ownText(rendered);
+      if (val && !PLACEHOLDER_TEXT.test(val)) return val;
+    }
+    const ariaSel = container.querySelector("[aria-selected='true']:not([role='option'])");
+    if (ariaSel) {
+      const val = clean(ariaSel.textContent);
+      if (val && !PLACEHOLDER_TEXT.test(val)) return val;
+    }
+    const titleSpan = container.querySelector("span[title]:not([class*='clear']):not([class*='arrow']):not([aria-hidden='true'])");
+    if (titleSpan && !titleSpan.closest?.("[role='listbox'], [role='option'], ul, ol")) {
+      const val = clean(titleSpan.getAttribute("title") || titleSpan.textContent);
+      if (val && !PLACEHOLDER_TEXT.test(val) && !/^(?:clear|close|remove|delete|清除|清空|关闭|删除|取消)$/i.test(val)) return val;
+    }
     // Element UI and cascaders show the choice in a read-only input; Arco,
     // Semi or Fusion keep the input for searching and show it as text.
     const input = container.matches("input") ? container : container.querySelector("input:not([type='hidden'])");
@@ -771,7 +789,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   const groupFor = (field) => {
     const section = field.section || "";
     const text = section || field.label || "";
-    return /校园经历|校内经历|在校经历|学生工作|学生干部|学生职务|社团|校内(?:任职|职务|实践)|在校(?:任职|职务|实践)|任职经历|组织经历|学生会|校园活动/.test(text) ? "campus" : /获奖|荣誉|奖项|奖励|award|honou?r/i.test(text) ? "award" : /(?<!语言|外语)技能(?!证书)|专业特长|(?:^|\W)skills?(?:\W|$)/i.test(text) && !/语言|外语|language/i.test(text) ? "skill" : /项目|project/i.test(text) ? "project" : /实习|工作经历|工作经验|实践经历|internship|employment|work experience/i.test(text) ? "experience" : /教育|学习经历|本科|硕士|博士|大专|学校|education|academic/i.test(text) ? "education" : /语言(?:能力|成绩|水平|证书|技能|考试)|外语(?:能力|水平|成绩|证书|技能|考试)|英语(?:能力|水平|成绩|考试)(?:情况)?$|^(?:外语|语言)$|language(?:s|\s*skills?|\s*proficiency|\s*tests?)?$/i.test(text) ? "language" : null;
+    return /校园经历|校内经历|在校经历|学生工作|学生干部|学生职务|社团|校内(?:任职|职务|实践)|在校(?:任职|职务|实践)|任职经历|组织经历|学生会|校园活动/.test(text) ? "campus" : /获奖|荣誉|奖项|奖励|award|honou?r/i.test(text) ? "award" : /(?<!语言|外语)技能(?!证书)|专业特长|(?:^|\W)skills?(?:\W|$)/i.test(text) && !/语言|外语|language/i.test(text) ? "skill" : /项目|project/i.test(text) ? "project" : /实习|工作经历|工作经验|实践经历|internship|employment|work experience/i.test(text) ? "experience" : /教育|学习经历|本科|硕士|博士|大专|学校|专业|学历|学位|院系|绩点|gpa|入学|毕业|education|academic/i.test(text) ? "education" : /语言(?:能力|成绩|水平|证书|技能|考试)|外语(?:能力|水平|成绩|证书|技能|考试)|英语(?:能力|水平|成绩|考试)(?:情况)?$|^(?:外语|语言)$|language(?:s|\s*skills?|\s*proficiency|\s*tests?)?$/i.test(text) ? "language" : null;
   };
   const isAnchor = (field, group) => {
     const text = field.label || field.placeholder || "";
@@ -1214,8 +1232,8 @@ async function fillFields(pairs, taskId) {
   // synthetic "blur" event never produces). Their inputs may be read-only
   // (no free typing), yet still parse a value set through these events.
   // 飞书's Universe Design box (ud__picker) only keeps a typed date once it is committed the same way.
-  const PICKER = ".ant-picker, .el-date-editor, .el-range-editor, .arco-picker, .semi-datepicker, .ivu-date-picker, .t-date-picker, .ud__picker, .atsx-date-picker, .atsx-date-picker-period-month, .next-date-picker, .next-month-picker, .next-range-picker, .mtd-datepicker, [class*='date-picker'], [class*='datepicker']";
-  const LIBRARY_PICKER = ".ant-picker, .el-date-editor, .el-range-editor, .arco-picker, .semi-datepicker, .ivu-date-picker, .t-date-picker, .ud__picker, .atsx-date-picker, .atsx-date-picker-period-month, .next-date-picker, .next-month-picker, .next-range-picker, .mtd-datepicker";
+  const PICKER = ".ant-picker, .ant-picker-range, .el-date-editor, .el-range-editor, .arco-picker, .semi-datepicker, .ivu-date-picker, .t-date-picker, .ud__picker, .atsx-date-picker, .atsx-date-picker-period-month, .next-date-picker, .next-month-picker, .next-range-picker, .mtd-datepicker, [class*='date-picker'], [class*='datepicker']";
+  const LIBRARY_PICKER = ".ant-picker, .ant-picker-range, .el-date-editor, .el-range-editor, .arco-picker, .semi-datepicker, .ivu-date-picker, .t-date-picker, .ud__picker, .atsx-date-picker, .atsx-date-picker-period-month, .next-date-picker, .next-month-picker, .next-range-picker, .mtd-datepicker";
   const setControlValue = (node, value, setter) => {
     const prev = node.value;
     setter.call(node, value);
@@ -1251,7 +1269,11 @@ async function fillFields(pairs, taskId) {
       // click the option whose label matches
       const radios = findAll('[data-cp-fill-id^="' + p.id + ':"]');
       if (!radios.length && p.mappingKey) { missing.push(p.id); continue; }
-      if (!p.forceOverwrite && radios.some((r) => r.checked || r.getAttribute("data-cp-user-edited") === "1")) {
+      if (radios.some((r) => r.getAttribute("data-cp-user-edited") === "1") && !p.manualOverride) {
+        skipped.push(p.id);
+        continue;
+      }
+      if (!p.forceOverwrite && radios.some((r) => r.checked)) {
         skipped.push(p.id);
         continue;
       }
@@ -1278,7 +1300,11 @@ async function fillFields(pairs, taskId) {
       const groupEl = find('[data-cp-fill-id="' + p.id + '"]');
       if (!boxes.length && p.mappingKey) { missing.push(p.id); continue; }
       if (!boxes.length) { failed.push(p.label || p.id); continue; }
-      if (!p.forceOverwrite && boxes.some((b) => b.checked || b.getAttribute("data-cp-user-edited") === "1")) {
+      if ((boxes.some((b) => b.getAttribute("data-cp-user-edited") === "1") || groupEl?.getAttribute("data-cp-user-edited") === "1") && !p.manualOverride) {
+        skipped.push(p.id);
+        continue;
+      }
+      if (!p.forceOverwrite && boxes.some((b) => b.checked)) {
         skipped.push(p.id);
         continue;
       }
@@ -1332,7 +1358,7 @@ async function fillFields(pairs, taskId) {
         ? (choice.classList.contains("phoenix-radio--checked") || !!choice.querySelector(".phoenix-checkbox__realInput--checked, .phoenix-radio__circle--checked, .phoenix-radio__dot--checked"))
         : choice.getAttribute("aria-checked") === "true";
       const labelOf = (choice) => clean((isPhoenix ? choice.querySelector(".phoenix-radio__radio-text") || choice : choice).textContent);
-      if (!p.forceOverwrite && (choices.some(isOn) || group.getAttribute("data-cp-user-edited") === "1")) { skipped.push(p.id); continue; }
+      if ((group.getAttribute("data-cp-user-edited") === "1" && !p.manualOverride) || (!p.forceOverwrite && choices.some(isOn))) { skipped.push(p.id); continue; }
       const wanted = [p.value, ...(p.alternatives || [])].filter(Boolean);
       const target = wanted.map((val) => choices.find((choice) => labelOf(choice) === val)).find(Boolean)
         || wanted.map((val) => choices.find((choice) => labelOf(choice).includes(val))).find(Boolean);
@@ -1352,12 +1378,14 @@ async function fillFields(pairs, taskId) {
     const rich = !!el && el.isContentEditable && !/^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
     const allowCalOverwrite = !!p.retry && el?.getAttribute("data-cp-filled") && el.getAttribute("data-cp-user-edited") !== "1";
     if (el && el.readOnly && el.closest(".ant-calendar-picker, .atsx-calendar-picker")) {
+      if (el.getAttribute("data-cp-user-edited") === "1" && !p.manualOverride) { skipped.push(p.id); continue; }
       if (el.value && String(el.value).trim() && !allowCalOverwrite) { skipped.push(p.id); continue; }
       if (await pickAntCalendar(el, p.value)) { mark(el, p.source || "profile", p.answerId); confirmManual(el, p); filled.push(p.id); }
       else failed.push(p.label || p.id);
       continue;
     }
     if (el && el.readOnly && el.closest("[class*='sd-Dropdown-container']")) {
+      if (el.getAttribute("data-cp-user-edited") === "1" && !p.manualOverride) { skipped.push(p.id); continue; }
       if (el.value && String(el.value).trim() && !allowCalOverwrite) { skipped.push(p.id); continue; }
       const isSdLocation = !!(el.closest("[class*='location_info'], [class*='region_info']") || /省市区|省市|选择地区/.test(el.getAttribute("placeholder") || ""));
       if (await (isSdLocation ? pickSdLocation(el, p.value) : pickSdCalendar(el, p.value))) { mark(el, p.source || "profile", p.answerId); confirmManual(el, p); filled.push(p.id); }
@@ -1372,14 +1400,17 @@ async function fillFields(pairs, taskId) {
     const placeholder = selected && (!selected.value || /^(?:请(?:选择|选取)|please\s*(?:select|choose)|select\s*(?:one|an?\b)|choose\s*(?:one|an?\b)|[-—]+\s*(?:请选择|select))/i.test(clean(selected.textContent)));
     const current = rich ? clean(el.innerText) : el.value && String(el.value).trim();
     const allowOverwrite = !!p.forceOverwrite || (!!p.retry && el.getAttribute("data-cp-filled") && el.getAttribute("data-cp-user-edited") !== "1");
-    if ((!placeholder && current && !allowOverwrite) || (!p.forceOverwrite && el.getAttribute("data-cp-user-edited") === "1")) {
+    if ((!p.manualOverride && el.getAttribute("data-cp-user-edited") === "1") || (!placeholder && current && !allowOverwrite)) {
       skipped.push(p.id);
       continue;
     }
     if (rich) {
       // execCommand goes through the editor's own input handling (Quill,
-      // wangEditor, CKEditor); plain text is the fallback for simple boxes.
+      // wangEditor, CKEditor); synthetic paste handles ProseMirror/TipTap in
+      // background/modern editors before falling back to textContent.
       const flat = (text) => String(text || "").replace(/\s+/g, "");
+      const richText = () => flat(el.innerText ?? el.textContent ?? "");
+      const snippet = flat(p.value).slice(0, 40);
       el.setAttribute("data-cp-filling", "1");
       try {
         el.focus();
@@ -1390,18 +1421,29 @@ async function fillFields(pairs, taskId) {
         selection.addRange(range);
         let inserted = false;
         try { inserted = document.execCommand("insertText", false, p.value); } catch { inserted = false; }
-        if (!inserted || !flat(el.innerText).includes(flat(p.value).slice(0, 40))) {
+        if ((!inserted || !richText().includes(snippet)) && typeof DataTransfer === "function" && typeof ClipboardEvent === "function") {
+          try {
+            const escHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            const html = String(p.value).split(/\r?\n/).map((line) => `<p>${escHtml(line) || "<br>"}</p>`).join("");
+            const dt = new DataTransfer();
+            dt.setData("text/plain", String(p.value));
+            dt.setData("text/html", html);
+            el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
+            await sleep(40);
+          } catch {}
+        }
+        if (!richText().includes(snippet)) {
           el.textContent = p.value;
           el.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: p.value }) : new Event("input", { bubbles: true }));
         }
         el.dispatchEvent(new Event("change", { bubbles: true }));
         el.blur();
-        el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        if (typeof FocusEvent === "function") el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
         await sleep(60);
       } finally {
         el.removeAttribute("data-cp-filling");
       }
-      if (!flat(el.innerText).includes(flat(p.value).slice(0, 40))) { failed.push(p.label || p.id); continue; }
+      if (!richText().includes(snippet)) { failed.push(p.label || p.id); continue; }
       mark(el, p.source || "profile", p.answerId);
       confirmManual(el, p);
       filled.push(p.id);
@@ -1415,13 +1457,27 @@ async function fillFields(pairs, taskId) {
       continue;
     }
     if (picker) {
+      // If the companion end input of this RangePicker is "至今", tick the
+      // companion toggle BEFORE filling start so blurring a single input won't wipe it.
+      const untilNowEntry = Array.from(picker.querySelectorAll("input"))
+        .map((input) => ({ input, pair: pairs.find((other) => other.id === input.getAttribute("data-cp-fill-id") && other.value === "至今" && !pickerDone.has(other.id)) }))
+        .find((x) => !!x.pair);
+      if (untilNowEntry) {
+        const ticked = await tickUntilNow(picker, untilNowEntry.pair.source || "profile");
+        if (ticked) {
+          untilNowEntry.input.setAttribute("data-cp-until-now", "1");
+          pickerDone.add(untilNowEntry.pair.id);
+          filled.push(untilNowEntry.pair.id);
+          await sleep(60);
+        }
+      }
       // A range picker (开始 + 结束 in one widget) throws away a half-typed
       // range on blur, so both of its inputs are typed before it loses focus.
       const group = Array.from(picker.querySelectorAll("input")).map((input) => {
         const id = input.getAttribute("data-cp-fill-id");
         const pair = input === el ? p : pairs.find((other) => other.id === id && other.value && other.value !== "至今");
         const allowPickerOverwrite = pair && (!!pair.forceOverwrite || (!!pair.retry && (input.getAttribute("data-cp-filled") || picker.getAttribute("data-cp-filled")) && input.getAttribute("data-cp-user-edited") !== "1"));
-        if (pair && (((input.value && String(input.value).trim()) && !allowPickerOverwrite) || input.getAttribute("data-cp-user-edited") === "1")) {
+        if (pair && ((!pair.manualOverride && input.getAttribute("data-cp-user-edited") === "1") || (input.value && String(input.value).trim() && !allowPickerOverwrite))) {
           pickerDone.add(pair.id);
           skipped.push(pair.id);
           return null;
@@ -1530,13 +1586,18 @@ async function fillFields(pairs, taskId) {
       el.value = match.value;
       matchedSelectText = clean(match.textContent);
     } else if (tag === "textarea") {
+      if (typeof FocusEvent === "function") el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
       setControlValue(el, write, nativeTextareaSetter);
     } else {
+      if (typeof FocusEvent === "function") el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
       setControlValue(el, write, nativeInputSetter);
     }
     el.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: String(write) }) : new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     el.dispatchEvent(new Event("blur", { bubbles: true }));
+    if ((tag === "input" || tag === "textarea") && typeof FocusEvent === "function") {
+      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    }
     // Controlled components can revert after input/change handlers run.
     await sleep(60);
     let actual = tag === "select" ? clean(el.options[el.selectedIndex]?.textContent) : String(el.value || "");
@@ -2032,12 +2093,30 @@ async function fillCustomSelects(pairs, taskId) {
   function selectedText(container) {
     // Multi-select tag lists: join all selected tags cleanly.
     const multiTags = typeof container.querySelectorAll === "function"
-      ? Array.from(container.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t))
+      ? Array.from(container.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .ud__select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t))
       : [];
     if (multiTags.length) return [...new Set(multiTags)].join("、");
-    const shown = container.querySelector(".ant-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .ud__select__selector__selectItem, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, .sapMSelectListItemText, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .el-cascader__tags, .select2-selection__rendered, .chosen-single span");
+    const primaryShown = container.querySelector(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, .sapMSelectListItemText, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .el-cascader__tags, .select2-selection__rendered, .chosen-single span");
     // Some portals print their prompt ("输入工作单位名称") where the choice goes.
-    if (shown && clean(shown.textContent) && !PLACEHOLDER_TEXT.test(clean(shown.textContent))) return clean(shown.textContent);
+    if (primaryShown) {
+      const val = clean(primaryShown.textContent || primaryShown.getAttribute?.("title"));
+      if (val && !PLACEHOLDER_TEXT.test(val)) return val;
+    }
+    const rendered = container.querySelector(".ant-select-selection__rendered");
+    if (rendered) {
+      const val = ownText(rendered);
+      if (val && !PLACEHOLDER_TEXT.test(val)) return val;
+    }
+    const ariaSel = container.querySelector("[aria-selected='true']:not([role='option'])");
+    if (ariaSel) {
+      const val = clean(ariaSel.textContent);
+      if (val && !PLACEHOLDER_TEXT.test(val)) return val;
+    }
+    const titleSpan = container.querySelector("span[title]:not([class*='clear']):not([class*='arrow']):not([aria-hidden='true'])");
+    if (titleSpan && !titleSpan.closest?.("[role='listbox'], [role='option'], ul, ol")) {
+      const val = clean(titleSpan.getAttribute("title") || titleSpan.textContent);
+      if (val && !PLACEHOLDER_TEXT.test(val) && !/^(?:clear|close|remove|delete|清除|清空|关闭|删除|取消)$/i.test(val)) return val;
+    }
     // Element UI and cascaders show the choice in a read-only input; Arco,
     // Semi or Fusion keep the input for searching and show it as text.
     const input = container.matches("input") ? container : container.querySelector("input:not([type='hidden'])");
@@ -2046,8 +2125,11 @@ async function fillCustomSelects(pairs, taskId) {
     const text = ownText(container);
     return !/[\p{L}\p{N}]/u.test(text) || PLACEHOLDER_TEXT.test(text) || text === clean(container.getAttribute("placeholder")) || text === clean(input?.getAttribute("placeholder")) ? "" : text;
   }
+  function isUserEditedControl(container) {
+    return container.getAttribute("data-cp-user-edited") === "1" || !!container.querySelector('[data-cp-user-edited="1"]');
+  }
   function hasExistingValue(container) {
-    return !!selectedText(container) || container.getAttribute("data-cp-user-edited") === "1" || !!container.querySelector('[data-cp-user-edited="1"]');
+    return !!selectedText(container) || isUserEditedControl(container);
   }
   function visible(n) {
     const r = n.getBoundingClientRect();
@@ -2224,6 +2306,14 @@ async function fillCustomSelects(pairs, taskId) {
     const v = clean(value);
     const exact = options.find((o) => optionText(o) === v);
     if (exact) return exact;
+    const bareV = v.replace(/[市省]$/, "");
+    if (bareV && bareV.length >= 2) {
+      const adminExact = options.find((o) => {
+        const t = optionText(o);
+        return t === `${bareV}市` || t === `${bareV}省` || t.replace(/[市省]$/, "") === bareV;
+      });
+      if (adminExact) return adminExact;
+    }
     const fuzzy = options.filter((o) => optionText(o).includes(v) || (v.includes(optionText(o)) && optionText(o).length >= 2));
     // 同一个选项列了两遍（远景的「上海市」「上海市」）还是一个选项。
     if (new Set(fuzzy.map(optionText)).size === 1) return fuzzy[0];
@@ -2302,7 +2392,7 @@ async function fillCustomSelects(pairs, taskId) {
     const scroller = scrollers[scrollers.length - 1] || null;
     if (!scroller) return null;
     const stepPx = Math.max(120, Math.floor(scroller.clientHeight * 0.75));
-    const maxSteps = 24;
+    const maxSteps = 60;
     let prevTop = scroller.scrollTop;
     for (let step = 0; step < maxSteps; step++) {
       assertActive();
@@ -2596,8 +2686,8 @@ async function fillCustomSelects(pairs, taskId) {
     }
     // 选了年，Moka 自己把月设成 1：这不是谁填的，还要改成真正的月份。
     // 第二次按真实选项重填时，框里还留着第一次搜索的字。
-    const siteDefault = () => (p.retry || p.forceOverwrite || (!!p.datePart && p.datePart !== "year")) && container.getAttribute("data-cp-user-edited") !== "1";
-    if (hasExistingValue(container) && !siteDefault()) { skipped.push(p.id); continue; }
+    const siteDefault = () => (p.retry || p.forceOverwrite || (!!p.datePart && p.datePart !== "year")) && !isUserEditedControl(container);
+    if ((isUserEditedControl(container) && !p.manualOverride) || (hasExistingValue(container) && !siteDefault())) { skipped.push(p.id); continue; }
     if (typeof container.getAttribute === "function" && typeof container.setAttribute === "function" && container.getAttribute("data-cp-prev-value") == null) {
       container.setAttribute("data-cp-prev-value", selectedText(container).slice(0, 1000));
     }
@@ -2672,9 +2762,11 @@ async function fillCustomSelects(pairs, taskId) {
             pickedCount++;
           }
           if (searchBox && searchBox.value) {
+            const prev = searchBox.value;
+            if (searchBox._valueTracker && typeof searchBox._valueTracker.setValue === "function") searchBox._valueTracker.setValue(prev);
             setter.call(searchBox, "");
-            searchBox.dispatchEvent(new Event("input", { bubbles: true }));
-            await sleep(80);
+            searchBox.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward", data: "" }) : new Event("input", { bubbles: true }));
+            await sleep(50);
           }
         }
       } finally {
@@ -2743,13 +2835,16 @@ async function fillCustomSelects(pairs, taskId) {
       continue;
     }
     let target = pick(options, p);
+    let didSearch = false;
     const offeredAtFirst = options;
     // Searchable selects (and virtual lists that only render a screenful):
     // type the value to narrow the list, then look again.
     const searchInput = container.querySelector("input:not([readonly]):not([type='hidden'])");
-    const maySearch = !offeredAtFirst.length || offeredAtFirst.length > 20 || /学校|学院|院校|专业|城市|地区|国籍|民族|地点|籍贯|生源|户口|school|major|city/i.test(p.label || "");
+    const maySearch = !offeredAtFirst.length || offeredAtFirst.length > 20 || /学校|学院|院校|高校|专业|城市|地区|省市|国家|国籍|民族|地点|意向地|工作地|籍贯|生源|户口|school|major|city|college|country/i.test(p.label || "");
     if (!target && searchInput && maySearch) {
+      didSearch = true;
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+      const preSearchTexts = new Set(offeredAtFirst.map(optionText).filter(Boolean));
       const bareQuery = clean(p.value).replace(/[（(][^）)]*[）)]/g, "").trim();
       const searchQueries = [String(p.value)];
       if (bareQuery && bareQuery !== clean(p.value)) searchQueries.push(bareQuery);
@@ -2757,7 +2852,7 @@ async function fillCustomSelects(pairs, taskId) {
       if (noForeignCountry?.[1] && !searchQueries.includes(noForeignCountry[1].trim())) searchQueries.push(noForeignCountry[1].trim());
       for (const query of searchQueries) {
         searchInput.focus();
-        searchInput.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        if (typeof FocusEvent === "function") searchInput.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
         const prev = searchInput.value;
         setter.call(searchInput, query);
         if (searchInput._valueTracker && typeof searchInput._valueTracker.setValue === "function") searchInput._valueTracker.setValue(prev);
@@ -2767,15 +2862,23 @@ async function fillCustomSelects(pairs, taskId) {
         } else {
           searchInput.dispatchEvent(new Event("input", { bubbles: true }));
         }
-        await sleep(250);
+        if (typeof CompositionEvent === "function") {
+          searchInput.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: query }));
+        }
+        searchInput.dispatchEvent(new KeyboardEvent("keyup", { key: query.slice(-1) || "a", bubbles: true }));
+        await sleep(350);
         assertActive();
         // Wait for non-loading remote options to arrive (up to 900ms fast poll; up to 2400ms for known remote ATS selects).
+        // If the page showed a default/popular-city list before typing, wait up to 600ms for it to update before matching against it.
         const isKnownRemote = container.matches("[class*='sd-Select-container'], .ud__select__selector, .ant-select, .atsx-select, .el-select, .phoenix-select");
         const maxRemoteWait = isKnownRemote ? 2400 : 900;
         for (let waited = 0; waited < maxRemoteWait; waited += 150) {
           options = visibleOptions(container);
-          target = pick(options, { ...p, value: query });
-          if (target) break;
+          const unchangedFromPre = preSearchTexts.size > 0 && options.length === preSearchTexts.size && options.every((o) => preSearchTexts.has(optionText(o)));
+          if (!unchangedFromPre || waited >= 600) {
+            target = pick(options, { ...p, value: query });
+            if (target) break;
+          }
           await sleep(150);
           assertActive();
         }
@@ -2810,9 +2913,11 @@ async function fillCustomSelects(pairs, taskId) {
         }
       }
       if (!target) {
+        const prevSearch = searchInput.value;
+        if (searchInput._valueTracker && typeof searchInput._valueTracker.setValue === "function") searchInput._valueTracker.setValue(prevSearch);
         setter.call(searchInput, "");
-        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
-        await sleep(120);
+        searchInput.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward", data: "" }) : new Event("input", { bubbles: true }));
+        await sleep(50);
         assertActive();
         const restored = visibleOptions(container);
         if (restored.length) options = restored;
@@ -2826,13 +2931,48 @@ async function fillCustomSelects(pairs, taskId) {
       // Verify against the option actually chosen: "北京" picked for 北京市 or
       // "本科" picked for 学士 is a correct fill, not a failed one.
       const wanted = optionText(target);
-      target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-      target.click();
-      await sleep(150);
-      assertActive();
-      let visibleValue = selectedText(container);
+      const NUMERIC_SELECTION = /^\d+(?:[年月日号])?$/;
+      const valueMatchesSelection = (vis, want, raw) => {
+        const a = clean(vis);
+        if (!a) return false;
+        const b = clean(want);
+        const c = clean(raw);
+        if (NUMERIC_SELECTION.test(b) || NUMERIC_SELECTION.test(c)) {
+          const ad = a.replace(/[^\d]/g, "");
+          const bd = b.replace(/[^\d]/g, "");
+          const cd = c.replace(/[^\d]/g, "");
+          return a === b || (!!c && a === c) || (!!ad && (ad === bd || (!!cd && ad === cd)));
+        }
+        if (a === b || (b && (a.includes(b) || b.includes(a)))) return true;
+        if (c && (a === c || a.includes(c) || c.includes(a))) return true;
+        return false;
+      };
+      const isOptionSelected = (opt) =>
+        opt.getAttribute?.("aria-selected") === "true" ||
+        opt.classList?.contains("ant-select-item-option-selected") ||
+        opt.classList?.contains("selected") ||
+        opt.classList?.contains("is-selected");
+      let visibleValue = didSearch ? "" : selectedText(container);
+      const alreadyPicked = !didSearch && (
+        (visibleValue && isOptionSelected(target)) ||
+        (visibleValue && (
+          NUMERIC_SELECTION.test(clean(wanted)) || NUMERIC_SELECTION.test(clean(p.value))
+            ? valueMatchesSelection(visibleValue, wanted, p.value)
+            : (clean(visibleValue) === clean(wanted) ||
+               (clean(wanted).length >= 2 && clean(visibleValue).includes(clean(wanted))) ||
+               (clean(p.value).length >= 2 && clean(visibleValue).includes(clean(p.value))))
+        ))
+      );
+      // Guard against duplicate click / toggle-off if already selected & matching target option.
+      if (!alreadyPicked) {
+        target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        target.click();
+        await sleep(150);
+        assertActive();
+        visibleValue = selectedText(container);
+      }
       // Silent-rejection self-retry: some custom dropdowns need pointerup/mouseup or Enter key to commit.
-      if (!visibleValue || !(visibleValue === wanted || visibleValue.includes(wanted) || visibleValue.includes(clean(p.value)))) {
+      if (!valueMatchesSelection(visibleValue, wanted, p.value) && !isOptionSelected(target)) {
         for (const evType of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
           target.dispatchEvent(new MouseEvent(evType, { bubbles: true, cancelable: true, view: window }));
         }
@@ -2841,7 +2981,7 @@ async function fillCustomSelects(pairs, taskId) {
         assertActive();
         visibleValue = selectedText(container);
       }
-      if (visibleValue && (visibleValue === wanted || visibleValue.includes(wanted) || visibleValue.includes(clean(p.value)))) {
+      if (valueMatchesSelection(visibleValue, wanted, p.value)) {
         mark(container, p.source || "profile");
         if (p.answerId) container.setAttribute("data-cp-answer-id", p.answerId);
         if ((p.source || "profile") === "profile") container.setAttribute("data-cp-profile-filled", "1");
@@ -3084,6 +3224,8 @@ function trackUserEdits() {
   if (document.__cpUserEditTrackerInstalled) return;
   document.__cpUserEditTrackerInstalled = true;
   const stamp = (el) => {
+    if (!el || typeof el.setAttribute !== "function") return;
+    if (el.hasAttribute?.("data-cp-filling") || el.closest?.("[data-cp-filling='1']")) return;
     el.setAttribute("data-cp-user-edited", "1");
     el.setAttribute("data-cp-user-edited-at", String(Date.now()));
     el.setAttribute("data-cp-memory-pending", "1");
@@ -3121,30 +3263,91 @@ function trackUserEdits() {
     if (event.isTrusted) document.__cpLastPointer = { el: origin(event), at: Date.now() };
   }, true);
   let selected = null;
+  let activeObserver = null;
+  const CUSTOM_TRACK_SEL = ".ant-select, .atsx-select, .el-select, .el-cascader, .arco-select, .arco-cascader, .semi-select, .semi-cascader, .next-select, .next-cascader, .mtd-select, .mtd-cascader, .n-select, .n-cascader, .t-select, .t-cascader, .ivu-select, .select2-container, .chosen-container, .select__control, .ud__select__selector, .phoenix-select, [class*='sd-Select-container'], [data-cp-generic-select], [role='combobox'], button[aria-haspopup='listbox'], .ant-picker, .ant-calendar-picker, .atsx-calendar-picker, .el-date-editor, .el-range-editor, .arco-picker, .semi-datepicker, .t-date-picker, .ud__picker, .next-date-picker";
   const shownValue = (el) => {
-    const tags = Array.from(el.querySelectorAll?.(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .select__multi-value__label, .phoenix-select__tag") || []).map((n) => (n.textContent || "").trim()).filter(Boolean);
+    if (!el || typeof el.querySelector !== "function") return "";
+    const tags = Array.from(el.querySelectorAll?.(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .select__multi-value__label, .phoenix-select__tag, .ud__select__tag") || []).map((n) => (n.textContent || "").trim()).filter(Boolean);
     if (tags.length) return tags.join("、");
-    return (el.querySelector(".ant-select-selection-item, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .ud__select__selector__selectItem, .phoenix-select__tipEle, .next-select-values, .select__single-value, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent)")?.textContent || el.value || (el.matches("button, [role='combobox']") ? el.textContent : "") || "").trim();
+    const primary = el.querySelector(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .n-base-selection-input__content, .n-base-selection-tag-wrapper, .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .next-select-values, .select__single-value, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .select2-selection__rendered, .chosen-single span");
+    if (primary && (primary.textContent || primary.getAttribute?.("title") || "").trim()) {
+      return (primary.textContent || primary.getAttribute?.("title") || "").trim();
+    }
+    const rendered = el.querySelector(".ant-select-selection__rendered, [aria-selected='true']:not([role='option']), span[title]:not([class*='clear']):not([class*='arrow'])");
+    if (rendered && (rendered.getAttribute?.("title") || rendered.textContent || "").trim()) {
+      return (rendered.getAttribute?.("title") || rendered.textContent || "").trim();
+    }
+    const innerInputs = Array.from(el.querySelectorAll?.("input:not([type='hidden'])") || []);
+    const innerVals = innerInputs.map((i) => (i.value || "").trim()).filter(Boolean);
+    if (innerVals.length) return innerVals.join(" ~ ");
+    return (el.value || (el.matches?.("button, [role='combobox']") ? el.textContent : "") || "").trim();
+  };
+  const watchCandidate = (candidate) => {
+    if (!candidate || !candidate.el) return;
+    if (activeObserver) { try { activeObserver.disconnect(); } catch {} activeObserver = null; }
+    const checkCommitted = () => {
+      if (!candidate.el.isConnected) return false;
+      if (shownValue(candidate.el) !== candidate.value) {
+        stamp(candidate.el);
+        for (const inp of candidate.el.querySelectorAll?.("input:not([type='hidden'])") || []) stamp(inp);
+        if (selected && selected.el === candidate.el) selected = null;
+        if (activeObserver) { try { activeObserver.disconnect(); } catch {} activeObserver = null; }
+        return true;
+      }
+      return false;
+    };
+    if (typeof MutationObserver === "function") {
+      try {
+        const obs = new MutationObserver(() => { checkCommitted(); });
+        obs.observe(candidate.el, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["value", "class", "aria-selected", "aria-checked", "title"] });
+        activeObserver = obs;
+        setTimeout(() => { try { obs.disconnect(); } catch {} if (activeObserver === obs) activeObserver = null; }, 2200);
+      } catch {}
+    }
+    setTimeout(checkCommitted, 150);
+    setTimeout(checkCommitted, 600);
   };
   document.addEventListener("pointerdown", (event) => {
     if (!event.isTrusted) return;
-    const el = origin(event)?.closest?.(".ant-select, .el-select, .el-cascader, .arco-select, .semi-select, .next-select, .mtd-select, .n-select, .t-select, .select__control, .ud__select__selector, .phoenix-select, [class*='sd-Select-container'], [data-cp-generic-select], [role='combobox'], button[aria-haspopup='listbox']");
+    const el = origin(event)?.closest?.(CUSTOM_TRACK_SEL);
     if (el) selected = { el, at: Date.now(), value: shownValue(el) };
   }, true);
   document.addEventListener("click", (event) => {
     if (!event.isTrusted) return;
-    // ARIA radio groups have no input events; a click on an option is the edit.
-    const choice = origin(event)?.closest?.("[role='radio']");
-    const group = choice?.closest("[role='radiogroup']");
-    if (group) setTimeout(() => { if (choice.getAttribute("aria-checked") === "true") stamp(group); }, 100);
+    const target = origin(event);
+    // ARIA radio groups & Phoenix radio groups have no native input events; a click on an option is the edit.
+    const choice = target?.closest?.("[role='radio'], .phoenix-radio");
+    const group = choice?.closest?.("[role='radiogroup'], .phoenix-radio-group");
+    if (group) {
+      setTimeout(() => {
+        if (choice.getAttribute("aria-checked") === "true" || choice.classList?.contains("phoenix-radio--checked") || choice.querySelector?.(".phoenix-radio__circle--checked, .phoenix-radio__dot--checked")) {
+          stamp(group);
+        }
+      }, 100);
+    }
     if (!selected || Date.now() - selected.at > 30000) return;
-    const candidate = selected;
-    setTimeout(() => {
-      if (shownValue(candidate.el) !== candidate.value) {
-        stamp(candidate.el);
-        selected = null;
+    watchCandidate(selected);
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (!event.isTrusted) return;
+    const key = event.key;
+    if (!["Enter", " ", "ArrowDown", "ArrowUp"].includes(key)) return;
+    const target = origin(event);
+    const custom = target?.closest?.(CUSTOM_TRACK_SEL);
+    if (custom && (!selected || selected.el !== custom)) {
+      selected = { el: custom, at: Date.now(), value: shownValue(custom) };
+    }
+    if (key === "Enter" || key === " ") {
+      const radioGroup = target?.closest?.("[role='radiogroup'], .phoenix-radio-group");
+      if (radioGroup) {
+        setTimeout(() => {
+          if (radioGroup.querySelector("[aria-checked='true'], .phoenix-radio--checked")) stamp(radioGroup);
+        }, 120);
       }
-    }, 150);
+      if (selected && Date.now() - selected.at <= 30000) {
+        watchCandidate(selected);
+      }
+    }
   }, true);
 }
 
@@ -3318,10 +3521,15 @@ function readFieldValues(ids) {
     }
     if (el.isContentEditable && tag !== "input" && tag !== "textarea") return String(el.innerText || "").trim();
     if (tag === "input" || tag === "textarea") return String(el.value || "").trim();
-    const multiTags = Array.from(el.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t));
+    const multiTags = Array.from(el.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .ud__select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t));
     if (multiTags.length) return [...new Set(multiTags)].join("、");
-    const shown = el.querySelector(".ant-select-selection-item, .ant-select-selection-selected-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .atsx-select-selection-selected-value, .ud__select__selector__selectItem, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text");
-    if (shown && clean(shown.textContent) && !PLACEHOLDER_TEXT.test(clean(shown.textContent))) return clean(shown.textContent);
+    const shown = el.querySelector(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text");
+    if (shown && clean(shown.textContent || shown.getAttribute?.("title")) && !PLACEHOLDER_TEXT.test(clean(shown.textContent || shown.getAttribute?.("title")))) return clean(shown.textContent || shown.getAttribute?.("title"));
+    const titleSpan = el.querySelector("[aria-selected='true']:not([role='option']), span[title]:not([class*='clear']):not([class*='arrow']):not([aria-hidden='true'])");
+    if (titleSpan && !titleSpan.closest?.("[role='listbox'], [role='option'], ul, ol")) {
+      const val = clean(titleSpan.getAttribute?.("title") || titleSpan.textContent);
+      if (val && !PLACEHOLDER_TEXT.test(val) && !/^(?:clear|close|remove|delete|清除|清空|关闭|删除|取消)$/i.test(val)) return val;
+    }
     const input = el.querySelector("input:not([type='hidden'])");
     if (input && clean(input.value) && !PLACEHOLDER_TEXT.test(clean(input.value))) return clean(input.value);
     const copy = el.cloneNode(true);
@@ -3394,10 +3602,15 @@ function clearSavedUserEdits(saved) {
     }
     if (el.isContentEditable && tag !== "input" && tag !== "textarea") return String(el.innerText || "").trim();
     if (tag === "input" || tag === "textarea") return String(el.value || "").trim();
-    const multiTags = Array.from(el.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t));
+    const multiTags = Array.from(el.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .ud__select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t));
     if (multiTags.length) return [...new Set(multiTags)].join("、");
-    const shown = el.querySelector(".ant-select-selection-item, .ant-select-selection-selected-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .atsx-select-selection-selected-value, .ud__select__selector__selectItem, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text");
-    if (shown && clean(shown.textContent) && !PLACEHOLDER_TEXT.test(clean(shown.textContent))) return clean(shown.textContent);
+    const shown = el.querySelector(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text");
+    if (shown && clean(shown.textContent || shown.getAttribute?.("title")) && !PLACEHOLDER_TEXT.test(clean(shown.textContent || shown.getAttribute?.("title")))) return clean(shown.textContent || shown.getAttribute?.("title"));
+    const titleSpan = el.querySelector("[aria-selected='true']:not([role='option']), span[title]:not([class*='clear']):not([class*='arrow']):not([aria-hidden='true'])");
+    if (titleSpan && !titleSpan.closest?.("[role='listbox'], [role='option'], ul, ol")) {
+      const val = clean(titleSpan.getAttribute?.("title") || titleSpan.textContent);
+      if (val && !PLACEHOLDER_TEXT.test(val) && !/^(?:clear|close|remove|delete|清除|清空|关闭|删除|取消)$/i.test(val)) return val;
+    }
     const input = el.querySelector("input:not([type='hidden'])");
     if (input && clean(input.value) && !PLACEHOLDER_TEXT.test(clean(input.value))) return clean(input.value);
     const copy = el.cloneNode(true);
@@ -3429,8 +3642,8 @@ function clearSavedUserEdits(saved) {
   }
 }
 
-function memoryCandidate(snapshot, filledList, onlyUserEdited = false) {
-  if (onlyUserEdited && (!snapshot.userEdited || snapshot.active || !snapshot.editedAt || Date.now() - snapshot.editedAt < 2500)) return null;
+function memoryCandidate(snapshot, filledList, onlyUserEdited = false, flushImmediately = false) {
+  if (onlyUserEdited && (!snapshot.userEdited || (!flushImmediately && (snapshot.active || !snapshot.editedAt || Date.now() - snapshot.editedAt < 2500)))) return null;
   if (snapshot.profileFilled && !snapshot.userEdited) return null;
   const value = String(snapshot.value || "").trim();
   if (!value) return null;
@@ -4131,30 +4344,122 @@ function isForbiddenMemoryField(field) {
   return isThirdPartyField(field) || /身份证|证件(?:号|号码)|护照|签名|密码|验证码|银行卡|银行账号|卡号|信用卡|支付|社保号|税号|紧急联系人|家庭成员|passport|password|captcha|bank.?account|credit.?card|social.?security|verification.?code|one.?time.?code/i.test(fieldHaystack(field));
 }
 
+const FIELD_MEMORY_RULES = [
+  [/^(?:姓名|真实姓名|full\s*name|name)$/i, "姓名"],
+  [/^(?:英文名|英文姓名|english\s*name)$/i, "英文名"],
+  [/^(?:性别|gender|sex)$/i, "性别"],
+  [/^(?:出生日期|出生年月|生日|date\s*of\s*birth|birth\s*date|birthday)$/i, "出生日期"],
+  [/^(?:年龄|周岁|age)$/i, "年龄"],
+  [/^(?:民族|ethnicity|ethnic)$/i, "民族"],
+  [/^(?:政治面貌|political\s*status|politics)$/i, "政治面貌"],
+  [/^(?:入党时间|入团时间|入党日期|入团日期|入党[（(]团[）)]时间)$/i, "入党时间"],
+  [/^(?:籍贯|家乡|老家|hometown)$/i, "籍贯"],
+  [/^(?:出生地|出生地点|place\s*of\s*birth)$/i, "出生地"],
+  [/^(?:是否落户|是否需要落户|是否需要(?:公司)?解决(?:户口|落户)|户口解决|落户意向|落户需求)$/i, "是否落户"],
+  [/^(?:户口性质|户口类型|户籍类型|户籍性质)$/i, "户口性质"],
+  [/^(?:户口所在地|户籍所在地|户籍地|户口|户籍|household\s*place)$/i, "户口所在地"],
+  [/^(?:生源地|生源所在地)$/i, "生源地"],
+  [/^(?:档案所在地|档案存放地?)$/i, "档案所在地"],
+  [/^(?:婚姻状况|婚姻情况|婚否|marital\s*status)$/i, "婚姻状况"],
+  [/^(?:健康状况|身体状况|health\s*status)$/i, "健康状况"],
+  [/^(?:身高|身高[（(]cm[）)])$/i, "身高"],
+  [/^(?:体重|体重[（(]kg[）)])$/i, "体重"],
+  [/^(?:宗教信仰|religion)$/i, "宗教信仰"],
+  [/^(?:是否独生子女|独生子女|only\s*child)$/i, "独生子女"],
+  [/^(?:手机|手机号|手机号码|电话|电话号码|联系电话|联系方式|phone|mobile|mobile\s*phone|phone\s*number|tel)$/i, "手机"],
+  [/^(?:邮箱|电子邮箱|邮箱地址|电子邮件|email|email\s*address|e-mail)$/i, "邮箱"],
+  [/^(?:微信|微信号|wechat|weixin)$/i, "微信"],
+  [/^(?:qq|qq号|qq号码)$/i, "QQ"],
+  [/^(?:地址|详细地址|通讯地址|通信地址|联系地址|现住址|家庭住址|居住地址|邮寄地址|address|mailing\s*address|home\s*address)$/i, "地址"],
+  [/^(?:邮编|邮政编码|zip\s*code|postal\s*code)$/i, "邮编"],
+  [/^(?:学校|毕业院校|毕业学校|院校|院校名称|学校名称|school|university|school\s*name)$/i, "学校"],
+  [/^(?:院系|所在院系|学院|所在学院|学院名称|department)$/i, "院系"],
+  [/^(?:专业|所学专业|专业名称|major|field\s*of\s*study)$/i, "专业"],
+  [/^(?:学历|最高学历|education\s*level|highest\s*education)$/i, "学历"],
+  [/^(?:学位|最高学位|degree|highest\s*degree)$/i, "学位"],
+  [/^(?:培养方式|学历类型|学历性质|教育类型)$/i, "培养方式"],
+  [/^(?:学习形式|教育形式|就读方式|study\s*mode)$/i, "学习形式"],
+  [/^(?:学制|具体学制)$/i, "学制"],
+  [/^(?:gpa|绩点|平均绩点|平均成绩|学习成绩)$/i, "GPA"],
+  [/^(?:成绩排名|专业排名|绩点排名|年级排名|班级排名|排名)$/i, "成绩排名"],
+  [/^(?:英语水平|英语等级|外语水平|外语等级|四六级|四六级成绩|四六级分数|四六级等级|四六级水平|英语能力|语言水平|英语成绩|cet-?[46](?:成绩|分数)?|english\s*level|english\s*proficiency)$/i, "英语水平"],
+  [/^(?:计算机水平|计算机等级|计算机能力)$/i, "计算机水平"],
+  [/^(?:毕业届别|届别|应届年份|毕业年份|graduation\s*(?:year|cohort|class))$/i, "毕业届别"],
+  [/^(?:研究方向|研究领域|research\s*(?:direction|interest|area|topic))$/i, "研究方向"],
+  [/^(?:主修课程|专业课程|核心课程|主要课程|courses?)$/i, "主修课程"],
+  [/^(?:导师|导师姓名|指导教师|指导老师|advisor|supervisor)$/i, "导师姓名"],
+  [/^(?:论文发表(?:情况)?|发表论文|学术论文|论文情况|论文题目|毕业论文|publications?|thesis)$/i, "论文发表"],
+  [/^(?:期望城市|意向城市|期望工作城市|意向工作城市|期望工作地|意向工作地|期望工作地点|意向工作地点|工作地点|工作城市|意向地点|期望地点|preferred\s*cit(?:y|ies)|work\s*location)$/i, "期望城市"],
+  [/^(?:现居城市|现住城市|所在城市|居住城市|现所在地|current\s*city)$/i, "现居城市"],
+  [/^(?:所在国家|居住国家|国家或地区|国家\/地区|country(?:\s*\/\s*region)?|country\s*of\s*residence)$/i, "所在国家"],
+  [/^(?:期望岗位|期望职位|意向岗位|意向职位|求职意向|target\s*role)$/i, "期望岗位"],
+  [/^(?:招聘类型|求职类型|应聘类型|投递类型|校招类型|recruitment\s*type)$/i, "招聘类型"],
+  [/^(?:期望薪资|期望月薪|期望年薪|期望薪酬|期望待遇|薪资要求|薪资期望|expected\s*salary)$/i, "期望薪资"],
+  [/^(?:目前薪资|当前薪资|现薪资|current\s*salary)$/i, "目前薪资"],
+  [/^(?:最早到岗时间|到岗时间|到岗日期|可到岗时间|可入职时间|最早入职时间|available\s*from|availability\s*date)$/i, "最早到岗时间"],
+  [/^(?:实习时长|可实习时长|实习周期|可实习时间|internship\s*duration)$/i, "实习时长"],
+  [/^(?:每周实习天数|每周可实习天数|每周实习时间|每周出勤天数|出勤天数)$/i, "每周实习天数"],
+  [/^(?:是否接受调剂|接受调剂|服从调剂|岗位调剂|方向调剂)$/i, "是否接受调剂"],
+  [/^(?:是否服从(?:工作(?:地点)?|岗位)?分配|服从分配|工作地点调剂|是否接受地点调剂)$/i, "是否服从分配"],
+  [/^(?:是否接受转正|能否转正|转正意向|可否转正)$/i, "是否接受转正"],
+  [/^(?:是否接受加班|能否接受加班|接受加班)$/i, "是否接受加班"],
+  [/^(?:是否接受出差|能否接受出差|接受出差)$/i, "是否接受出差"],
+  [/^(?:是否接受外派|能否接受外派|接受外派)$/i, "是否接受外派"],
+  [/^(?:招聘信息来源|信息来源|获知渠道|了解渠道|得知渠道|从何处得知|how\s*did\s*you\s*hear.*)$/i, "招聘信息来源"],
+  [/^(?:最高)?(?:获奖级别|奖励级别|奖项级别|荣誉级别|award\s*level)$/i, "获奖级别"],
+  [/^(?:个人主页|个人网站|作品集|作品链接|github|portfolio|homepage)$/i, "个人主页"],
+  [/^(?:兴趣爱好|个人爱好|爱好特长|爱好|hobbies)$/i, "兴趣爱好"],
+  [/^(?:个人优势|个人核心优势|核心优势|核心竞争力|自身优势|自我优势|strengths?)$/i, "个人优势"],
+  [/^(?:为什么选择我们.*|为何选择我们.*|求职动机|为什么申请.*|为何应聘.*|why\s*(?:us|our\s*company|join\s*us|apply).*)$/i, "为什么选择我们"],
+  [/^(?:职业规划|未来规划|个人规划|career\s*plan)$/i, "职业规划"],
+  [/^(?:自我评价|个人评价|自我描述|自我介绍|个人介绍|个人简介|self\s*(?:introduction|evaluation))$/i, "自我评价"],
+  [/^(?:工作年限|工作经验年限|work\s*years)$/i, "工作年限"],
+  [/^(?:目前状态|在职状态|求职状态|当前状态|就业状态|employment\s*status)$/i, "目前状态"],
+  [/^(?:离职原因|跳槽原因|离开原因|reason\s*for\s*leaving)$/i, "离职原因"],
+  [/^(?:竞业协议|竞业限制|有无竞业|non-?compete)$/i, "竞业协议"],
+];
+
 function fieldMemoryKey(field) {
   const raw = String(field.label || field.placeholder || field.name || "").trim();
-  const label = raw.replace(/[＊*：:\s]+/g, " ").trim().toLowerCase();
+  const label = raw.replace(/^[＊*\s]+|[＊*：:\s?？]+$/g, "").replace(/^(?:请(?:输入|选择|填写))/g, "").replace(/[＊*：:\s]+/g, " ").trim().toLowerCase();
   if (!label || isForbiddenMemoryField(field)) return null;
-  if (/^(?:姓名|真实姓名|full name|name)$/.test(label)) return "姓名";
-  if (/^(?:学校|毕业院校|院校|school|university|school name)$/.test(label)) return "学校";
-  if (/^(?:手机|手机号|电话|电话号码|联系电话|phone|mobile|mobile phone|phone number|tel)$/.test(label)) return "手机";
-  if (/^(?:邮箱|电子邮箱|邮箱地址|email|email address|e-mail)$/.test(label)) return "邮箱";
-  if (/^(?:地址|详细地址|通讯地址|联系地址|现住址|家庭住址|address|mailing address|home address)$/.test(label)) return "地址";
-  if (/^(?:专业|所学专业|major)$/.test(label)) return "专业";
-  if (/^(?:学历|最高学历|degree|education level)$/.test(label)) return "学历";
-  if (/^(?:性别|gender)$/.test(label)) return "性别";
-  if (/^(?:出生日期|出生年月|生日|date of birth|birth date)$/.test(label)) return "出生日期";
+  const deParen = label.replace(/[（(][^）)]*[）)]/g, "").replace(/\s+/g, " ").trim();
+  for (const [pattern, key] of FIELD_MEMORY_RULES) {
+    if (pattern.test(label) || (deParen && pattern.test(deParen))) return key;
+  }
   // Unknown labels stay portal-local: do not reuse an employer-specific field
   // on another company's site just because its wording happens to match.
   return raw.slice(0, 500);
+}
+
+function hostFromContext(contextKey) {
+  const raw = String(contextKey || "").trim();
+  if (!raw) return "";
+  if (raw.startsWith("host:")) return raw.slice(5).toLowerCase();
+  const cleaned = raw.replace(/^(?:page:v2:|tenant:v2:)/, "");
+  try {
+    return new URL(cleaned).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 function matchRememberedField(field, memories, contextKey) {
   if (isForbiddenMemoryField(field)) return null;
   const key = fieldMemoryKey(field);
   if (!key) return null;
-  const matches = (memories || []).filter((item) => item.questionLabel === key && (!item.contextKey || item.contextKey === contextKey));
-  const selected = matches.find((item) => item.contextKey === contextKey) || matches.find((item) => !item.contextKey);
+  const host = hostFromContext(contextKey);
+  const matches = (memories || []).filter((item) => {
+    if (item.questionLabel !== key) return false;
+    if (!item.contextKey) return true;
+    if (contextKey && item.contextKey === contextKey) return true;
+    if (host && (item.contextKey === host || item.contextKey === `host:${host}`)) return true;
+    return false;
+  });
+  const selected =
+    matches.find((item) => contextKey && item.contextKey === contextKey) ||
+    matches.find((item) => host && (item.contextKey === host || item.contextKey === `host:${host}`)) ||
+    matches.find((item) => !item.contextKey);
   return selected ? matchFieldOption(field, selected.answer) : null;
 }
 
@@ -4285,7 +4590,10 @@ function educationFieldKind(haystack, inSection, bare = "") {
   if ((inSection || /学校|院校|school|university/i.test(haystack)) && /(?:学校|院校)所在地|school.?location/i.test(haystack)) return "location";
   if (inSection && /^(?:学习形式|就读方式|教育形式|受教育类型|教育类型|教育方式)$/.test(bare)) return "mode";
   if (/学校|院校|school|university|college/i.test(haystack)) return /城市|所在地|地区|省份|类型|性质|层次|排名|city|type|rank/i.test(haystack) ? null : "school";
-  if (/专业|major|field of study/i.test(haystack)) return /技能|证书|资格|排名|方向|课程|实践|能力|第二专业|辅修|双学位/.test(haystack) ? null : "major";
+  if (/专业|major|field of study/i.test(haystack)) {
+    const cleanForCat = String(haystack || "").replace(/先选\S*?(?:后|再)/g, "");
+    return /技能|证书|资格|排名|方向|课程|实践|能力|第二专业|辅修|双学位/.test(haystack) || /专业门类|专业大类|学科门类|一级学科|专业代码|最高学历专业/.test(cleanForCat) ? null : "major";
+  }
   if (/学历|学位|degree|education.?level/i.test(haystack)) return "degree";
   if (/gpa|绩点|平均分|平均成绩|学习成绩|加权/i.test(haystack) || (inSection && /^成绩$/.test(bare))) return /排名|rank/i.test(haystack) ? null : "gpa";
   if (/学制/.test(bare || haystack)) return "years";
@@ -4517,7 +4825,7 @@ function resolveRepeatField(field, rowIndexes) {
   // the second of two dropdowns under one label (51job: 省份 then 学校, 门类 then 专业).
   const choice = (item) => item.tag === "select" || item.tag === "custom-select" || !!item.options;
   const last = rowIndexes?.get("__last");
-  const cascade = !!last && choice(field) && last.choice && last.label === field.label && last.section === section && last.blockKey === (field.blockKey || "") && last.key === `${info.group}:${info.kind}` && ["school", "major", "department"].includes(info.kind) && !field.datePart;
+  const cascade = !!last && choice(field) && last.choice && last.section === section && last.blockKey === (field.blockKey || "") && last.key === `${info.group}:${info.kind}` && ["school", "major", "department"].includes(info.kind) && !field.datePart;
   rowIndexes?.set("__last", { label: field.label, section, blockKey: field.blockKey || "", key: `${info.group}:${info.kind}`, choice: choice(field) });
   const continuesDate = field.datePart === "month" || field.datePart === "day" || cascade;
   const counted = continuesDate ? Math.max(0, (rowIndexes?.get(key) || 1) - 1) : rowIndexes?.get(key) || 0;
@@ -5004,9 +5312,10 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
     blocks.get(info.blockKey).fields.push(field);
   }
   const reserved = new Map();
+  const deferredAmbiguous = [];
   for (const block of blocks.values()) {
     const rows = rowsForGroup(profile, block.group);
-    const known = block.fields.filter((field) => field.hasValue && field.currentValue && ["name", "company", "school", "role", "degree", "start", "end", "date"].includes(repeats.get(field.id).kind));
+    const known = block.fields.filter((field) => field.hasValue && field.currentValue && ["name", "company", "school", "major", "role", "degree", "start", "end", "date"].includes(repeats.get(field.id).kind));
     if (!known.length) continue;
     const normalized = (value) => String(value || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
     const cleanOrg = (value) => normalized(value).replace(/(?:有限)?(?:责任)?公司|股份有限公司|集团|（[^）]*）|\([^)]*\)/g, "");
@@ -5019,6 +5328,10 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
       if (["school", "company"].includes(kind)) {
         const a = cleanOrg(value), b = cleanOrg(field.currentValue);
         if (a && b && (a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))))) return true;
+      }
+      if (kind === "major") {
+        const a = normalized(value), b = normalized(field.currentValue);
+        if (a && b && (a === b || (a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a))))) return true;
       }
       if (["start", "end", "date"].includes(kind)) {
         const a = dateParts(value), b = dateParts(field.currentValue);
@@ -5040,11 +5353,33 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
         block.conflict = `「${displayLabel(field)}」（页面：${String(field.currentValue).slice(0, 20)}，资料：${String(wanted).slice(0, 20)}）`;
       }
     }
-    block.unmatched = candidates.length !== 1;
     if (candidates.length === 1) {
+      block.unmatched = false;
       block.row = candidates[0].index;
       if (!reserved.has(block.group)) reserved.set(block.group, new Set());
       reserved.get(block.group).add(block.row);
+      block.anchored = true;
+    } else if (candidates.length > 1) {
+      deferredAmbiguous.push({ block, candidates });
+    } else {
+      block.unmatched = true;
+      block.anchored = true;
+    }
+  }
+  // When multiple education/experience rows share the same school/company (e.g., Bachelor + Master
+  // at the same university), disambiguate sequentially across page blocks by unused row index / degree order.
+  for (const { block, candidates } of deferredAmbiguous) {
+    if (!reserved.has(block.group)) reserved.set(block.group, new Set());
+    const used = reserved.get(block.group);
+    const unused = candidates.filter((c) => !used.has(c.index));
+    const blockDegreeHint = block.fields.map((f) => repeats.get(f.id)?.degreeHint || 0).find(Boolean) || 0;
+    const picked = (blockDegreeHint ? unused.find((c) => degreeLevel(c.row?.degree) === blockDegreeHint) : null) || unused[0] || null;
+    if (picked) {
+      block.unmatched = false;
+      block.row = picked.index;
+      used.add(picked.index);
+    } else {
+      block.unmatched = true;
     }
     block.anchored = true;
   }
@@ -6066,13 +6401,17 @@ function installFieldInspector(metaById = {}, nonce = "") {
   const roots = [document];
   for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
   const findOne = (sel) => { for (const root of roots) { const hit = root.querySelector?.(sel); if (hit) return hit; } return null; };
+  const findAll = (sel) => roots.flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(sel) : []));
   const esc = (s) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, "\\$&"));
   const store = (document.__cpInspectorMeta = Object.assign(document.__cpInspectorMeta || {}, metaById || {}));
   let tagged = 0;
   for (const [id, meta] of Object.entries(metaById || {})) {
     const el = findOne(`[data-cp-fill-id="${esc(id)}"]`) || findOne(`[data-cp-fill-id="${esc(id)}:0"]`);
     if (!el) continue;
-    const hostEl = el.getAttribute("data-cp-fill-id")?.includes(":") ? (el.closest("[data-cp-fill-id]") || el.parentElement || el) : el;
+    const isMember = el.getAttribute("data-cp-fill-id")?.includes(":");
+    const hostEl = isMember
+      ? (el.parentElement?.closest?.("[data-cp-fill-id]:not([data-cp-fill-id*=':']), [role='radiogroup'], .ant-radio-group, .el-radio-group, .phoenix-radio-group, .ant-checkbox-group, .el-checkbox-group, .arco-radio-group, .semi-radio-group, fieldset") || el.closest?.("label") || el.parentElement || el)
+      : el;
     hostEl.classList?.remove("jc-filled", "jc-low-conf", "jc-unfilled");
     const cls = meta.source === "manual" ? "jc-unfilled" : meta.confidence === "low" || meta.source === "ai" ? "jc-low-conf" : "jc-filled";
     hostEl.classList?.add(cls);
@@ -6093,18 +6432,33 @@ function installFieldInspector(metaById = {}, nonce = "") {
     shadow.textContent = "";
     const style = document.createElement("style");
     style.textContent =
-      ".jc-hud-pill{position:fixed;display:none;pointer-events:auto;align-items:center;gap:6px;padding:4px 8px;border-radius:999px;background:rgba(24,24,27,.94);color:#fafafa;border:1px solid rgba(255,255,255,.16);box-shadow:0 8px 22px rgba(0,0,0,.28);font:12px/1.3 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;white-space:nowrap;backdrop-filter:blur(8px)}" +
+      ".jc-hud-pill{position:fixed;display:none;pointer-events:auto;flex-direction:column;gap:6px;padding:6px 10px;border-radius:12px;background:rgba(24,24,27,.95);color:#fafafa;border:1px solid rgba(255,255,255,.16);box-shadow:0 8px 24px rgba(0,0,0,.32);font:12px/1.3 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;backdrop-filter:blur(8px);max-width:340px}" +
+      ".jc-hud-row{display:flex;align-items:center;gap:6px;white-space:nowrap}" +
       ".jc-hud-lbl{max-width:130px;overflow:hidden;text-overflow:ellipsis;font-weight:600}" +
       ".jc-hud-badge{font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(139,92,246,.32);color:#e9d5ff}" +
       ".jc-hud-badge.low{background:rgba(245,158,11,.28);color:#fde68a}" +
       ".jc-hud-badge.manual{background:rgba(239,68,68,.28);color:#fecaca}" +
-      ".jc-hud-btn{cursor:pointer;border:0;border-radius:999px;padding:2px 7px;font:11px/1.3 inherit;background:rgba(255,255,255,.12);color:#fff;transition:background .12s}" +
+      ".jc-hud-btn{cursor:pointer;border:0;border-radius:999px;padding:3px 8px;font:11px/1.3 inherit;background:rgba(255,255,255,.12);color:#fff;transition:background .12s}" +
       ".jc-hud-btn:hover{background:rgba(255,255,255,.24)}" +
-      ".jc-hud-btn.ai{background:rgba(168,85,247,.42)}";
+      ".jc-hud-btn.ai{background:rgba(168,85,247,.42)}" +
+      ".jc-hud-btn.primary{background:#16a34a;color:#fff}" +
+      ".jc-hud-btn.primary:hover{background:#15803d}" +
+      ".jc-hud-editor{display:none;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.12);min-width:250px}" +
+      ".jc-hud-editor.open{display:flex}" +
+      ".jc-hud-input{box-sizing:border-box;width:100%;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.24);background:rgba(255,255,255,.08);color:#fff;font:12px/1.35 inherit;outline:none}" +
+      ".jc-hud-input:focus{border-color:#a78bfa}" +
+      ".jc-hud-chips{display:flex;flex-wrap:wrap;gap:4px;max-height:76px;overflow:auto}" +
+      ".jc-hud-chip{cursor:pointer;border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:2px 7px;font:11px/1.2 inherit;background:rgba(255,255,255,.08);color:#e4e4e7}" +
+      ".jc-hud-chip:hover,.jc-hud-chip.active{background:rgba(139,92,246,.45);border-color:#c4b5fd;color:#fff}" +
+      ".jc-hud-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}" +
+      ".jc-hud-check{display:flex;align-items:center;gap:4px;font-size:11px;color:#d4d4d8;cursor:pointer;user-select:none}" +
+      ".jc-hud-actions{display:flex;align-items:center;gap:5px}";
     const pill = document.createElement("div");
     pill.className = "jc-hud-pill";
     pill.setAttribute("role", "toolbar");
     pill.setAttribute("aria-label", "求职罗盘字段操作");
+    const row = document.createElement("div");
+    row.className = "jc-hud-row";
     const lbl = document.createElement("span");
     lbl.className = "jc-hud-lbl";
     const badge = document.createElement("span");
@@ -6120,7 +6474,34 @@ function installFieldInspector(metaById = {}, nonce = "") {
     const undoBtn = mkBtn("撤回此项", "undo-field");
     const rememberBtn = mkBtn("修正并记住", "remember-field");
     const askBtn = mkBtn("问小欧", "ask-xiaoou", "ai");
-    pill.append(lbl, badge, undoBtn, rememberBtn, askBtn);
+    row.append(lbl, badge, undoBtn, rememberBtn, askBtn);
+
+    const editor = document.createElement("div");
+    editor.className = "jc-hud-editor";
+    const editorInput = document.createElement("input");
+    editorInput.type = "text";
+    editorInput.className = "jc-hud-input";
+    editorInput.placeholder = "输入正确的值…";
+    const chipsBox = document.createElement("div");
+    chipsBox.className = "jc-hud-chips";
+    const foot = document.createElement("div");
+    foot.className = "jc-hud-foot";
+    const checkLbl = document.createElement("label");
+    checkLbl.className = "jc-hud-check";
+    const crossSiteCb = document.createElement("input");
+    crossSiteCb.type = "checkbox";
+    crossSiteCb.className = "jc-hud-cross-site";
+    crossSiteCb.checked = true;
+    checkLbl.append(crossSiteCb, document.createTextNode("跨公司通用记住"));
+    const actions = document.createElement("div");
+    actions.className = "jc-hud-actions";
+    const cancelBtn = mkBtn("取消", "cancel-remember");
+    const saveBtn = mkBtn("保存并记住", "confirm-remember", "primary");
+    actions.append(cancelBtn, saveBtn);
+    foot.append(checkLbl, actions);
+    editor.append(editorInput, chipsBox, foot);
+
+    pill.append(row, editor);
     shadow.append(style, pill);
   }
   if (!document.__cpFieldInspectorInstalled) {
@@ -6129,17 +6510,114 @@ function installFieldInspector(metaById = {}, nonce = "") {
     const lbl = shadow.querySelector(".jc-hud-lbl");
     const badge = shadow.querySelector(".jc-hud-badge");
     const undoBtn = shadow.querySelector('[data-action="undo-field"]');
+    const editor = shadow.querySelector(".jc-hud-editor");
+    const editorInput = shadow.querySelector(".jc-hud-input");
+    const chipsBox = shadow.querySelector(".jc-hud-chips");
+    const crossSiteCb = shadow.querySelector(".jc-hud-cross-site");
     let activeTarget = null;
     let activeMeta = null;
     let hideTimer = null;
+    let editorOpen = false;
+    const PLACEHOLDER_RE = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b|^(?:invalid\s*date|nan)$/i;
+    const clean = (s) => String(s || "").replace(/[​-‍﻿]/g, "").replace(/\s+/g, " ").trim();
+    const readHudFieldValue = (el, meta) => {
+      if (!el) return "";
+      const hudId = meta?.id || el.getAttribute?.("data-cp-hud-id") || (el.getAttribute?.("data-cp-fill-id") || "").replace(/:\d+$/, "");
+      if (hudId) {
+        const members = findAll(`[data-cp-fill-id^="${esc(hudId)}:"]`);
+        if (members.length) {
+          const optTxt = (m) => clean(m.closest?.("label")?.textContent || m.value);
+          if (members[0].type === "checkbox") return members.filter((m) => m.checked).map(optTxt).filter(Boolean).join("、");
+          const checked = members.find((m) => m.checked);
+          return checked ? optTxt(checked) : "";
+        }
+      }
+      const tag = el.tagName?.toLowerCase() || "";
+      if (tag === "select") {
+        const opt = el.options?.[el.selectedIndex];
+        const t = clean(opt?.textContent);
+        return opt?.value && !PLACEHOLDER_RE.test(t) ? t : "";
+      }
+      if (el.getAttribute?.("role") === "radiogroup") return clean(el.querySelector?.("[role='radio'][aria-checked='true']")?.textContent);
+      if (el.classList?.contains?.("phoenix-radio-group")) {
+        const ch = Array.from(el.querySelectorAll?.(".phoenix-radio") || []).find((c) => c.classList?.contains("phoenix-radio--checked") || !!c.querySelector?.(".phoenix-radio__circle--checked, .phoenix-radio__dot--checked"));
+        return clean((ch?.querySelector?.(".phoenix-radio__radio-text") || ch)?.textContent);
+      }
+      if (el.isContentEditable && tag !== "input" && tag !== "textarea") return clean(el.innerText ?? el.textContent);
+      if (tag === "input" || tag === "textarea") return String(el.value || "").trim();
+      const multiTags = Array.from(el.querySelectorAll?.(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .ud__select__tag") || []).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_RE.test(t));
+      if (multiTags.length) return [...new Set(multiTags)].join("、");
+      const primary = el.querySelector?.(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .select2-selection__rendered, .chosen-single span");
+      if (primary) {
+        const val = clean(primary.textContent || primary.getAttribute?.("title"));
+        if (val && !PLACEHOLDER_RE.test(val)) return val;
+      }
+      const rendered = el.querySelector?.(".ant-select-selection__rendered");
+      if (rendered && typeof rendered.cloneNode === "function") {
+        const copy = rendered.cloneNode(true);
+        copy.querySelectorAll?.("[class*='placeholder'], [hidden], [aria-hidden='true']").forEach((n) => n.remove());
+        const val = clean(copy.textContent);
+        if (val && !PLACEHOLDER_RE.test(val)) return val;
+      }
+      const ariaSel = el.querySelector?.("[aria-selected='true']:not([role='option']), span[title]:not([class*='clear']):not([class*='arrow']):not([aria-hidden='true'])");
+      if (ariaSel && !ariaSel.closest?.("[role='listbox'], [role='option'], ul, ol")) {
+        const val = clean(ariaSel.getAttribute?.("title") || ariaSel.textContent);
+        if (val && !PLACEHOLDER_RE.test(val) && !/^(?:clear|close|remove|delete|清除|清空|关闭|删除|取消)$/i.test(val)) return val;
+      }
+      const innerInp = el.querySelector?.("input:not([type='hidden'])");
+      if (innerInp && clean(innerInp.value) && !PLACEHOLDER_RE.test(clean(innerInp.value))) return clean(innerInp.value);
+      return "";
+    };
+    const readHudFieldOptions = (el, meta) => {
+      if (Array.isArray(meta?.options) && meta.options.length) return meta.options;
+      if (!el) return [];
+      const hudId = meta?.id || el.getAttribute?.("data-cp-hud-id") || (el.getAttribute?.("data-cp-fill-id") || "").replace(/:\d+$/, "");
+      if (hudId) {
+        const members = findAll(`[data-cp-fill-id^="${esc(hudId)}:"]`);
+        if (members.length) return members.map((m) => clean(m.closest?.("label")?.textContent || m.value)).filter(Boolean);
+      }
+      if (el.tagName?.toLowerCase() === "select") {
+        return Array.from(el.options || []).filter((o) => !o.disabled && !!o.value && !PLACEHOLDER_RE.test(clean(o.textContent))).map((o) => clean(o.textContent)).filter(Boolean);
+      }
+      if (el.getAttribute?.("role") === "radiogroup") {
+        return Array.from(el.querySelectorAll?.("[role='radio']") || []).map((c) => clean(c.textContent)).filter(Boolean);
+      }
+      return [];
+    };
+    const findVisibleRect = (node) => {
+      if (!node || typeof node.getBoundingClientRect !== "function") return null;
+      const direct = node.getBoundingClientRect();
+      if (direct.width > 0 && direct.height > 0) return direct;
+      const child = node.querySelector?.("input, span, label, div");
+      if (child && typeof child.getBoundingClientRect === "function") {
+        const cr = child.getBoundingClientRect();
+        if (cr.width > 0 && cr.height > 0) return cr;
+      }
+      let p = node.parentElement;
+      for (let d = 0; p && d < 4; d++, p = p.parentElement) {
+        const pr = p.getBoundingClientRect?.();
+        if (pr && pr.width > 0 && pr.height > 0) return pr;
+      }
+      return null;
+    };
+    const closeEditor = () => {
+      editorOpen = false;
+      editor.classList.remove("open");
+    };
     const cancelHide = () => { if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; } };
-    const scheduleHide = () => { cancelHide(); hideTimer = setTimeout(() => { pill.style.display = "none"; }, 260); };
+    const scheduleHide = () => {
+      if (editorOpen) return;
+      cancelHide();
+      hideTimer = setTimeout(() => { if (!editorOpen) pill.style.display = "none"; }, 260);
+    };
     const showFor = (el) => {
-      if (!el || !el.isConnected) return;
+      if (!el || !el.isConnected || editorOpen) return;
       const hudId = el.getAttribute("data-cp-hud-id") || (el.getAttribute("data-cp-fill-id") || "").replace(/:\d+$/, "");
       const meta = (document.__cpInspectorMeta && document.__cpInspectorMeta[hudId]) || null;
       const filledSrc = el.getAttribute("data-cp-filled");
       if (!meta && !filledSrc) return;
+      const rect = findVisibleRect(el);
+      if (!rect) return;
       cancelHide();
       activeTarget = el;
       activeMeta = meta || { id: hudId, label: el.getAttribute("data-cp-fill-label") || "字段", source: filledSrc || "profile", confidence: "high", mappingKey: el.getAttribute("data-cp-mapping-key") || "" };
@@ -6149,12 +6627,76 @@ function installFieldInspector(metaById = {}, nonce = "") {
       badge.textContent = `${srcMap[activeMeta.source] || "已填"} · ${confMap[activeMeta.confidence] || "中"}`;
       badge.className = "jc-hud-badge" + (activeMeta.source === "manual" ? " manual" : activeMeta.confidence === "low" || activeMeta.source === "ai" ? " low" : "");
       undoBtn.style.display = activeMeta.source === "manual" ? "none" : "inline-block";
-      const rect = el.getBoundingClientRect();
-      const top = Math.max(8, rect.top - 32);
-      const left = Math.max(8, Math.min(window.innerWidth - 340, rect.left));
+      closeEditor();
+      const top = Math.max(8, rect.top - 36);
+      const left = Math.max(8, Math.min(window.innerWidth - 350, rect.left));
       pill.style.top = `${top}px`;
       pill.style.left = `${left}px`;
       pill.style.display = "inline-flex";
+    };
+    const writeEditedValue = async (el, meta, nextVal) => {
+      if (!el) return;
+      const stampEl = (node) => {
+        if (!node || typeof node.setAttribute !== "function") return;
+        node.setAttribute("data-cp-user-edited", "1");
+        node.setAttribute("data-cp-user-edited-at", String(Date.now()));
+        node.setAttribute("data-cp-memory-pending", "1");
+        node.setAttribute("data-cp-filled", "remembered");
+        node.style?.setProperty("outline", "2px solid #16a34a", "important");
+      };
+      const hudId = meta?.id || el.getAttribute?.("data-cp-hud-id") || (el.getAttribute?.("data-cp-fill-id") || "").replace(/:\d+$/, "");
+      const members = hudId ? findAll(`[data-cp-fill-id^="${esc(hudId)}:"]`) : [];
+      if (members.length) {
+        const want = clean(nextVal).toLowerCase();
+        for (const m of members) {
+          const optTxt = clean(m.closest?.("label")?.textContent || m.value).toLowerCase();
+          const shouldOn = m.type === "checkbox" ? want.split(/[、,，]+/).some((t) => optTxt === t.trim()) : optTxt === want || optTxt.includes(want);
+          if (m.type === "radio" && shouldOn && !m.checked) m.click();
+          else if (m.type === "checkbox" && m.checked !== shouldOn) m.click();
+          stampEl(m);
+        }
+        stampEl(el);
+        return;
+      }
+      const tag = el.tagName?.toLowerCase() || "";
+      if (tag === "input" || tag === "textarea") {
+        const proto = tag === "textarea" ? window.HTMLTextAreaElement?.prototype : window.HTMLInputElement?.prototype;
+        const setter = proto ? Object.getOwnPropertyDescriptor(proto, "value")?.set : null;
+        const prev = el.value;
+        if (setter) setter.call(el, nextVal); else el.value = nextVal;
+        if (el._valueTracker && typeof el._valueTracker.setValue === "function") el._valueTracker.setValue(prev);
+        el.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: nextVal }) : new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        if (typeof FocusEvent === "function") el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        stampEl(el);
+      } else if (tag === "select") {
+        const want = clean(nextVal).toLowerCase();
+        const opt = Array.from(el.options || []).find((o) => clean(o.textContent).toLowerCase() === want || clean(o.textContent).toLowerCase().includes(want));
+        if (opt) { el.value = opt.value; el.dispatchEvent(new Event("change", { bubbles: true })); }
+        stampEl(el);
+      } else if (el.isContentEditable) {
+        el.textContent = nextVal;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        stampEl(el);
+      } else {
+        stampEl(el);
+        // Best-effort custom-select option click when container is a custom dropdown
+        const trigger = el.querySelector?.(".ant-select-selector, .el-select__wrapper, .semi-select-selection, .arco-select-view") || el;
+        trigger.dispatchEvent?.(new MouseEvent("mousedown", { bubbles: true }));
+        trigger.click?.();
+        await new Promise((r) => setTimeout(r, 120));
+        const optNodes = findAll(".ant-select-item-option, .atsx-select-dropdown-menu-item, .el-select-dropdown__item, .arco-select-option, .semi-select-option, [role='option']");
+        const want = clean(nextVal).toLowerCase();
+        const hit = optNodes.find((n) => clean(n.textContent).toLowerCase() === want) || optNodes.find((n) => clean(n.textContent).toLowerCase().includes(want));
+        if (hit) {
+          hit.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+          hit.click();
+        }
+      }
+      if (hudId && document.__cpInspectorMeta?.[hudId]) {
+        document.__cpInspectorMeta[hudId] = { ...document.__cpInspectorMeta[hudId], source: "memory", confidence: "high" };
+      }
     };
     const findHudHost = (event) => {
       const path = event.composedPath ? event.composedPath() : [event.target];
@@ -6168,14 +6710,83 @@ function installFieldInspector(metaById = {}, nonce = "") {
     document.addEventListener("pointerout", (e) => { if (findHudHost(e)) scheduleHide(); }, true);
     pill.addEventListener("pointerenter", cancelHide);
     pill.addEventListener("pointerleave", scheduleHide);
+    const submitRemember = async () => {
+      if (!activeMeta) return;
+      const nextVal = String(editorInput.value || "").trim();
+      if (!nextVal) { editorInput.focus(); return; }
+      const crossSite = !!crossSiteCb.checked;
+      await writeEditedValue(activeTarget, activeMeta, nextVal);
+      const detail = {
+        action: "remember-field",
+        fieldId: activeMeta.id || activeTarget?.getAttribute("data-cp-fill-id") || "",
+        mappingKey: activeMeta.mappingKey || activeTarget?.getAttribute("data-cp-mapping-key") || "",
+        label: activeMeta.label || "",
+        value: nextVal.slice(0, 1000),
+        crossSite,
+        source: "memory",
+        confidence: "high",
+      };
+      window.__jcInspectorAction = detail;
+      window.dispatchEvent(new CustomEvent("jobcompass:inspector-action", { detail }));
+      if (typeof window.postMessage === "function") {
+        window.postMessage({ __cpInspectorAction: true, nonce: _nonce, detail }, "*");
+      }
+      closeEditor();
+      pill.style.display = "none";
+    };
+    editorInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); void submitRemember(); }
+      else if (e.key === "Escape") { e.preventDefault(); closeEditor(); pill.style.display = "none"; }
+    });
     pill.addEventListener("click", (e) => {
+      const chip = e.target?.closest?.(".jc-hud-chip");
+      if (chip) {
+        e.preventDefault();
+        e.stopPropagation();
+        editorInput.value = chip.dataset.val || chip.textContent || "";
+        for (const c of chipsBox.querySelectorAll(".jc-hud-chip")) c.classList.toggle("active", c === chip);
+        editorInput.focus();
+        return;
+      }
       const btn = e.target?.closest?.("button[data-action]");
       if (!btn || !activeMeta) return;
       e.preventDefault();
       e.stopPropagation();
-      const currentVal = activeTarget ? String(activeTarget.value ?? activeTarget.innerText ?? "").trim().slice(0, 1000) : "";
+      const action = btn.dataset.action;
+      if (action === "remember-field") {
+        cancelHide();
+        editorOpen = true;
+        const curVal = readHudFieldValue(activeTarget, activeMeta);
+        editorInput.value = curVal;
+        crossSiteCb.checked = true;
+        chipsBox.textContent = "";
+        const opts = readHudFieldOptions(activeTarget, activeMeta).slice(0, 12);
+        chipsBox.style.display = opts.length ? "flex" : "none";
+        for (const opt of opts) {
+          const c = document.createElement("button");
+          c.type = "button";
+          c.className = "jc-hud-chip" + (opt === curVal ? " active" : "");
+          c.textContent = opt;
+          c.dataset.val = opt;
+          chipsBox.appendChild(c);
+        }
+        editor.classList.add("open");
+        editorInput.focus();
+        editorInput.select?.();
+        return;
+      }
+      if (action === "cancel-remember") {
+        closeEditor();
+        pill.style.display = "none";
+        return;
+      }
+      if (action === "confirm-remember") {
+        void submitRemember();
+        return;
+      }
+      const currentVal = readHudFieldValue(activeTarget, activeMeta).slice(0, 1000);
       const detail = {
-        action: btn.dataset.action,
+        action,
         fieldId: activeMeta.id || activeTarget?.getAttribute("data-cp-fill-id") || "",
         mappingKey: activeMeta.mappingKey || activeTarget?.getAttribute("data-cp-mapping-key") || "",
         label: activeMeta.label || "",
@@ -6188,6 +6799,7 @@ function installFieldInspector(metaById = {}, nonce = "") {
       if (typeof window.postMessage === "function") {
         window.postMessage({ __cpInspectorAction: true, nonce: _nonce, detail }, "*");
       }
+      closeEditor();
       pill.style.display = "none";
     });
   }
@@ -6623,6 +7235,29 @@ function readBackFilled(ids) {
   for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
   const find = (selector) => { for (const root of roots) { const hit = root.querySelector(selector); if (hit) return hit; } return null; };
   const clean = (text) => String(text || "").replace(/[​-‍﻿]/g, "").replace(/\s+/g, " ").trim();
+  const readCustomSelected = (container) => {
+    const scope = container.shadowRoot || container;
+    const multiTags = Array.from(scope.querySelectorAll?.(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .ud__select__tag") || []).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t));
+    if (multiTags.length) return multiTags.join("、");
+    const primary = scope.querySelector?.(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, .sapMSelectListItemText, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .el-cascader__tags, .select2-selection__rendered, .chosen-single span");
+    if (primary) {
+      const val = clean(primary.textContent || primary.getAttribute?.("title"));
+      if (val && !PLACEHOLDER_TEXT.test(val)) return val;
+    }
+    const rendered = scope.querySelector?.(".ant-select-selection__rendered");
+    if (rendered && typeof rendered.cloneNode === "function") {
+      const copy = rendered.cloneNode(true);
+      copy.querySelectorAll?.("[class*='placeholder'], [hidden], [aria-hidden='true']").forEach((n) => n.remove());
+      const val = clean(copy.textContent);
+      if (val && !PLACEHOLDER_TEXT.test(val)) return val;
+    }
+    const ariaOrTitle = scope.querySelector?.("[aria-selected='true']:not([role='option']), span[title]:not([class*='clear']):not([class*='arrow']):not([aria-hidden='true'])");
+    if (ariaOrTitle && !ariaOrTitle.closest?.("[role='listbox'], [role='option'], ul, ol")) {
+      const val = clean(ariaOrTitle.getAttribute?.("title") || ariaOrTitle.textContent);
+      if (val && !PLACEHOLDER_TEXT.test(val) && !/^(?:clear|close|remove|delete|清除|清空|关闭|删除|取消)$/i.test(val)) return val;
+    }
+    return "";
+  };
   const lost = [];
   for (const id of ids) {
     const el = find('[data-cp-fill-id="' + CSS.escape(id) + '"]');
@@ -6630,6 +7265,8 @@ function readBackFilled(ids) {
     if (el.matches("input, textarea")) { if (!String(el.value || "").trim()) lost.push(id); continue; }
     if (el.matches("select")) continue;
     if (el.isContentEditable) { if (!String(el.innerText || "").trim()) lost.push(id); continue; }
+    const customShown = readCustomSelected(el);
+    if (customShown) continue;
     const rootScope = el.shadowRoot || el;
     const input = rootScope.querySelector("input:not([type='hidden']):not([type='checkbox']):not([type='radio'])");
     const shown = clean(el.innerText || (el.shadowRoot ? el.shadowRoot.textContent : ""));
@@ -6933,9 +7570,20 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
             ref: multiHit.ref,
             ...(atsAutoParsed ? { forceOverwrite: true } : {}),
           });
+        } else if (atsAutoParsed) {
+          alreadyFilled++;
+        } else if (!isNeverGuessField(field) && !isThirdPartyField(field)) {
+          const mLabel = field.label || field.placeholder || field.name;
+          const mSection = String(field.section || "").replace(/\s+/g, " ").trim().slice(0, 40) || undefined;
+          if (field.tag === "checkbox-group" && field.options?.length >= 2 && mLabel) {
+            candidates.push({ id: field.id, label: mLabel, kind: "multi-choice", options: field.options, section: mSection });
+          } else if (field.tag === "multi-select" && mLabel) {
+            candidates.push({ id: field.id, label: mLabel, kind: "multi-choice", options: field.options || [], section: mSection });
+          } else {
+            multiSelectUnmatchedCount++;
+          }
         } else {
-          if (atsAutoParsed) alreadyFilled++;
-          else multiSelectUnmatchedCount++;
+          multiSelectUnmatchedCount++;
         }
         continue;
       }
@@ -6996,7 +7644,17 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         pairs.push({ id: field.id, value: structured, source: "profile", label: field.label, tag: field.tag, ref: repeat.all && (repeat.summaryText || !rowsForGroup(profile, repeat.group).length) ? repeat.summaryRef || `summary:${repeat.group}` : row && !repeat.all ? `${recordReference(repeat.group, row)}:${repeat.kind}` : "", alternatives: alts, ...(atsAutoParsed ? { forceOverwrite: true } : {}) });
         continue;
       }
-      const rememberedValue = repeat && (repeat.group !== "education" || repeat.row > 0 || repeat.degreeHint || repeat.unmatched) ? null : matchRememberedField(field, profile.fieldMemories, pageContext);
+      // Confirmed semantic memories can fill row 0 (e.g. school alias) or supplemental
+      // non-identity repeat fields (e.g. 培养方式, 获奖级别) when structured rows lack them,
+      // while row > 0 core education/work anchors stay guarded against row-0 leakage.
+      const rowUniqueMemoryKeys = new Set(["学校", "专业", "学历", "公司", "职位", "开始时间", "结束时间"]);
+      const memKey = fieldMemoryKey(field);
+      const allowRepeatMemory = !repeat || (!repeat.unmatched && (
+        (repeat.group === "education" && repeat.row === 0 && !repeat.degreeHint) ||
+        (["mode", "level", "category", "years", "firstDegree"].includes(repeat.kind)) ||
+        (memKey && !rowUniqueMemoryKeys.has(memKey))
+      ));
+      const rememberedValue = allowRepeatMemory ? matchRememberedField(field, profile.fieldMemories, pageContext) : null;
       if (rememberedValue) {
         pairs.push({ id: field.id, value: rememberedValue, source: "remembered-field", label: field.label, tag: field.tag, remembered: true, ...(atsAutoParsed ? { forceOverwrite: true } : {}) });
         continue;
@@ -7007,12 +7665,13 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         continue;
       }
       // The first of two dropdowns under one label lists 省份 or 专业门类, not schools or
-      // majors: which one the saved school / major belongs to is the AI's to say.
+      // majors: route to candidates here if native select already has options; custom-select
+      // grouping detection runs after readSelectOptions below.
       if (repeat && ["school", "major"].includes(repeat.kind) && field.options?.length >= 3) {
         const raw = repeatFieldValue({ ...field, options: null }, repeat, profile);
         const grouping = repeat.kind === "school" ? /省|市$|自治区|特别行政区|^(?:北京|上海|天津|重庆|香港|澳门|台湾|海外|国外|境外)/ : /类|门类|学科/;
         if (raw && field.options.filter((option) => grouping.test(option)).length >= field.options.length / 2) {
-          if (!atsAutoParsed) candidates.push({ id: field.id, label: `${field.label}：「${raw}」所在的${repeat.kind === "school" ? "省份或地区" : "专业大类"}`, kind: "choice", options: field.options, section: String(field.section || "").trim().slice(0, 40) || undefined });
+          if (!atsAutoParsed) candidates.push({ id: field.id, label: field.label || field.placeholder || field.name, kind: "choice", options: field.options, section: String(field.section || "").trim().slice(0, 40) || undefined });
           else alreadyFilled++;
           continue;
         }
@@ -7146,8 +7805,8 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     if (candidates.length > 0 && !resumeVersionId) {
       aiError = "没选简历，这些字段跳过了";
     } else if (candidates.length > 0) {
-      // Open each custom dropdown that's about to be asked and read its real choices, so the AI picks one.
-      const dropdowns = candidates.filter((q) => /-s\d+$/.test(q.id) && q.kind === "short");
+      // Open each custom dropdown (including multi-select) that's about to be asked and read its real choices, so the AI picks one.
+      const dropdowns = candidates.filter((q) => /-s\d+$/.test(q.id) && (q.kind === "short" || (q.kind === "multi-choice" && (!q.options || !q.options.length))));
       if (dropdowns.length) {
         adapter.status({ phase: "ai", message: `正在查看 ${dropdowns.length} 个下拉框里有哪些选项…` });
         const offered = await readSelectOptions(adapter, dropdowns, frameById, initialUrl);
@@ -7156,9 +7815,46 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
           if (!offered[q.id]) return q;
           const fld = fields.find((f) => f.id === q.id);
           if (fld) fld.options = offered[q.id];
-          return { ...q, kind: "choice", options: offered[q.id] };
+          return { ...q, kind: q.kind === "multi-choice" ? "multi-choice" : "choice", options: offered[q.id] };
         });
       }
+      // Drop multi-selects whose options could not be read so AI isn't asked blindly.
+      candidates = candidates.filter((q) => {
+        if (q.kind !== "multi-choice" || q.options?.length) return true;
+        multiSelectUnmatchedCount++;
+        return false;
+      });
+      // Cascade 省→市 / 专业门类→专业: now that custom-select options are populated too,
+      // relabel grouping parent selects so the AI picks the parent category/province.
+      candidates = candidates.map((q) => {
+        if (!q.options || q.options.length < 3) return q;
+        const fld = fields.find((f) => f.id === q.id);
+        const rep = fld ? repeats.get(fld.id) : null;
+        const isSchoolGroup = rep?.kind === "school";
+        const isMajorGroup = rep?.kind === "major" || (/专业|门类|学科/.test(`${q.label || ""} ${fld?.placeholder || ""}`) && !/最高/.test(q.label || ""));
+        if (!isSchoolGroup && !isMajorGroup) return q;
+        const raw = isSchoolGroup
+          ? repeatFieldValue({ ...fld, options: null }, rep, profile)
+          : (rep ? repeatFieldValue({ ...fld, options: null }, rep, profile) : null) ||
+            (() => {
+              const blockField = fld?.blockKey ? fields.find((x) => x.blockKey === fld.blockKey && repeats.get(x.id)) : null;
+              const blockRep = blockField ? repeats.get(blockField.id) : null;
+              const eduRow = blockRep ? educationRows(profile)[blockRep.row] : educationRows(profile)[0];
+              return eduRow?.major || profile.major || null;
+            })();
+        if (!raw) return q;
+        const grouping = isSchoolGroup
+          ? /省|市$|自治区|特别行政区|^(?:北京|上海|天津|重庆|香港|澳门|台湾|海外|国外|境外)/
+          : /类|门类|学科|^(?:哲学|经济学|法学|教育学|文学|历史学|理学|工学|农学|医学|军事学|管理学|艺术学|交叉学科)$/;
+        if (q.options.filter((option) => grouping.test(option)).length >= q.options.length / 2) {
+          return {
+            ...q,
+            label: isSchoolGroup ? `「${raw}」所在的省份或地区` : `「${raw}」所属的专业大类`,
+          };
+        }
+        return q;
+      });
+      if (candidates.length > 0) {
       adapter.status({ phase: "ai", message: `已验证填入 ${basicResult.filled.length} 个资料字段，正在用 AI 生成 ${candidates.length} 个字段的内容…` });
       try {
         const aiProfile = buildAiProfile(profile);
@@ -7206,18 +7902,45 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
           }
           const kindById = new Map(candidates.map((c) => [c.id, c.kind]));
           const seenAnswers = new Set();
+          const splitMultiValues = (raw) => String(raw || "").split(/[,，、;；\n|]+/).map((s) => s.trim()).filter(Boolean);
           for (const a of Array.isArray(answers) ? answers : []) {
-            if (!a || typeof a.answer !== "string" || !a.answer.trim()) continue;
+            if (!a) continue;
             const kind = kindById.get(a.id);
             if (!kind || seenAnswers.has(a.id)) continue;
-            const isSentinel = a.answer.trim().toUpperCase() === NEEDS_MANUAL_INPUT;
-            if (isSentinel || /简历里没有相关信息|需要自己填/.test(a.answer)) continue;
+            const ansText = Array.isArray(a.answer) ? a.answer.join("、") : typeof a.answer === "string" ? a.answer : "";
+            const rawValues = Array.isArray(a.values) ? a.values : Array.isArray(a.answer) ? a.answer : null;
+            if (kind === "multi-choice") {
+              const vals = (rawValues && rawValues.length ? rawValues : splitMultiValues(ansText))
+                .map((s) => String(s || "").trim())
+                .filter((s) => s && s.toUpperCase() !== NEEDS_MANUAL_INPUT && !/简历里没有相关信息|需要自己填/.test(s));
+              if (!vals.length) continue;
+              const field = fields.find((f) => f.id === a.id);
+              if (!field) continue;
+              seenAnswers.add(a.id);
+              pairs.push({
+                id: a.id,
+                value: vals.join("、"),
+                values: vals,
+                multiple: true,
+                source: a.remembered ? "remembered" : "ai",
+                label: field.label || field.placeholder || field.name,
+                tag: field.tag,
+                answerId: a.answerId,
+                reused: a.reused,
+                remembered: a.remembered,
+                ...(a.suggestedProfileRef ? { ref: a.suggestedProfileRef } : {}),
+              });
+              continue;
+            }
+            if (!ansText.trim()) continue;
+            const isSentinel = ansText.trim().toUpperCase() === NEEDS_MANUAL_INPUT;
+            if (isSentinel || /简历里没有相关信息|需要自己填/.test(ansText)) continue;
             const field = fields.find((f) => f.id === a.id);
             if (!field || !kind) continue;
             seenAnswers.add(a.id);
             pairs.push({
               id: a.id,
-              value: a.answer,
+              value: ansText,
               source: a.remembered ? "remembered" : "ai",
               label: field.label || field.placeholder || field.name,
               tag: field.tag,
@@ -7226,7 +7949,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
               remembered: a.remembered,
               ...(a.suggestedProfileRef ? { ref: a.suggestedProfileRef } : {}),
               ...(field.tag === "custom-select" || field.tag === "select"
-                ? { alternatives: customValueAlternatives(a.answer, "", field) }
+                ? { alternatives: customValueAlternatives(ansText, "", field) }
                 : {}),
             });
           }
@@ -7236,6 +7959,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         }
       } catch {
         aiError = "AI 生成失败";
+      }
       }
     }
 
@@ -7718,11 +8442,13 @@ async function frameHasUserEdits(adapter) {
 }
 
 // Remember manually entered facts and essays; never save untouched drafts.
-async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = false, variantId, discover = true) {
+async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = false, variantId, discover = true, opts = {}) {
+  const flushImmediately = !!(opts && opts.flushImmediately);
+  const immediateConfirm = opts?.immediateConfirm !== undefined ? !!opts.immediateConfirm : !!onlyUserEdited;
   const pageUrl = adapter.url();
   // Fast path on idle 2.5s ticks: if a draft for this page was already captured
   // and no field carries a user-edited mark, skip scanning all frames.
-  if (onlyUserEdited && adapter.getDraftSignature?.()) {
+  if (onlyUserEdited && !flushImmediately && adapter.getDraftSignature?.()) {
     const hasEdits = await frameHasUserEdits(adapter).catch(() => true);
     if (!hasEdits) return { saved: 0, draftSaved: true };
   }
@@ -7753,7 +8479,7 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
     const frame = frameById.get(field.id);
     if (frame === undefined) continue;
     const snapshot = snapshots[field.id] || {};
-    if (snapshot.userEdited && snapshot.memorySaved !== "" && !String(snapshot.value || "").trim() && !snapshot.active && Date.now() - snapshot.editedAt >= 2500) {
+    if (snapshot.userEdited && snapshot.memorySaved !== "" && !String(snapshot.value || "").trim() && (flushImmediately || (!snapshot.active && Date.now() - snapshot.editedAt >= 2500))) {
       emptyEdits.push({ frame, id: field.id, value: "" });
       if (!repeat && field.mappingKey) withdrawals.push({ kind: "answer", fieldKey: field.mappingKey });
     }
@@ -7766,7 +8492,7 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
     }
     // A field copied from saved facts isn't a newly confirmed answer, and
     // an unchanged AI draft stays unconfirmed even after another autofill.
-    const candidate = memoryCandidate(snapshot, filledList, onlyUserEdited);
+    const candidate = memoryCandidate(snapshot, filledList, onlyUserEdited, flushImmediately);
     if (!candidate || label.length < 2 || label.length > 500 || candidate.value.length > 10000) continue;
     // An AI-filled field the applicant never typed in is still a draft, even
     // when the draft list is gone (the extension's worker can be suspended,
@@ -7778,22 +8504,25 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
     if (!key) continue;
     // Typed by the applicant (not a default the page showed): may fill a blank in 网申资料.
     const profileKey = snapshot.userEdited ? directLearnKey : null;
-    answers.push({ questionLabel: key, fieldKey: field.mappingKey, answer: candidate.value, answerId: openEnded ? candidate.answerId : undefined, kind: openEnded ? field.tag === "textarea" || field.tag === "richtext" ? "essay" : "short" : "field", ...(profileKey ? { profileKey } : {}) });
+    const answerKind = openEnded
+      ? (field.tag === "textarea" || field.tag === "richtext" ? "essay" : "short")
+      : (field.tag === "select" || field.tag === "custom-select" || field.tag === "radio" || field.tag === "multi-select" || field.tag === "checkbox-group" ? "choice" : "field");
+    answers.push({ questionLabel: key, fieldKey: field.mappingKey, answer: candidate.value, answerId: openEnded ? candidate.answerId : undefined, kind: answerKind, userEdited: !!snapshot.userEdited, ...(profileKey ? { profileKey } : {}) });
     savedFields.push({ frame, id: field.id, value: candidate.value });
   }
   for (const group of groups.values()) {
     const content = {}, members = [];
     let edited = 0;
     const captureKey = group.fields[0].field.mappingKey ? `field:${stableMemoryHash(group.fields[0].field.mappingKey)}` : group.captureKey;
-    const candidates = group.fields.filter(({ snapshot }) => memoryCandidate(snapshot, filledList, onlyUserEdited) && (!snapshot.answerId || snapshot.userEdited));
-    const cleared = group.fields.some(({ snapshot }) => snapshot.userEdited && snapshot.memorySaved !== "" && !String(snapshot.value || "").trim() && Date.now() - snapshot.editedAt >= 2500);
-    if ((!candidates.length && !cleared) || (onlyUserEdited && group.fields.some(({ snapshot }) => snapshot.active || (snapshot.userEdited && Date.now() - snapshot.editedAt < 2500)))) continue;
+    const candidates = group.fields.filter(({ snapshot }) => memoryCandidate(snapshot, filledList, onlyUserEdited, flushImmediately) && (!snapshot.answerId || snapshot.userEdited));
+    const cleared = group.fields.some(({ snapshot }) => snapshot.userEdited && snapshot.memorySaved !== "" && !String(snapshot.value || "").trim() && (flushImmediately || Date.now() - snapshot.editedAt >= 2500));
+    if ((!candidates.length && !cleared) || (onlyUserEdited && !flushImmediately && group.fields.some(({ snapshot }) => snapshot.active || (snapshot.userEdited && Date.now() - snapshot.editedAt < 2500)))) continue;
     // A portal may expose the whole module as one textarea. Preserve its
     // original text, without interpreting it as a project name or an essay.
     if (group.fields.length === 1 && group.fields[0].info.kind === "summary") {
       if (!candidates.length) { withdrawals.push({ kind: "record", category: group.category, captureKey }); continue; }
       const { field, snapshot, frame } = candidates[0];
-      const candidate = memoryCandidate(snapshot, filledList, onlyUserEdited);
+      const candidate = memoryCandidate(snapshot, filledList, onlyUserEdited, flushImmediately);
       if (candidate.value.length >= 2 && candidate.value.length <= 10000) {
         records.push({ category: group.category, content: { text: candidate.value }, captureKey });
         if (snapshot.userEdited) recordsTyped++;
@@ -7824,9 +8553,9 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
       // A lone basic education field remains useful even when this page has
       // no complete education block. Other experiences need their name.
       if (group.category === "education") for (const { field, info, snapshot, frame } of candidates) {
-        const candidate = memoryCandidate(snapshot, filledList, onlyUserEdited);
+        const candidate = memoryCandidate(snapshot, filledList, onlyUserEdited, flushImmediately);
         const key = fieldMemoryKey(field);
-        if (candidate && snapshot.userEdited && info.row === 0 && !info.degreeHint && ["学校", "专业", "学历"].includes(key)) { answers.push({ questionLabel: key, fieldKey: field.mappingKey, answer: candidate.value, kind: "field" }); savedFields.push({ frame, id: field.id, value: candidate.value }); }
+        if (candidate && snapshot.userEdited && info.row === 0 && !info.degreeHint && ["学校", "专业", "学历"].includes(key)) { answers.push({ questionLabel: key, fieldKey: field.mappingKey, answer: candidate.value, kind: "field", userEdited: true }); savedFields.push({ frame, id: field.id, value: candidate.value }); }
       }
       continue;
     }
@@ -7839,11 +8568,15 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
   const draft = { contextKey, url: pageUrl, positionId: adapter.jobId?.(), resumeVersionId, variantId,
     fields: fields.filter((field) => !isForbiddenMemoryField(field) && snapshots[field.id] && String(snapshots[field.id].value || "").length <= 20000).slice(0, 250).map((field) => ({ label: String(field.label || field.placeholder || field.name || "字段").slice(0, 500), fieldKey: String(field.mappingKey || "").slice(0, 1000), section: field.section ? String(field.section).slice(0, 200) : undefined, value: String(snapshots[field.id].value || ""), selected: false, remember: false, edited: !!snapshots[field.id].userEdited, captured: true })) };
   const signature = JSON.stringify(draft);
-  // Boxes the applicant typed in that 一键填写 left to them (essays are theirs to write anyway).
-  // A 职位搜索 / 筛选 page is not a form it missed (ubtrobot's 校招职位 list was auto-sampled
-  // from three search boxes): search boxes never count, and fewer than three real boxes is no form.
+  // Real user-edited answers (field, essay, short, choice, multi-select, checkbox-group)
+  // count cleanly even on compact 1-2 field forms, while untouched 3-box search pages do not.
   const formFields = fields.filter((field) => !SEARCH_BOX.test(`${field.label || ""} ${field.placeholder || ""} ${field.name || ""}`));
-  const handTyped = discover && formFields.length >= 3 ? answers.filter((answer) => answer.kind === "field" && !SEARCH_BOX.test(answer.questionLabel || "")).length + recordsTyped : 0;
+  const nonSearchEdited = answers.filter((answer) => answer.userEdited && !SEARCH_BOX.test(answer.questionLabel || "")).length;
+  const handTyped = discover
+    ? (nonSearchEdited > 0 || recordsTyped > 0
+        ? nonSearchEdited + recordsTyped
+        : (formFields.length >= 3 ? answers.filter((answer) => answer.kind === "field" && !SEARCH_BOX.test(answer.questionLabel || "")).length : 0))
+    : 0;
   if (!discover) { answers.length = 0; records.length = 0; withdrawals.length = 0; savedFields.length = 0; emptyEdits.length = 0; }
   if (!answers.length && !records.length && !withdrawals.length && (!draft.fields.length || adapter.getDraftSignature?.() === signature)) return { saved: 0, draftSaved: draft.fields.length > 0 && adapter.getDraftSignature?.() === signature };
   savedFields.push(...emptyEdits);
@@ -7851,7 +8584,7 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
   const res = await adapter.api("save-corrections", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: "stage", resumeVersionId, variantId, sourceUrl: pageUrl, contextKey, draft, answers, records, withdrawals }),
+    body: JSON.stringify({ mode: "stage", resumeVersionId, variantId, sourceUrl: pageUrl, contextKey, immediateConfirm, draft, answers, records, withdrawals }),
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "保存回答失败");
   const body = await res.json();
@@ -7864,7 +8597,7 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
     // Staging is not confirmation. Retain AI draft provenance so a later
     // capture cannot mistake an untouched generated value for a user answer.
   }
-  return { handTyped, saved: body.saved ?? 0, pending: body.pending ?? 0, pendingTotal: body.pendingTotal, draftSaved: body.draftSaved, unchanged: body.unchanged ?? 0, learned: Array.isArray(body.learned) ? body.learned : [] };
+  return { handTyped, saved: body.saved ?? 0, pending: body.pending ?? 0, autoConfirmed: body.autoConfirmed ?? 0, pendingTotal: body.pendingTotal, draftSaved: body.draftSaved, unchanged: body.unchanged ?? 0, learned: Array.isArray(body.learned) ? body.learned : [] };
 }
 
 // Values are referenced from the saved profile, never reconstructed by the model.
@@ -8112,7 +8845,7 @@ async function applyAutofillPlan(adapter, input) {
     const selected = new Set();
     for (const row of (input.approved || []).slice(0, 500)) {
       const field = plan.fields.find((f) => f.id === row.id);
-      if (!field || field.hasValue || field.agreement || field.multiple || field.tag === "multi-select" || (isNeverGuessField(field) && !plan.pairs.some((p) => p.id === row.id)) || (isThirdPartyField(field) && !plan.pairs.some((p) => p.id === row.id)) || field.readonlyPicker || selected.has(row.id)) continue;
+      if (!field || field.hasValue || field.userEdited || field.agreement || field.multiple || field.tag === "multi-select" || (isNeverGuessField(field) && !plan.pairs.some((p) => p.id === row.id)) || (isThirdPartyField(field) && !plan.pairs.some((p) => p.id === row.id)) || field.readonlyPicker || selected.has(row.id)) continue;
       const current = liveByOldId.get(row.id);
       if (!current) throw new Error("网页表单已变化，请重新扫描预览");
       if (current.hasValue || current.userEdited) { selected.add(row.id); continue; }

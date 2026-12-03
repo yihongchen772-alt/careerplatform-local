@@ -226,6 +226,172 @@ function dedupeBatchJobs(jobs, existingTabs = [], limit = MAX_BATCH_TABS) {
   return { jobs: unique, skipped, firstMatchedTab };
 }
 
+const CLOSED_TAB_STACK_LIMIT = 15;
+const SESSION_TAB_LIMIT = 40;
+
+/** Keep all pinned tabs at the front (left) of the strip while preserving relative order. */
+function reorderTabsByPin(tabList) {
+  if (!Array.isArray(tabList) || tabList.length <= 1) return tabList;
+  const pinned = [];
+  const normal = [];
+  for (const t of tabList) {
+    if (t && t.pinned) pinned.push(t);
+    else if (t) normal.push(t);
+  }
+  tabList.splice(0, tabList.length, ...pinned, ...normal);
+  return tabList;
+}
+
+function pushClosedTabStack(stack, entry, limit = CLOSED_TAB_STACK_LIMIT) {
+  if (!Array.isArray(stack) || !entry || typeof entry.url !== "string" || !/^https?:\/\//i.test(entry.url)) return stack;
+  stack.push(entry);
+  if (stack.length > limit) stack.splice(0, stack.length - limit);
+  return stack;
+}
+
+function popClosedTabStack(stack) {
+  if (!Array.isArray(stack) || !stack.length) return null;
+  return stack.pop() || null;
+}
+
+/** Reorder a tab inside its pin group (`pinned` or unpinned) for Batch Queue 2.0. */
+function reorderTabInList(tabList, tabId, direction) {
+  if (!Array.isArray(tabList)) return false;
+  if (Array.isArray(direction)) {
+    const orderMap = new Map(direction.map((id, idx) => [id, idx]));
+    tabList.sort((a, b) => {
+      if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : Number.MAX_SAFE_INTEGER;
+      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : Number.MAX_SAFE_INTEGER;
+      return ia - ib;
+    });
+    return true;
+  }
+  const idx = tabList.findIndex((t) => t && t.id === tabId);
+  if (idx === -1) return false;
+  const target = tabList[idx];
+  const isPinned = !!target.pinned;
+  const groupIndices = [];
+  for (let i = 0; i < tabList.length; i++) {
+    if (!!tabList[i].pinned === isPinned) groupIndices.push(i);
+  }
+  const posInGroup = groupIndices.indexOf(idx);
+  if (posInGroup === -1) return false;
+  if (direction === "up" && posInGroup > 0) {
+    const swapIdx = groupIndices[posInGroup - 1];
+    [tabList[idx], tabList[swapIdx]] = [tabList[swapIdx], tabList[idx]];
+    return true;
+  }
+  if (direction === "down" && posInGroup < groupIndices.length - 1) {
+    const swapIdx = groupIndices[posInGroup + 1];
+    [tabList[idx], tabList[swapIdx]] = [tabList[swapIdx], tabList[idx]];
+    return true;
+  }
+  if (direction === "top" && posInGroup > 0) {
+    const firstIdx = groupIndices[0];
+    tabList.splice(idx, 1);
+    tabList.splice(firstIdx, 0, target);
+    return true;
+  }
+  return false;
+}
+
+/** Find the next tab with `fillState.status === "ready"` after `activeTabId` (wrapping around). */
+function findNextReadyTab(tabList, activeTabId) {
+  if (!Array.isArray(tabList) || !tabList.length) return { tab: null, remainingReady: 0 };
+  const readyTabs = tabList.filter((t) => t && t.fillState?.status === "ready");
+  if (!readyTabs.length) return { tab: null, remainingReady: 0 };
+  const activeIdx = tabList.findIndex((t) => t && t.id === activeTabId);
+  let next = null;
+  if (activeIdx >= 0) {
+    for (let offset = 1; offset <= tabList.length; offset++) {
+      const candidate = tabList[(activeIdx + offset) % tabList.length];
+      if (candidate && candidate.fillState?.status === "ready" && (readyTabs.length === 1 || candidate.id !== activeTabId)) {
+        next = candidate;
+        break;
+      }
+    }
+  }
+  if (!next) next = readyTabs[0];
+  return { tab: next, remainingReady: readyTabs.length };
+}
+
+function sanitizeSessionEntries(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (!item || typeof item.url !== "string") continue;
+    const url = item.url.trim();
+    if (!/^https?:\/\//i.test(url)) continue;
+    const key = comparableUrl(url);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      url: url.slice(0, 2000),
+      title: typeof item.title === "string" ? item.title.slice(0, 200) : "",
+      pinned: !!item.pinned,
+      positionId: typeof item.positionId === "string" && item.positionId ? item.positionId.slice(0, 100) : undefined,
+      resumeVersionId: typeof item.resumeVersionId === "string" && item.resumeVersionId ? item.resumeVersionId.slice(0, 100) : undefined,
+      variantId: typeof item.variantId === "string" && item.variantId ? item.variantId.slice(0, 100) : undefined,
+      active: !!item.active,
+    });
+    if (out.length >= SESSION_TAB_LIMIT) break;
+  }
+  return out;
+}
+
+function buildTabMenuTemplate(tab, state, handlers) {
+  const isMac = process.platform === "darwin";
+  return [
+    {
+      label: tab?.pinned ? "取消固定标签页" : "固定标签页",
+      click: () => handlers.onTogglePin?.(),
+    },
+    {
+      label: "复制标签页",
+      click: () => handlers.onDuplicate?.(),
+    },
+    {
+      label: "重新打开关闭的标签",
+      accelerator: isMac ? "Cmd+Shift+T" : "Ctrl+Shift+T",
+      enabled: !!state?.hasClosed,
+      click: () => handlers.onReopenClosed?.(),
+    },
+    { type: "separator" },
+    {
+      label: state?.isMuted ? "取消标签页静音" : "将标签页静音",
+      click: () => handlers.onToggleMute?.(),
+    },
+    {
+      label: "刷新标签页",
+      enabled: !!state?.hasPage,
+      click: () => handlers.onReload?.(),
+    },
+    { type: "separator" },
+    {
+      label: "关闭其他标签",
+      enabled: !!state?.hasOthers,
+      click: () => handlers.onCloseOthers?.(),
+    },
+    {
+      label: "关闭右侧标签",
+      enabled: !!state?.hasRight,
+      click: () => handlers.onCloseRight?.(),
+    },
+    {
+      label: "关闭标签页",
+      click: () => handlers.onClose?.(),
+    },
+    { type: "separator" },
+    {
+      label: state?.isDevToolsOpen ? "关闭网页调试 (DevTools)" : "打开网页调试 (DevTools)",
+      enabled: !!state?.hasPage,
+      click: () => handlers.onToggleDevtools?.(),
+    },
+  ];
+}
+
 const PARTITION = DEFAULT_BROWSER_PARTITION;
 let activePartition = PARTITION;
 let activeBrowserDataDir = null;
@@ -461,11 +627,16 @@ let attachedView = null;
 const lastAiFilled = new Map();
 const pendingPlans = new Map();
 const savingAnswersForTabs = new Set();
+const flushingTabs = new Set();
 const fillingTabs = new Set();
 const fillTasks = new Map();
 const autopilotStates = new Map();
 const autopilotTasks = new Map();
+const closedTabsByPartition = new Map();
+const lastSessionSnapshotByDir = new Map();
+let sessionPersistTimer = null;
 let resumeLoginHandler = null;
+let flushTabCorrectionsHandler = null;
 // The applicant pressed 暂停: what is filled stays, and 继续填写 runs the fill again for the rest.
 const PAUSED = "已暂停填写，已填入的内容保留";
 function stopAutopilot(tabId, reason = "已停止网申领航", phase = "stopped") {
@@ -544,6 +715,79 @@ function historyFile() {
 
 function batchQueueFile() {
   return path.join(currentBrowserDataDir(), "batch-queue.json");
+}
+
+function sessionFile(dir = currentBrowserDataDir()) {
+  return path.join(dir, "browser-session.json");
+}
+
+function closedTabStackForCurrentProfile() {
+  const key = currentPartition();
+  let stack = closedTabsByPartition.get(key);
+  if (!stack) {
+    stack = [];
+    closedTabsByPartition.set(key, stack);
+  }
+  return stack;
+}
+
+function loadLastSessionSnapshot(dir = currentBrowserDataDir()) {
+  if (lastSessionSnapshotByDir.has(dir)) return lastSessionSnapshotByDir.get(dir);
+  let entries = [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(sessionFile(dir), "utf8"));
+    entries = sanitizeSessionEntries(raw);
+  } catch {
+    entries = [];
+  }
+  const snap = { entries, dismissed: false };
+  lastSessionSnapshotByDir.set(dir, snap);
+  return snap;
+}
+
+function persistBrowserSessionNow() {
+  try {
+    const dir = currentBrowserDataDir();
+    // Snapshot prior session before the live session overwrites the file.
+    loadLastSessionSnapshot(dir);
+    const live = tabs.filter((t) => !t.batchMeta && hasPage(t) && t.view?.webContents && !t.view.webContents.isDestroyed());
+    const entries = sanitizeSessionEntries(
+      live.map((t) => {
+        const wc = t.view.webContents;
+        const rawUrl = wc.getURL();
+        const url = rawUrl && rawUrl !== "about:blank" ? rawUrl : t.deferredUrl || t.initialUrl || "";
+        return {
+          url,
+          title: wc.getTitle() || "",
+          pinned: !!t.pinned,
+          positionId: t.positionId || undefined,
+          resumeVersionId: t.resumeVersionId || undefined,
+          variantId: t.variantId || undefined,
+          active: t.id === activeId,
+        };
+      })
+    );
+    const file = sessionFile(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (!entries.length) {
+      fs.rmSync(file, { force: true });
+    } else {
+      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(entries));
+      fs.renameSync(tmp, file);
+    }
+  } catch {
+    // Non-fatal persistence failure.
+  }
+}
+
+function scheduleSessionPersist() {
+  if (sessionPersistTimer) clearTimeout(sessionPersistTimer);
+  sessionPersistTimer = setTimeout(() => {
+    sessionPersistTimer = null;
+    persistBrowserSessionNow();
+  }, 500);
+  sessionPersistTimer.unref?.();
 }
 
 function readSavedBatchQueue() {
@@ -627,12 +871,15 @@ function tabState(t) {
     canGoBack: wc.navigationHistory.canGoBack(),
     canGoForward: wc.navigationHistory.canGoForward(),
     zoomFactor: wc.getZoomFactor(),
+    pinned: !!t.pinned,
+    muted: !!(!wc.isDestroyed() && typeof wc.isAudioMuted === "function" && wc.isAudioMuted()),
     favicon: t.favicon || null,
     fillState: t.fillState || null,
     batchMeta: t.batchMeta || null,
     positionId: t.positionId || t.batchMeta?.positionId || null,
     resumeVersionId: t.resumeVersionId || null,
     variantId: t.variantId || null,
+    attachmentOverrides: t.attachmentOverrides && Object.keys(t.attachmentOverrides).length ? { ...t.attachmentOverrides } : undefined,
     lastStatus: t.lastStatus || null,
   };
 }
@@ -802,7 +1049,7 @@ function cleanOldUploadCopies() {
   }))).catch(() => {});
 }
 
-function createTab(url, { activate = true, deferLoad = false } = {}) {
+function createTab(url, { activate = true, deferLoad = false, pinned = false } = {}) {
   const view = new WebContentsView({
     webPreferences: {
       contextIsolation: true,
@@ -822,6 +1069,8 @@ function createTab(url, { activate = true, deferLoad = false } = {}) {
     id: nextTabId++,
     view,
     revision: 0,
+    pinned: !!pinned,
+    attachmentOverrides: {},
     resumeUploads: [],
     jdPage: null,
     sentForms: [],
@@ -829,9 +1078,19 @@ function createTab(url, { activate = true, deferLoad = false } = {}) {
     deferredUrl: deferLoad && initialTarget !== "about:blank" ? initialTarget : null,
   };
   tabs.push(tab);
+  reorderTabsByPin(tabs);
   const wc = view.webContents;
 
-  wc.on("did-start-navigation", () => {
+  wc.on("will-navigate", (_event, targetUrl) => {
+    const current = wc.getURL();
+    if (comparableUrl(targetUrl) && comparableUrl(targetUrl) !== comparableUrl(current)) {
+      void flushTabCorrectionsHandler?.(tab, "will-navigate");
+    }
+  });
+  wc.on("did-start-navigation", (_event, navUrl, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace && comparableUrl(navUrl) && comparableUrl(navUrl) !== comparableUrl(wc.getURL())) {
+      void flushTabCorrectionsHandler?.(tab, "did-start-navigation");
+    }
     tab.revision++;
     pendingPlans.delete(tab.id);
     stopFillTask(tab.id, "页面已变化，已停止填写；请在当前页面重新填写", { force: true });
@@ -847,6 +1106,7 @@ function createTab(url, { activate = true, deferLoad = false } = {}) {
     tab.faviconUrl = null;
     if (tab.id === activeId) attach(tab);
     sendTabsState();
+    scheduleSessionPersist();
   });
   wc.on("page-favicon-updated", (_event, favicons) => { void loadFavicon(tab, Array.isArray(favicons) ? favicons[0] : null); });
   wc.on("did-navigate-in-page", () => {
@@ -854,12 +1114,14 @@ function createTab(url, { activate = true, deferLoad = false } = {}) {
     pendingPlans.delete(tab.id);
     stopFillTask(tab.id, "页面已变化，已停止填写；请在当前页面重新填写", { force: true });
     sendTabsState();
+    scheduleSessionPersist();
     scheduleJobPageCapture(tab);
     if (tab.resumeAfterLogin) void resumeLoginHandler?.();
   });
   wc.on("page-title-updated", () => {
     recordHistory(wc.getURL(), wc.getTitle());
     sendTabsState();
+    scheduleSessionPersist();
   });
   wc.on("did-start-loading", () => {
     send("browser:page-problem", { tabId: tab.id, kind: null });
@@ -896,6 +1158,16 @@ function createTab(url, { activate = true, deferLoad = false } = {}) {
         event.preventDefault();
         switchTab(tabs[idx].id);
       }
+      return;
+    }
+    if (input.shift && key === "t") {
+      event.preventDefault();
+      send("browser:shortcut", { action: "reopen-closed-tab", tabId: tab.id });
+      return;
+    }
+    if (input.shift && (key === "]" || key === "}" || input.code === "BracketRight")) {
+      event.preventDefault();
+      send("browser:shortcut", { action: "batch-next-ready", tabId: tab.id });
       return;
     }
     if (input.shift && (key === "f" || key === "a")) {
@@ -990,6 +1262,7 @@ function createTab(url, { activate = true, deferLoad = false } = {}) {
     attach(tab);
   }
   sendTabsState();
+  scheduleSessionPersist();
   return tab;
 }
 
@@ -1000,18 +1273,45 @@ function closeTab(id) {
   stopAutopilot(id, "标签页已关闭", "stopped");
   autopilotStates.delete(id);
   const [tab] = tabs.splice(index, 1);
+  const wc = tab.view?.webContents;
+  const closedUrl = wc && !wc.isDestroyed() ? wc.getURL() : "";
+  const effectiveUrl = closedUrl && closedUrl !== "about:blank" ? closedUrl : (tab.deferredUrl || tab.initialUrl || "");
+  if (effectiveUrl && /^https?:\/\//i.test(effectiveUrl)) {
+    pushClosedTabStack(closedTabStackForCurrentProfile(), {
+      url: effectiveUrl.slice(0, 2000),
+      title: String((wc && !wc.isDestroyed() ? wc.getTitle() : "") || (tab.batchMeta ? [tab.batchMeta.company, tab.batchMeta.title].filter(Boolean).join(" · ") : "")).slice(0, 200),
+      pinned: !!tab.pinned,
+      positionId: tab.positionId || undefined,
+      resumeVersionId: tab.resumeVersionId || undefined,
+      variantId: tab.variantId || undefined,
+      batchMeta: tab.batchMeta ? { ...tab.batchMeta } : null,
+      closedAt: Date.now(),
+    });
+  }
   if (tab.batchMeta) persistBatchQueue(true);
   if (attachedView === tab.view) detach();
   if (tab.jdTimer) { clearTimeout(tab.jdTimer); tab.jdTimer = null; }
   formWatch.lastSignature.delete(id);
   formWatch.settled.delete(id);
   submittedSignatures.delete(id);
-  lastAiFilled.delete(id);
   pendingPlans.delete(id);
   pendingLogins.delete(id);
   loginStates.delete(id);
   otpStates.delete(id);
-  tab.view.webContents.close();
+  const finalizeClose = () => {
+    lastAiFilled.delete(id);
+    try {
+      if (wc && !wc.isDestroyed()) wc.close();
+    } catch {}
+  };
+  if (flushTabCorrectionsHandler && hasPage(tab) && wc && !wc.isDestroyed() && /^https?:\/\//i.test(wc.getURL())) {
+    Promise.race([
+      Promise.resolve().then(() => flushTabCorrectionsHandler(tab, "close-tab")).catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 700)),
+    ]).finally(finalizeClose);
+  } else {
+    finalizeClose();
+  }
   if (activeId === id) {
     const next = tabs[index] || tabs[index - 1] || null;
     if (next) {
@@ -1020,10 +1320,12 @@ function closeTab(id) {
     } else {
       activeId = null;
       createTab("about:blank");
+      scheduleSessionPersist();
       return;
     }
   }
   sendTabsState();
+  scheduleSessionPersist();
 }
 
 function switchTab(id) {
@@ -1393,6 +1695,7 @@ function switchBrowserProfile({ profileId, dataDir } = {}) {
   const nextPartition = browserPartitionForProfile(profileId);
   const nextDataDir = dataDir || null;
 
+  persistBrowserSessionNow();
   batchQueueToken = null;
   batchRunning = false;
   for (const tab of tabs) {
@@ -1435,6 +1738,7 @@ function switchBrowserProfile({ profileId, dataDir } = {}) {
   lastAiFilled.clear();
   pendingPlans.clear();
   savingAnswersForTabs.clear();
+  flushingTabs.clear();
   fillingTabs.clear();
   fillTasks.clear();
   pendingLogins.clear();
@@ -1445,6 +1749,7 @@ function switchBrowserProfile({ profileId, dataDir } = {}) {
 
   activePartition = nextPartition;
   activeBrowserDataDir = nextDataDir;
+  loadLastSessionSnapshot(currentBrowserDataDir());
   if (registered) {
     ensurePartitionDownloadHandler(activePartition);
   }
@@ -1456,11 +1761,21 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
   cleanOldUploadCopies();
   currentWindow = mainWindow;
   port = serverPort;
+  loadLastSessionSnapshot(currentBrowserDataDir());
   // A fresh window never has a view attached yet, even if a previous
   // window did — that attachment died with the old window.
   attachedView = null;
   if (registered) return;
   registered = true;
+  if (app && typeof app.on === "function") {
+    app.on("before-quit", () => {
+      if (sessionPersistTimer) {
+        clearTimeout(sessionPersistTimer);
+        sessionPersistTimer = null;
+      }
+      persistBrowserSessionNow();
+    });
+  }
 
   const handle = (channel, handler) => ipcMain.handle(channel, (event, ...args) => {
     assertTrustedBrowserEvent(event, currentWindow, `http://localhost:${port}`);
@@ -1591,7 +1906,19 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     if ("variantId" in profile) {
       tab.variantId = typeof profile.variantId === "string" && profile.variantId.trim() ? profile.variantId.trim() : undefined;
     }
+    if (profile.attachmentOverrides && typeof profile.attachmentOverrides === "object") {
+      tab.attachmentOverrides = tab.attachmentOverrides || {};
+      for (const [role, val] of Object.entries(profile.attachmentOverrides)) {
+        if (typeof role !== "string" || !role) continue;
+        if (val === null || val === undefined) {
+          delete tab.attachmentOverrides[role];
+        } else if (typeof val === "string") {
+          tab.attachmentOverrides[role] = val.trim().slice(0, 64);
+        }
+      }
+    }
     sendTabsState();
+    scheduleSessionPersist();
     if (tab.batchMeta) persistBatchQueue(true);
     return true;
   });
@@ -1602,7 +1929,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     const candidates = tabs.filter((t) => {
       if (!hasPage(t)) return false;
       const st = t.fillState?.status;
-      return st !== "ready" && st !== "recorded" && st !== "filling";
+      return st !== "ready" && st !== "recorded" && st !== "filling" && st !== "skipped";
     });
     if (!candidates.length) return { started: 0 };
     for (const tab of candidates) {
@@ -1632,6 +1959,266 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     const targets = tabs.filter((t) => t.fillState?.status === "recorded").map((t) => t.id);
     for (const id of targets) closeTab(id);
     return { closed: targets.length };
+  });
+
+  // ---- Desktop-grade tab management & session restore ----
+  function togglePinTab(tabId, pinned) {
+    const tab = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
+    if (!tab) return { ok: false, pinned: false };
+    tab.pinned = typeof pinned === "boolean" ? pinned : !tab.pinned;
+    reorderTabsByPin(tabs);
+    sendTabsState();
+    scheduleSessionPersist();
+    return { ok: true, pinned: !!tab.pinned };
+  }
+
+  function reopenClosedTab() {
+    const entry = popClosedTabStack(closedTabStackForCurrentProfile());
+    if (!entry) return { reopened: false };
+    const live = tabs.filter((t) => t.view.webContents && !t.view.webContents.isDestroyed());
+    const singleBlank = live.length === 1 && !hasPage(live[0]) && !live[0].batchMeta && !live[0].pinned ? live[0] : null;
+    let tab;
+    if (singleBlank) {
+      tab = singleBlank;
+      tab.initialUrl = entry.url;
+      tab.pinned = !!entry.pinned;
+      tab.view.webContents.loadURL(entry.url);
+    } else {
+      tab = createTab(entry.url, { activate: true, pinned: !!entry.pinned });
+    }
+    tab.positionId = entry.positionId || undefined;
+    tab.resumeVersionId = entry.resumeVersionId || undefined;
+    tab.variantId = entry.variantId || undefined;
+    tab.batchMeta = entry.batchMeta ? { ...entry.batchMeta } : null;
+    reorderTabsByPin(tabs);
+    if (activeId !== tab.id) switchTab(tab.id);
+    else sendTabsState();
+    scheduleSessionPersist();
+    return { reopened: true, tabId: tab.id, url: entry.url };
+  }
+
+  function duplicateTab(tabId) {
+    const src = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
+    if (!src) return { tabId: null };
+    const wc = src.view?.webContents;
+    const rawUrl = wc && !wc.isDestroyed() ? wc.getURL() : "";
+    const url = rawUrl && rawUrl !== "about:blank" ? rawUrl : (src.deferredUrl || src.initialUrl || "about:blank");
+    const created = createTab(url, { activate: true, pinned: false });
+    created.positionId = src.positionId || undefined;
+    created.resumeVersionId = src.resumeVersionId || undefined;
+    created.variantId = src.variantId || undefined;
+    sendTabsState();
+    scheduleSessionPersist();
+    return { tabId: created.id };
+  }
+
+  function closeOtherTabs(tabId) {
+    const target = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
+    if (!target) return { closed: 0 };
+    const toClose = tabs.filter((t) => t.id !== target.id && !t.pinned).map((t) => t.id);
+    for (const id of toClose) closeTab(id);
+    if (tabs.some((t) => t.id === target.id) && activeId !== target.id) switchTab(target.id);
+    return { closed: toClose.length };
+  }
+
+  function closeRightTabs(tabId) {
+    const target = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
+    if (!target) return { closed: 0 };
+    const idx = tabs.findIndex((t) => t.id === target.id);
+    if (idx === -1) return { closed: 0 };
+    const toClose = tabs.slice(idx + 1).filter((t) => !t.pinned).map((t) => t.id);
+    for (const id of toClose) closeTab(id);
+    return { closed: toClose.length };
+  }
+
+  function toggleMuteTab(tabId, muted) {
+    const tab = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
+    if (!tab || !tab.view?.webContents || tab.view.webContents.isDestroyed()) return { ok: false, muted: false };
+    const wc = tab.view.webContents;
+    const nextMuted = typeof muted === "boolean" ? muted : !wc.isAudioMuted();
+    wc.setAudioMuted(nextMuted);
+    sendTabsState();
+    return { ok: true, muted: nextMuted };
+  }
+
+  function toggleDevtoolsTab(tabId) {
+    const tab = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
+    if (!tab || !tab.view?.webContents || tab.view.webContents.isDestroyed() || !hasPage(tab)) return { opened: false };
+    const wc = tab.view.webContents;
+    if (wc.isDevToolsOpened()) {
+      wc.closeDevTools();
+      return { opened: false };
+    }
+    wc.openDevTools({ mode: "detach" });
+    return { opened: true };
+  }
+
+  handle("browser:tab-pin", (_e, tabId, pinned) => togglePinTab(tabId, pinned));
+  handle("browser:tab-reopen-closed", () => reopenClosedTab());
+  handle("browser:tab-duplicate", (_e, tabId) => duplicateTab(tabId));
+  handle("browser:tab-close-others", (_e, tabId) => closeOtherTabs(tabId));
+  handle("browser:tab-close-right", (_e, tabId) => closeRightTabs(tabId));
+  handle("browser:tab-mute", (_e, tabId, muted) => toggleMuteTab(tabId, muted));
+  handle("browser:toggle-devtools", (_e, tabId) => toggleDevtoolsTab(tabId));
+  handle("browser:show-tab-menu", (_e, tabId) => {
+    const tab = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
+    if (!tab || !currentWindow || currentWindow.isDestroyed()) return;
+    const wc = tab.view?.webContents;
+    const idx = tabs.findIndex((t) => t.id === tab.id);
+    const hasOthers = tabs.some((t) => t.id !== tab.id && !t.pinned);
+    const hasRight = idx >= 0 && tabs.slice(idx + 1).some((t) => !t.pinned);
+    const isMuted = !!(wc && !wc.isDestroyed() && wc.isAudioMuted());
+    const isDevToolsOpen = !!(wc && !wc.isDestroyed() && wc.isDevToolsOpened());
+    const template = buildTabMenuTemplate(
+      tab,
+      {
+        hasClosed: closedTabStackForCurrentProfile().length > 0,
+        hasOthers,
+        hasRight,
+        isMuted,
+        isDevToolsOpen,
+        hasPage: hasPage(tab),
+      },
+      {
+        onTogglePin: () => togglePinTab(tab.id),
+        onDuplicate: () => duplicateTab(tab.id),
+        onReopenClosed: () => reopenClosedTab(),
+        onToggleMute: () => toggleMuteTab(tab.id),
+        onReload: () => { if (wc && !wc.isDestroyed()) wc.reload(); },
+        onCloseOthers: () => closeOtherTabs(tab.id),
+        onCloseRight: () => closeRightTabs(tab.id),
+        onClose: () => closeTab(tab.id),
+        onToggleDevtools: () => toggleDevtoolsTab(tab.id),
+      }
+    );
+    Menu.buildFromTemplate(template).popup({ window: currentWindow });
+  });
+
+  handle("browser:get-last-session", () => {
+    const snap = loadLastSessionSnapshot(currentBrowserDataDir());
+    if (snap.dismissed || !snap.entries.length) return [];
+    const openUrls = new Set(
+      tabs.filter(hasPage).map((t) => comparableUrl(t.deferredUrl || t.initialUrl || t.view.webContents.getURL())).filter(Boolean)
+    );
+    return snap.entries.filter((item) => !openUrls.has(comparableUrl(item.url)));
+  });
+
+  handle("browser:restore-session", () => {
+    const snap = loadLastSessionSnapshot(currentBrowserDataDir());
+    if (snap.dismissed || !snap.entries.length) return { restored: 0, tabIds: [] };
+    const openUrls = new Set(
+      tabs.filter(hasPage).map((t) => comparableUrl(t.deferredUrl || t.initialUrl || t.view.webContents.getURL())).filter(Boolean)
+    );
+    const toOpen = snap.entries.filter((item) => !openUrls.has(comparableUrl(item.url)));
+    snap.dismissed = true;
+    if (!toOpen.length) return { restored: 0, tabIds: [] };
+    const firstBlank = tabs.length === 1 && !hasPage(tabs[0]) && !tabs[0].batchMeta && !tabs[0].pinned ? tabs[0] : null;
+    const restoredIds = [];
+    let preferredActiveId = null;
+    for (let i = 0; i < toOpen.length; i++) {
+      const entry = toOpen[i];
+      let tab;
+      if (i === 0 && firstBlank) {
+        tab = firstBlank;
+        tab.initialUrl = entry.url;
+        tab.pinned = !!entry.pinned;
+        tab.view.webContents.loadURL(entry.url);
+      } else {
+        tab = createTab(entry.url, { activate: false, deferLoad: i >= 2, pinned: !!entry.pinned });
+      }
+      tab.positionId = entry.positionId || undefined;
+      tab.resumeVersionId = entry.resumeVersionId || undefined;
+      tab.variantId = entry.variantId || undefined;
+      restoredIds.push(tab.id);
+      if (entry.active) preferredActiveId = tab.id;
+    }
+    reorderTabsByPin(tabs);
+    switchTab(preferredActiveId || restoredIds[0]);
+    scheduleSessionPersist();
+    return { restored: restoredIds.length, tabIds: restoredIds };
+  });
+
+  handle("browser:dismiss-last-session", () => {
+    const snap = loadLastSessionSnapshot(currentBrowserDataDir());
+    snap.dismissed = true;
+  });
+
+  // ---- Batch Apply Queue 2.0 ----
+  handle("browser:batch-reorder", (_e, tabId, direction) => {
+    const ok = reorderTabInList(tabs, tabId, direction);
+    if (ok) {
+      sendTabsState();
+      persistBatchQueue(true);
+      scheduleSessionPersist();
+    }
+    return { ok };
+  });
+
+  handle("browser:batch-skip", (_e, tabId) => {
+    const tab = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
+    if (!tab) return { ok: false };
+    tab.resumeAfterLogin = null;
+    if (fillingTabs.has(tab.id)) stopFillTask(tab.id, "已跳过该岗位", { force: true });
+    tab.fillState = {
+      ...(tab.fillState || { filled: 0, manual: 0, uploaded: 0 }),
+      status: "skipped",
+      message: "已跳过，稍后可重试",
+      updatedAt: Date.now(),
+    };
+    sendTabsState();
+    if (tab.batchMeta) persistBatchQueue(true);
+    return { ok: true };
+  });
+
+  handle("browser:batch-retry", async (_e, tabId, resumeVersionId, options = {}) => {
+    const tab = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
+    if (!tab || !tab.view?.webContents || tab.view.webContents.isDestroyed() || !hasPage(tab)) return null;
+    tab.resumeAfterLogin = null;
+    ensureTabLoaded(tab);
+    const alive = await waitForTabReady(tab, 12000);
+    if (!alive || tab.view.webContents.isDestroyed()) return null;
+    return runAutofillOnTab(tab, resumeVersionId ?? tab.resumeVersionId, {
+      ...(options || {}),
+      forceRefill: true,
+      allowBackground: activeId !== tab.id,
+      variantId: options?.variantId ?? tab.variantId,
+      positionId: options?.positionId ?? tab.positionId ?? tab.batchMeta?.positionId,
+    });
+  });
+
+  handle("browser:batch-next-ready", () => {
+    const { tab: next, remainingReady } = findNextReadyTab(tabs, activeId);
+    if (!next) return { switched: false, tabId: null, remainingReady: 0 };
+    if (next.id !== activeId) switchTab(next.id);
+    return { switched: true, tabId: next.id, remainingReady };
+  });
+
+  handle("browser:remember-field", async (_e, payload) => {
+    if (!payload || typeof payload !== "object") throw new Error("参数无效");
+    const tab = (typeof payload.tabId === "number" ? tabs.find((t) => t.id === payload.tabId) : null) || activeTab();
+    const pageUrl = typeof payload.pageUrl === "string" && payload.pageUrl
+      ? payload.pageUrl
+      : (tab && tab.view?.webContents && !tab.view.webContents.isDestroyed() ? tab.view.webContents.getURL() : "");
+    let host = typeof payload.host === "string" ? payload.host : "";
+    if (!host && pageUrl) {
+      try { host = new URL(pageUrl).hostname; } catch {}
+    }
+    const res = await fetch(`http://localhost:${port}/api/desktop-browser/remember-field`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label: String(payload.label || "").slice(0, 200),
+        value: String(payload.value || "").trim().slice(0, 2000),
+        mappingKey: String(payload.mappingKey || "").slice(0, 400),
+        fieldId: String(payload.fieldId || "").slice(0, 160),
+        host,
+        pageUrl,
+        crossSite: Boolean(payload.crossSite),
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || "记住字段失败");
+    return body;
   });
   handle("browser:navigate", (_e, url) => {
     const target = normalizeUrl(url);
@@ -1763,6 +2350,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
   ipcMain.on("browser-guest:form-sent", async (event, payload) => {
     const tab = tabForSender(event.sender);
     if (!tab || !payload || !Array.isArray(payload.fields)) return;
+    void flushTabCorrectionsHandler?.(tab, "form-sent");
     const now = Date.now();
     // A real send (not 下一步 / 保存), form or not: one-click 投递 buttons have none.
     // It's a new 网申, so a success message like the last one counts again.
@@ -1885,7 +2473,10 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     const fieldId = String(payload.fieldId || "").slice(0, 160);
     const label = String(payload.label || "").slice(0, 200);
     const mappingKey = String(payload.mappingKey || "").slice(0, 400);
-    const value = String(payload.value || "").slice(0, 1200);
+    const value = String(payload.value || "").trim().slice(0, 2000);
+    const crossSite = Boolean(payload.crossSite);
+    const isChoice = Boolean(payload.isChoice);
+    const pageUrl = tab.view?.webContents && !tab.view.webContents.isDestroyed() ? tab.view.webContents.getURL().slice(0, 2000) : "";
     const source = String(payload.source || "").slice(0, 40);
     const confidence = String(payload.confidence || "").slice(0, 20);
     if (action === "undo-field" && fieldId && !tab.view.webContents.isDestroyed()) {
@@ -1894,10 +2485,10 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         const res = await frame.executeJavaScript(`(${undoSingleField.toString()})(${JSON.stringify(fieldId)})`).catch(() => null);
         if (res && res.undone) { undone = true; break; }
       }
-      send("browser:inspector-action", { tabId: tab.id, action, fieldId, mappingKey, label, value, source, confidence, undone });
+      send("browser:inspector-action", { tabId: tab.id, action, fieldId, mappingKey, label, value, crossSite, isChoice, pageUrl, source, confidence, undone });
       return;
     }
-    send("browser:inspector-action", { tabId: tab.id, action, fieldId, mappingKey, label, value, source, confidence });
+    send("browser:inspector-action", { tabId: tab.id, action, fieldId, mappingKey, label, value, crossSite, isChoice, pageUrl, source, confidence });
   });
   handle("browser:otp-state", (_e, tabId) => otpStates.get(tabId ?? activeId) || null);
   handle("browser:fill-otp", async (_e, code, tabId) => {
@@ -2314,9 +2905,25 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         const listRes = await fetch(`http://localhost:${port}/api/desktop-browser/attachments`, { signal: task?.controller.signal }).catch(() => null);
         if (!listRes || !listRes.ok) return { count: 0, labels: [] };
         const { attachments } = await listRes.json().catch(() => ({ attachments: [] }));
-        if (!Array.isArray(attachments) || !attachments.length) return { count: 0, labels: [] };
+        const overrides = tab.attachmentOverrides || {};
         const byRole = new Map();
-        for (const item of attachments) if (item?.role && !byRole.has(item.role)) byRole.set(item.role, item);
+        for (const item of Array.isArray(attachments) ? attachments : []) {
+          if (item?.role && !byRole.has(item.role)) byRole.set(item.role, item);
+        }
+        for (const [role, overrideId] of Object.entries(overrides)) {
+          if (overrideId === "") {
+            byRole.delete(role);
+          } else if (typeof overrideId === "string" && overrideId) {
+            const existing = byRole.get(role);
+            byRole.set(role, {
+              id: overrideId,
+              role,
+              category: existing?.category || role,
+              uploadName: existing?.uploadName,
+            });
+          }
+        }
+        if (!byRole.size) return { count: 0, labels: [] };
         const foundRoles = new Set();
         for (const frame of allFrames(wc)) {
           if (!stillOnPage()) break;
@@ -2337,7 +2944,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           const uploaded = await uploadTypedFiles(wc, role, copyPath, stillOnPage);
           if (uploaded > 0) {
             count += uploaded;
-            if (!labels.includes(item.category)) labels.push(item.category);
+            const cat = item.category || file.role || role;
+            if (!labels.includes(cat)) labels.push(cat);
           }
         }
         return { count, labels };
@@ -2389,6 +2997,25 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     };
   }
 
+  async function mountFieldInspector(tab, wc, result) {
+    if (!tab || !wc || wc.isDestroyed()) return;
+    if (!tab.inspectorNonce) tab.inspectorNonce = crypto.randomBytes(16).toString("hex");
+    const metaById = {};
+    for (const d of result?.details || []) {
+      if (!d?.id) continue;
+      metaById[d.id] = {
+        id: d.id,
+        label: d.label || "字段",
+        source: d.source || "profile",
+        confidence: d.confidence || (d.source === "ai" ? "low" : "high"),
+        mappingKey: d.mappingKey || "",
+      };
+    }
+    for (const frame of allFrames(wc)) {
+      await frame.executeJavaScript(`(${installFieldInspector.toString()})(${JSON.stringify(metaById)}, ${JSON.stringify(tab.inspectorNonce)})`).catch(() => null);
+    }
+  }
+
   async function runAutofillOnTab(tab, resumeVersionId, options) {
     if (!tab) return null;
     const wc = tab.view.webContents;
@@ -2411,6 +3038,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       const resolvedResumeId = resumeVersionId !== undefined ? resumeVersionId : tab.resumeVersionId;
       const resolvedVariantId = options?.variantId !== undefined ? options.variantId : tab.variantId;
       if (options?.mode === "apply") {
+        tab.archiveUrl = tab.archiveUrl || wc.getURL();
         result = await applyAutofillPlan(adapter, options);
       } else {
         tab.archiveUrl = wc.getURL();
@@ -2424,31 +3052,17 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           variantId: resolvedVariantId,
           ...(fallbackJd ? { jdContext: { title: fallbackJd.title, url: fallbackJd.url, text: fallbackJd.text.slice(0, 6000) } } : {}),
         });
-        if (result?.phase === "done" && result.summary) {
-          tab.filledAt = Date.now();
-          tab.typedSinceFill = 0;
-          tab.typedPage = wc.getURL().split("#")[0];
-          recordFillStats(tab.archiveUrl, { fills: 1, filled: result.summary.filled || 0, manual: result.summary.manual || 0, deliberate: result.summary.deliberate || 0 });
-          noteMissedFields(tab, result);
-          // Mount in-page floating field inspector HUD with per-tab unguessable nonce.
-          if (!tab.inspectorNonce) tab.inspectorNonce = crypto.randomBytes(16).toString("hex");
-          const metaById = {};
-          for (const d of result.details || []) {
-            if (!d?.id) continue;
-            metaById[d.id] = {
-              id: d.id,
-              label: d.label || "字段",
-              source: d.source || "profile",
-              confidence: d.confidence || (d.source === "ai" ? "low" : "high"),
-              mappingKey: d.mappingKey || "",
-            };
-          }
-          for (const frame of allFrames(wc)) {
-            frame.executeJavaScript(`(${installFieldInspector.toString()})(${JSON.stringify(metaById)}, ${JSON.stringify(tab.inspectorNonce)})`).catch(() => null);
-          }
-        } else if (result?.phase === "error" && !/已停止|已暂停/.test(result.message || "")) {
-          recordFillStats(tab.archiveUrl, { errors: 1, lastError: String(result.message || "").slice(0, 80) });
-        }
+      }
+      if (result?.phase === "done" && result.summary) {
+        tab.filledAt = Date.now();
+        tab.typedSinceFill = 0;
+        tab.typedPage = wc.getURL().split("#")[0];
+        recordFillStats(tab.archiveUrl || wc.getURL(), { fills: 1, filled: result.summary.filled || 0, manual: result.summary.manual || 0, deliberate: result.summary.deliberate || 0 });
+        noteMissedFields(tab, result);
+        // Mount in-page floating field inspector HUD with per-tab unguessable nonce (both auto-fill & preview-apply).
+        await mountFieldInspector(tab, wc, result);
+      } else if (result?.phase === "error" && !/已停止|已暂停/.test(result.message || "")) {
+        recordFillStats(tab.archiveUrl || wc.getURL(), { errors: 1, lastError: String(result.message || "").slice(0, 80) });
       }
       if (result?.phase === "done" && result.summary) {
         const hasLoginBox = loginStates.has(tab.id);
@@ -3227,14 +3841,56 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     return result;
   });
 
-  handle("browser:save-corrections", async (_e, resumeVersionId, onlyUserEdited = false, positionId, variantId, discover = true) => {
+  async function flushTabCorrections(tab, _reason = "nav") {
+    if (!tab || !tab.view?.webContents || tab.view.webContents.isDestroyed()) return { saved: 0 };
+    if (savingAnswersForTabs.has(tab.id) || flushingTabs.has(tab.id)) return { saved: 0 };
+    const wc = tab.view.webContents;
+    const url = wc.getURL();
+    if (!/^https?:/i.test(url)) return { saved: 0 };
+    const now = Date.now();
+    if (tab.lastFlushAt && tab.lastFlushUrl === url && now - tab.lastFlushAt < 800) return { saved: 0 };
+    let shouldFlush = !!tab.filledAt || (lastAiFilled.get(tab.id) || []).length > 0;
+    if (!shouldFlush) {
+      for (const frame of allFrames(wc)) {
+        if (await frame.executeJavaScript(`(${hasUserEditedFields.toString()})()`).catch(() => false)) {
+          shouldFlush = true;
+          break;
+        }
+      }
+    }
+    if (!shouldFlush) return { saved: 0 };
+    tab.lastFlushAt = now;
+    tab.lastFlushUrl = url;
+    flushingTabs.add(tab.id);
+    savingAnswersForTabs.add(tab.id);
+    try {
+      const result = await saveCorrectionsCore(
+        electronAdapter(tab, null, { allowBackground: true }),
+        tab.resumeVersionId,
+        true,
+        tab.variantId,
+        true,
+        { flushImmediately: true, immediateConfirm: true }
+      );
+      if (result?.handTyped) recordFillStats(url, { typed: result.handTyped });
+      return result || { saved: 0 };
+    } catch {
+      return { saved: 0 };
+    } finally {
+      savingAnswersForTabs.delete(tab.id);
+      flushingTabs.delete(tab.id);
+    }
+  }
+  flushTabCorrectionsHandler = flushTabCorrections;
+
+  handle("browser:save-corrections", async (_e, resumeVersionId, onlyUserEdited = false, positionId, variantId, discover = true, options = undefined) => {
     const tab = activeTab();
     if (!tab) return { saved: 0 };
     if (typeof positionId === "string" && positionId) tab.positionId = positionId;
     if (savingAnswersForTabs.has(tab.id)) return { saved: 0 };
     savingAnswersForTabs.add(tab.id);
     try {
-      const result = await saveCorrectionsCore(electronAdapter(tab), resumeVersionId, onlyUserEdited, variantId ?? tab.variantId, discover !== false);
+      const result = await saveCorrectionsCore(electronAdapter(tab), resumeVersionId, onlyUserEdited, variantId ?? tab.variantId, discover !== false, options);
       // Several boxes typed by hand after 一键填写 = boxes it missed: keep the
       // page's structure (never the values) so the next round can fix them.
       // Counted per page since the fill: captures run on every blur, one box at a time.
@@ -3449,5 +4105,19 @@ module.exports = {
   syncChromeExtension,
   switchBrowserProfile,
   getActiveBrowserPartition: () => currentPartition(),
-  __test: { detectLoginGateCleared, siteStrategyFor, isOauthSsoPopupUrl, shouldOpenAsPopup, dedupeBatchJobs, MAX_BATCH_TABS },
+  __test: {
+    detectLoginGateCleared,
+    siteStrategyFor,
+    isOauthSsoPopupUrl,
+    shouldOpenAsPopup,
+    dedupeBatchJobs,
+    MAX_BATCH_TABS,
+    reorderTabsByPin,
+    pushClosedTabStack,
+    popClosedTabStack,
+    reorderTabInList,
+    findNextReadyTab,
+    sanitizeSessionEntries,
+    buildTabMenuTemplate,
+  },
 };

@@ -93,6 +93,11 @@ function fakeAi(questions) {
     // A dropdown reaches the AI with the choices the page really offers, and every box with its section.
     // Which 省份 a named school is in: the question has to carry the school.
     if (/所在的省份或地区/.test(q.label)) { const place = /复旦/.test(q.label) ? "上海" : /南京大学/.test(q.label) ? "江苏省" : ""; return { id: q.id, answer: (q.options || []).includes(place) ? place : "NEEDS_MANUAL_INPUT" }; }
+    if (/所属的专业大类/.test(q.label)) return { id: q.id, answer: /软件工程/.test(q.label) && (q.options || []).includes("工学") ? "工学" : "NEEDS_MANUAL_INPUT" };
+    if (q.kind === "multi-choice") {
+      const picks = (q.options || []).filter((o) => /^(?:Python|SQL|Pandas|ECharts)$/i.test(o));
+      return picks.length ? { id: q.id, answer: picks.join("、"), values: picks } : { id: q.id, answer: "NEEDS_MANUAL_INPUT" };
+    }
     if (/校区/.test(q.label)) return { id: q.id, answer: q.kind === "choice" && (q.options || []).includes("本部") ? "本部" : "NEEDS_MANUAL_INPUT" };
     if (/兴趣小组/.test(q.label)) return { id: q.id, answer: `所在栏目=${q.section || "无"}` };
     if (q.kind === "choice") {
@@ -811,6 +816,43 @@ Object.assign(suites, {
     { label: "简历上传识别(主简历)", read: `(() => { (${core.markResumeFileInputs.toString()})("cp-r"); return document.getElementById("resume-file").getAttribute("data-cp-resume-upload") || ""; })()`, expect: "1" },
     { label: "单表单卡片自动连存2段项目", read: `Array.from(document.querySelectorAll("#saved-projects .proj-card")).map((n) => n.textContent.trim()).join(" | ")`, expect: /校园二手交易推荐系统.*用户留存归因分析/ },
   ], { options: { saveBlocks: true }, profile: (p) => { p.relativeInCompany = "无"; manyEntries(p); } }],
+  "v260-same-school-cascade": [[
+    { label: "同校硕士 学校", read: val("#e0-school"), expect: "华中科技大学" },
+    { label: "同校硕士 学历", read: sel("#e0-deg"), expect: "硕士" },
+    { label: "专业门类(级联父项)", read: `document.querySelector("#e0-cat .ant-select-selection-item").textContent.trim()`, expect: "工学" },
+    { label: "专业(级联子项不重复)", read: `document.querySelector("#e0-major .ant-select-selection-item").textContent.trim()`, expect: "083500 软件工程" },
+    { label: "专业搜索框清空", read: val("#e0-major-search"), expect: "" },
+    { label: "同校本科 学校", read: val("#e1-school"), expect: "华中科技大学" },
+    { label: "同校本科 学历", read: sel("#e1-deg"), expect: "本科" },
+    { label: "同校本科 专业", read: val("#e1-major"), expect: "计算机科学与技术" },
+  ], { profile: (p) => {
+    p.school = "华中科技大学";
+    p.major = "软件工程";
+    p.education = [
+      { school: "华中科技大学", major: "软件工程", department: "软件学院", degree: "硕士", gpa: "3.8/4.0", start: "2023-09", end: "2026-06" },
+      { school: "华中科技大学", major: "计算机科学与技术", department: "计算机学院", degree: "本科", gpa: "3.7/4.0", start: "2019-09", end: "2023-06" },
+    ];
+  } }],
+  "v260-async-search": [[
+    { label: "现居城市(320ms异步防抖)", read: `document.querySelector("#city-wrap .ant-select-selection-item").textContent.trim()`, expect: "成都市" },
+    { label: "毕业院校(320ms异步防抖)", read: `document.querySelector("#school-wrap .atsx-select-selection-item").textContent.trim()`, expect: "复旦大学" },
+  ], { profile: (p) => { p.currentCity = "成都"; } }],
+  "v260-rangepicker-until-now": [[
+    { label: "邮箱值", read: val("#rp-email"), expect: "linxz@example.invalid" },
+    { label: "首轮 focusout 触发", read: `document.getElementById("rp-email").getAttribute("data-focusout") || ""`, expect: "1" },
+    { label: "公司名称", read: val("#rp-company"), expect: "字节跳动" },
+    { label: "AntD RangePicker 开始(至今先勾选保住)", read: val("#rp-antd-start"), expect: "2025-06" },
+    { label: "AntD 至今勾选", read: `String(document.getElementById("rp-antd-until").checked)`, expect: "true" },
+    { label: "项目名称", read: val("#rp-proj"), expect: "校园二手交易推荐系统" },
+    { label: "Element RangePicker 开始(至今先勾选保住)", read: val("#rp-el-start"), expect: "2025-03" },
+    { label: "Element 至今勾选", read: `String(document.getElementById("rp-el-until").checked)`, expect: "true" },
+  ], { profile: (p) => { p.experiences[0].end = "至今"; p.projects[0].end = "至今"; } }],
+  "v260-richtext-multichoice": [[
+    { label: "ProseMirror 富文本写入", read: `document.getElementById("pm-editor").innerText.trim()`, expect: /AI草稿/ },
+    { label: "富文本走 ClipboardEvent paste", read: `String(window.__pmPasted)`, expect: "true" },
+    { label: "CheckboxGroup AI 多选", read: `Array.from(document.querySelectorAll("#cb-tools input:checked")).map((n) => n.value).join(",")`, expect: "Python,SQL" },
+    { label: "MultiSelect AI 多选", read: `Array.from(document.querySelectorAll("#ms-frameworks .ant-select-selection-item-content")).map((n) => n.textContent.trim()).join(",")`, expect: "Pandas,ECharts" },
+  ]],
 });
 
 const browser = await chromium.launch({ headless: true });

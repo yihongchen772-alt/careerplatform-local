@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>v2.6.0 富文本 paste 降级 + CheckboxGroup / MultiSelect AI 多选</title>
+  <style>
+    body { font: 14px sans-serif; max-width: 820px; margin: 20px auto; }
+    .row { margin: 14px 0; }
+    .lbl { display: block; font-weight: 600; margin-bottom: 6px; }
+    .ProseMirror { border: 1px solid #d1d5db; min-height: 90px; padding: 8px 10px; border-radius: 6px; }
+    .ant-checkbox-group { display: flex; gap: 12px; }
+    .ant-select-multiple { border: 1px solid #d1d5db; padding: 6px 10px; min-width: 280px; display: inline-flex; flex-wrap: wrap; gap: 4px; cursor: pointer; }
+    .ant-select-selection-item { background: #eff6ff; color: #1d4ed8; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+    .ant-select-dropdown { border: 1px solid #d1d5db; background: #fff; width: 280px; margin-top: 4px; }
+    .hidden { display: none; }
+    .ant-select-item-option { padding: 6px 10px; cursor: pointer; }
+    .ant-select-item-option[aria-selected="true"] { background: #e0f2fe; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h2>补充问题</h2>
+
+  <div class="row">
+    <label class="lbl" for="pm-editor">请结合个人经历，谈谈你为什么想加入我们？</label>
+    <div id="pm-editor" class="ProseMirror" contenteditable="true" aria-label="请结合个人经历，谈谈你为什么想加入我们？"></div>
+  </div>
+
+  <div class="row">
+    <label class="lbl">你平时使用过哪些工作分析工具？（多选）</label>
+    <div id="cb-tools" class="ant-checkbox-group" role="group" aria-label="你平时使用过哪些工作分析工具？（多选）">
+      <label><input type="checkbox" value="Python"> Python</label>
+      <label><input type="checkbox" value="SQL"> SQL</label>
+      <label><input type="checkbox" value="Tableau"> Tableau</label>
+      <label><input type="checkbox" value="SPSS"> SPSS</label>
+    </div>
+  </div>
+
+  <div class="row">
+    <label class="lbl">熟悉的数据可视化框架（可多选）</label>
+    <div id="ms-frameworks" class="ant-select ant-select-multiple" tabindex="0">
+      <span class="ant-select-selection-placeholder">请选择框架</span>
+    </div>
+  </div>
+
+  <script>
+    // Simulate ProseMirror/modern editor where execCommand returns false and paste event inserts <p> HTML
+    document.execCommand = () => false;
+    window.__pmPasted = false;
+    const pm = document.getElementById("pm-editor");
+    pm.addEventListener("paste", (e) => {
+      const html = e.clipboardData && e.clipboardData.getData("text/html");
+      const text = e.clipboardData && e.clipboardData.getData("text/plain");
+      if (html || text) {
+        e.preventDefault();
+        window.__pmPasted = true;
+        if (html) pm.innerHTML = html;
+        else pm.innerHTML = `<p>${text}</p>`;
+      }
+    });
+
+    const ms = document.getElementById("ms-frameworks");
+    const menu = document.createElement("div");
+    menu.className = "ant-select-dropdown hidden";
+    menu.setAttribute("role", "listbox");
+    const opts = ["Pandas", "ECharts", "Matplotlib", "PowerBI"];
+    const picked = new Set();
+    menu.innerHTML = opts.map((o) => `<div class="ant-select-item-option" role="option" aria-selected="false">${o}</div>`).join("");
+    document.body.appendChild(menu);
+
+    function syncTags() {
+      ms.innerHTML = picked.size
+        ? [...picked].map((v) => `<span class="ant-select-selection-item"><span class="ant-select-selection-item-content">${v}</span></span>`).join("")
+        : `<span class="ant-select-selection-placeholder">请选择框架</span>`;
+    }
+
+    ms.addEventListener("click", () => menu.classList.toggle("hidden"));
+    menu.querySelectorAll(".ant-select-item-option").forEach((el) => {
+      el.addEventListener("click", () => {
+        const val = el.textContent.trim();
+        if (picked.has(val)) { picked.delete(val); el.setAttribute("aria-selected", "false"); }
+        else { picked.add(val); el.setAttribute("aria-selected", "true"); }
+        syncTags();
+      });
+    });
+  </script>
+</body>
+</html>

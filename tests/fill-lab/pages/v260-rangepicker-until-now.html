@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>v2.6.0 RangePicker + 至今联动 + 首轮 focusout 校验</title>
+  <style>
+    body { font: 14px sans-serif; max-width: 820px; margin: 20px auto; }
+    .block { border: 1px solid #e5e7eb; padding: 14px; margin: 12px 0; border-radius: 6px; }
+    .row { margin: 10px 0; }
+    .lbl { display: block; font-weight: 600; margin-bottom: 4px; }
+    .ant-picker-range, .el-date-editor--monthrange { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #d1d5db; padding: 4px 8px; }
+    .ant-picker-range input, .el-date-editor--monthrange input { border: none; outline: none; width: 100px; }
+    .until-label { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; font-weight: 400; }
+  </style>
+</head>
+<body>
+  <section class="block">
+    <h3>个人信息</h3>
+    <div class="row">
+      <label class="lbl" for="rp-email">邮箱</label>
+      <input id="rp-email" placeholder="请输入邮箱" />
+    </div>
+  </section>
+
+  <section class="block">
+    <h3>实习经历</h3>
+    <div class="row">
+      <label class="lbl" for="rp-company">公司名称</label>
+      <input id="rp-company" placeholder="请输入公司" />
+    </div>
+    <div class="row">
+      <label class="lbl">在职时间</label>
+      <div class="range-group">
+        <span id="rp-antd" class="ant-picker-range">
+          <input id="rp-antd-start" placeholder="开始月份" />
+          <span>~</span>
+          <input id="rp-antd-end" placeholder="结束月份" />
+        </span>
+        <label class="until-label"><input id="rp-antd-until" type="checkbox" /> 至今</label>
+      </div>
+    </div>
+  </section>
+
+  <section class="block">
+    <h3>项目经历</h3>
+    <div class="row">
+      <label class="lbl" for="rp-proj">项目名称</label>
+      <input id="rp-proj" placeholder="请输入项目名称" />
+    </div>
+    <div class="row">
+      <label class="lbl">项目时间</label>
+      <div class="range-group">
+        <span id="rp-el" class="el-date-editor el-date-editor--monthrange">
+          <input id="rp-el-start" class="el-range-input" placeholder="开始日期" />
+          <span>至</span>
+          <input id="rp-el-end" class="el-range-input" placeholder="结束日期" />
+        </span>
+        <label class="until-label"><input id="rp-el-until" type="checkbox" /> 至今</label>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const emailInput = document.getElementById("rp-email");
+    emailInput.addEventListener("focusout", () => {
+      emailInput.setAttribute("data-focusout", "1");
+    });
+
+    function wireRangeUntil(startId, endId, untilId) {
+      const startEl = document.getElementById(startId);
+      const endEl = document.getElementById(endId);
+      const untilEl = document.getElementById(untilId);
+      untilEl.addEventListener("change", () => {
+        if (untilEl.checked) {
+          endEl.value = "";
+          endEl.disabled = true;
+        } else {
+          endEl.disabled = false;
+        }
+      });
+      // AntD/Element RangePicker behavior: blurring start while neither end nor 至今 is set wipes start!
+      startEl.addEventListener("focusout", () => {
+        if (!untilEl.checked && !endEl.value.trim()) {
+          startEl.value = "";
+        }
+      });
+    }
+
+    wireRangeUntil("rp-antd-start", "rp-antd-end", "rp-antd-until");
+    wireRangeUntil("rp-el-start", "rp-el-end", "rp-el-until");
+  </script>
+</body>
+</html>
