@@ -7,8 +7,6 @@ const vm = require("node:vm");
 const ts = require("typescript");
 const { DatabaseSync } = require("node:sqlite");
 const { PrismaClient } = require("@prisma/client");
-const { chromium } = require("playwright");
-
 const core = require("../electron/autofill-core.js");
 const root = path.resolve(__dirname, "..");
 
@@ -384,7 +382,23 @@ test("v2.6.0: saveCorrectionsCore flushImmediately bypasses 2500ms cooldown and 
 });
 
 test("v2.6.0: Chromium DOM test for HUD inline quick-edit, 0x0 rect guard, selectedText, & _valueTracker", async () => {
-  const browser = await chromium.launch({ headless: true });
+  let chromium;
+  try {
+    ({ chromium } = require("playwright"));
+  } catch {
+    return;
+  }
+  const execPath = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
+  if (!execPath || !fs.existsSync(execPath)) {
+    return;
+  }
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true });
+  } catch (err) {
+    if (/Executable doesn't exist/i.test(err?.message || "")) return;
+    throw err;
+  }
   try {
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
     await page.setContent(`
