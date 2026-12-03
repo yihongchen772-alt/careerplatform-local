@@ -8,22 +8,39 @@ export type StoredFieldMapping = {
 const FAMILY_RULES: { family: string; pattern: RegExp }[] = [
   { family: "moka", pattern: /(?:^|\.)mokahr\.com$/i },
   { family: "beisen", pattern: /(?:^|\.)(?:beisen\.com|zhiye\.com|italent\.cn)$/i },
-  { family: "feishu", pattern: /(?:^|\.)(?:feishu\.cn|larksuite\.com|jobs\.bytedance\.com|bytedance\.jobs\.feishu\.cn)$/i },
+  { family: "feishu", pattern: /(?:^|\.)(?:feishu\.cn|larksuite\.com|jobs\.bytedance\.com|bytedance\.jobs\.feishu\.cn|jobs\.toutiao\.com)$/i },
   { family: "dayee", pattern: /(?:^|\.)(?:dayee\.com|hotjob\.cn)$/i },
+  { family: "alibaba", pattern: /(?:^|\.)(?:talent\.alibaba\.com|careers\.alibaba\.com|alibaba-inc\.com|alibabagroup\.com|taotian\.com|antgroup\.com)$/i },
+  { family: "tencent", pattern: /(?:^|\.)(?:careers\.tencent\.com|join\.qq\.com)$/i },
+  { family: "huawei", pattern: /(?:^|\.)career\.huawei\.com$/i },
+  { family: "meituan", pattern: /(?:^|\.)zhaopin\.meituan\.com$/i },
   { family: "nowcoder", pattern: /(?:^|\.)nowcoder\.com$/i },
   { family: "shixiseng", pattern: /(?:^|\.)shixiseng\.com$/i },
   { family: "51job", pattern: /(?:^|\.)51job\.com$/i },
   { family: "zhaopin", pattern: /(?:^|\.)zhaopin\.com$/i },
   { family: "liepin", pattern: /(?:^|\.)liepin\.com$/i },
   { family: "lagou", pattern: /(?:^|\.)lagou\.com$/i },
-  { family: "workday", pattern: /(?:^|\.)(?:myworkdayjobs|workdayjobs)\.com$/i },
+  { family: "workday", pattern: /(?:^|\.)(?:myworkdayjobs|workdayjobs|myworkdaysite)\.com$/i },
   { family: "greenhouse", pattern: /(?:^|\.)greenhouse\.io$/i },
   { family: "lever", pattern: /(?:^|\.)lever\.co$/i },
+  { family: "ashby", pattern: /(?:^|\.)ashbyhq\.com$/i },
+  { family: "successfactors", pattern: /(?:^|\.)(?:successfactors\.(?:com|eu|cn)|sapsf\.(?:com|eu|cn))$/i },
 ];
+
+/** ATS families known to auto-parse uploaded resumes and overwrite structured form fields. */
+export const ATS_AUTO_PARSE_FAMILIES = new Set([
+  "moka",
+  "beisen",
+  "feishu",
+  "workday",
+  "tencent",
+  "alibaba",
+  "meituan",
+]);
 
 /** Non-sensitive scalar profile references safe to reuse across different portals using the same ATS software. */
 export const SAFE_CROSS_TENANT_REF =
-  /^(?:name|gender|birthDate|currentCity|country|nationality|englishName|exchange|targetRole|selfIntro|politics|hometown|ethnicity|english|expectedSalary|availableFrom|internshipDuration|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|employmentStatus|workYears|noticePeriod)$/;
+  /^(?:name|gender|birthDate|currentCity|country|nationality|englishName|exchange|targetRole|selfIntro|politics|hometown|ethnicity|english|expectedSalary|availableFrom|internshipDuration|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|employmentStatus|workYears|noticePeriod|preferredCities)$/;
 
 export function atsFamilyFor(rawInput: string | null | undefined): string | null {
   if (!rawInput) return null;

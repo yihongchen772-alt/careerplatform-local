@@ -124,6 +124,20 @@ export type AgentPageContext = {
     uploaded?: number;
   };
   eligibilityWarnings?: string[];
+  pageState?: {
+    state: string;
+    phase?: string;
+    mode?: string;
+    stepCurrent?: number;
+    stepTotal?: number;
+    emptyRequired?: number;
+    validationErrors?: number;
+    uncheckedAgreements?: number;
+    uploadMissing?: number;
+    otpKind?: string | null;
+    captchaReason?: string | null;
+    pauseReason?: string | null;
+  };
 };
 
 type TurnResult =

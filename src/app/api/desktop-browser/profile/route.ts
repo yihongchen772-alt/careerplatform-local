@@ -5,6 +5,7 @@ import { PERSONAL_FIELDS, SOCIAL_FIELDS, describeApplicationProfile, englishFrom
 import { db } from "@/lib/db";
 import { MEMORY_CATEGORIES, profileWithMemories, toMemoryView, type MemoryCategory, type MemoryView } from "@/lib/application-memory";
 import { matchReferralCodeForPage, readReferralVault } from "@/lib/referral-vault";
+import { detectRecruitmentType, normalizeRecruitmentType } from "@/lib/recruitment-track";
 
 // Consumed by electron/browser-view.js's autofill handler (plain HTTP —
 // the Electron main process isn't part of the Next app, see
@@ -37,9 +38,14 @@ export async function GET(request: Request) {
   // The job this tab is filling for (岗位工作台 / 候选池), for 「投递岗位」「应聘职位」 boxes.
   const positionId = contextKey?.startsWith("job:v1:") ? contextKey.slice(7) : null;
   const boundPosition = positionId
-    ? await db.position.findFirst({ where: { id: positionId, userId: user.id }, select: { title: true, company: { select: { name: true } } } })
+    ? await db.position.findFirst({ where: { id: positionId, userId: user.id }, select: { title: true, recruitmentType: true, company: { select: { name: true } } } })
     : null;
   const appliedJob = boundPosition?.title ?? null;
+  const recruitmentType =
+    normalizeRecruitmentType((boundPosition as { recruitmentType?: string | null } | null)?.recruitmentType) ??
+    normalizeRecruitmentType(params.get("recruitmentType")) ??
+    detectRecruitmentType({ title: appliedJob, url: pageUrl }) ??
+    null;
   const matchedReferral = matchReferralCodeForPage(readReferralVault(user.applicationProfile), {
     url: pageUrl,
     companyName: boundPosition?.company?.name,
@@ -119,6 +125,7 @@ export async function GET(request: Request) {
     researchDirection: structured.extras.researchDirection || null,
     researchTopic: structured.extras.researchTopic || null,
     appliedJob,
+    recruitmentType,
     jobSource: structured.extras.jobSource || null,
     rank: structured.extras.rank || null,
     acceptAdjust: structured.extras.acceptAdjust || null,

@@ -24,7 +24,7 @@ export async function launchBatchApply(
   navigate: (href: string) => void,
   options?: { resumeVersionId?: string; variantId?: string }
 ): Promise<{ mode: "desktop" | "web"; count: number }> {
-  const valid = jobs.filter((j) => typeof j.url === "string" && /^https?:\/\//i.test(j.url.trim())).slice(0, 20);
+  const valid = jobs.filter((j) => typeof j.url === "string" && /^https?:\/\//i.test(j.url.trim())).slice(0, 50);
   if (!valid.length) return { mode: "web", count: 0 };
 
   const params = new URLSearchParams();

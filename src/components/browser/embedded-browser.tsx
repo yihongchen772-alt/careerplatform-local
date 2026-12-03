@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Bot, ClipboardCheck, Crosshair, Download, Pause, Play, RefreshCw, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
+import { ArrowLeft, Bot, ClipboardCheck, Compass, Crosshair, Download, Pause, Play, RefreshCw, Smartphone, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { AiProgress } from "@/components/ui/ai-progress";
@@ -44,7 +44,10 @@ import { Infobar } from "@/components/browser/infobar";
 import { LoginOfferInfobar, PasswordKeyButton, PasswordManagerDialog, useSavedLogins } from "@/components/browser/passwords";
 import { NewTabPage } from "@/components/browser/new-tab-page";
 import { PendingConfirmDialog, isConfirmCandidate } from "@/components/browser/pending-confirm-dialog";
+import { AutopilotBar } from "@/components/browser/autopilot-bar";
+import type { AutopilotMode, AutopilotTabState } from "@/lib/autopilot-engine";
 import { BATCH_APPLY_STORAGE_KEY } from "@/lib/batch-apply";
+import { RECRUITMENT_TYPES, RECRUITMENT_TYPE_META, resolveRecruitmentType, type RecruitmentType } from "@/lib/recruitment-track";
 import { AgentChat, type AgentPageContext, type PageDraft } from "@/components/assistant/agent-chat";
 import type {
   DesktopBridgeAutofillModule,
@@ -166,7 +169,7 @@ export function EmbeddedBrowser({
   tailoredResumes?: { resumeVersionId: string; name: string; label: string; site: string }[];
   portalCompanies: PortalCompany[];
   quickLinks: QuickLinks;
-  poolPositions: (PoolPosition & { jdText?: string | null; applicationRules?: string | null })[];
+  poolPositions: (PoolPosition & { jdText?: string | null; applicationRules?: string | null; recruitmentType?: string | null })[];
   applications: (ApplicationOption & { title?: string; stage?: string })[];
 }) {
   const router = useRouter();
@@ -176,6 +179,9 @@ export function EmbeddedBrowser({
   const [tabsState, setTabsState] = useState<DesktopBridgeTabsState>({ tabs: [], activeId: null });
   const [status, setStatus] = useState<DesktopBridgeAutofillStatus | null>(null);
   const [autofilling, setAutofilling] = useState(false);
+  const [autopilotStates, setAutopilotStates] = useState<Record<number, AutopilotTabState>>({});
+  const [autopilotOpen, setAutopilotOpen] = useState(false);
+  const [autopilotMode, setAutopilotMode] = useState<AutopilotMode>("copilot");
   const [savingCorrections, setSavingCorrections] = useState(false);
   const [pendingChangeCount, setPendingChangeCount] = useState(0);
   const [pendingRefreshToken, setPendingRefreshToken] = useState(0);
@@ -270,10 +276,10 @@ export function EmbeddedBrowser({
   // Company and job of the just-submitted 网申, worked out from this tab's
   // pages as soon as 投递成功 shows; handed to the 记为已投递 dialog.
   // `resume`: which 简历版本 went out (the file put on these pages, else 一键填写's, else one made for this job).
-  const [submittedRecognition, setSubmittedRecognition] = useState<{ tabId: number; url: string; result: Recognition | null; resume?: { resumeVersionId: string | null; reason: string } | null } | null>(null);
+  const [submittedRecognition, setSubmittedRecognition] = useState<{ tabId: number; url: string; result: Recognition | null; resume?: { resumeVersionId: string | null; reason: string } | null; recruitmentType?: RecruitmentType } | null>(null);
   const [recordingSubmitted, setRecordingSubmitted] = useState(false);
   // What was just recorded, with 打开 / 撤销. `restore` puts the 投递成功 bar back after 撤销.
-  const [recordedBar, setRecordedBar] = useState<{ tabId: number; id: string; createdPositionId: string | null; label: string; auto: boolean; note: string; restore: { submitted: NonNullable<typeof submitted>; result: Recognition; resume: { resumeVersionId: string | null; reason: string } | null } } | null>(null);
+  const [recordedBar, setRecordedBar] = useState<{ tabId: number; id: string; createdPositionId: string | null; label: string; recruitmentType: RecruitmentType; auto: boolean; note: string; restore: { submitted: NonNullable<typeof submitted>; result: Recognition; resume: { resumeVersionId: string | null; reason: string } | null; recruitmentType: RecruitmentType } } | null>(null);
   // Tabs being recorded right now: a second announcement of the same 网申 waits it out (after that, main's justRecorded).
   const recordingTabs = useRef(new Set<number>());
   const [submittedDuplicate, setSubmittedDuplicate] = useState(false);
@@ -329,13 +335,17 @@ export function EmbeddedBrowser({
   } | null>(null);
   const [dismissedIntel, setDismissedIntel] = useState<Set<string>>(() => new Set());
   const [showAllInfobars, setShowAllInfobars] = useState(false);
-  const [otpPrompt, setOtpPrompt] = useState<{ tabId: number; emailLikely: boolean } | null>(null);
+  const [otpPrompt, setOtpPrompt] = useState<{ tabId: number; emailLikely: boolean; otpKind?: "sms" | "email" | "unknown" } | null>(null);
   const [otpBusy, setOtpBusy] = useState(false);
   const [otpChoices, setOtpChoices] = useState<{ code: string; subject: string; from: string; matchedSite: boolean }[]>([]);
 
-  // What 小欧 sees of the open page: full form schema, validation errors, upload state, JD & portal metadata.
+  // What 小欧 sees of the open page: full form schema, validation errors, upload state, live autopilot/pageState, JD & portal metadata.
   const agentPageContext = useCallback(async (): Promise<AgentPageContext | null> => {
-    const snapshot = await bridge?.applicationSnapshot({ detailed: true }).catch(() => null);
+    const activeTabId = activeIdRef.current ?? undefined;
+    const [snapshot, inspected] = await Promise.all([
+      bridge?.applicationSnapshot({ detailed: true }).catch(() => null),
+      bridge?.autopilotInspect?.(activeTabId).catch(() => null) ?? Promise.resolve(null),
+    ]);
     if (!snapshot?.url || !/^https?:/i.test(snapshot.url)) return null;
     const schemaQuestions = (snapshot.formFields || [])
       .filter((field) => field.label.length >= 6 && OPEN_QUESTION.test(field.label))
@@ -351,6 +361,26 @@ export function EmbeddedBrowser({
     const portalAlreadySet = !!portalMatch && !!siteKey(snapshot.url) && portalMatch.portalKeys.includes(siteKey(snapshot.url)!);
     const preflight = status?.summary?.preflight;
     const eligibilityWarnings = pageIntel?.url === snapshot.url ? pageIntel.warnings.map((w) => w.message).filter(Boolean).slice(0, 8) : [];
+    const activeAp = activeTabId != null ? autopilotStates[activeTabId] ?? null : null;
+    const stepInfo = inspected?.stepInfo || activeAp?.stepInfo || null;
+    const liveState = inspected?.state || activeAp?.lastPageState || null;
+    const pageState = liveState
+      ? {
+          state: liveState,
+          ...(activeAp?.phase ? { phase: activeAp.phase } : {}),
+          ...(activeAp?.mode ? { mode: activeAp.mode } : {}),
+          ...(stepInfo?.current && stepInfo?.total ? { stepCurrent: stepInfo.current, stepTotal: stepInfo.total } : {}),
+          ...(inspected?.fieldStats ? {
+            emptyRequired: inspected.fieldStats.emptyRequired,
+            validationErrors: inspected.fieldStats.validationErrors,
+            uncheckedAgreements: inspected.fieldStats.uncheckedAgreements,
+            uploadMissing: inspected.fieldStats.uploadMissing,
+          } : {}),
+          ...(inspected?.otpKind || activeAp?.otpKind ? { otpKind: inspected?.otpKind || activeAp?.otpKind } : {}),
+          ...(inspected?.captchaReason || activeAp?.captchaReason ? { captchaReason: inspected?.captchaReason || activeAp?.captchaReason } : {}),
+          ...(activeAp?.pauseReason ? { pauseReason: activeAp.pauseReason } : {}),
+        }
+      : undefined;
     return {
       url: snapshot.url.slice(0, 2000),
       title: (snapshot.title || "").slice(0, 300),
@@ -363,9 +393,10 @@ export function EmbeddedBrowser({
       contextKey: snapshot.contextKey,
       ...(preflight ? { preflight } : {}),
       ...(eligibilityWarnings.length ? { eligibilityWarnings } : {}),
+      ...(pageState ? { pageState } : {}),
       ...(portalMatch ? { portalCompanyId: portalMatch.companyId, portalCompanyName: portalMatch.companyName, portalAlreadySet } : {}),
     };
-  }, [bridge, knownSites, positionId, status, pageIntel]);
+  }, [bridge, knownSites, positionId, status, pageIntel, autopilotStates]);
 
   const persistApprovedDrafts = useCallback((items: { label: string; value: string; section?: string }[], contextKey?: string) => {
     const url = currentUrlRef.current;
@@ -699,7 +730,40 @@ export function EmbeddedBrowser({
     const offFind = bridge.onFindResult((r) => setFindResult({ active: r.active, total: r.total }));
     const offProblem = bridge.onPageProblem?.((problem) => setPageProblem((current) => problem.kind ? problem : current?.tabId === problem.tabId ? null : current));
     const offOtp = bridge.onOtpState?.(({ tabId, state }) => {
-      setOtpPrompt((current) => (state?.visible ? { tabId, emailLikely: state.emailLikely } : current?.tabId === tabId ? null : current));
+      setOtpPrompt((current) => (state?.visible ? { tabId, emailLikely: state.emailLikely, otpKind: state.otpKind } : current?.tabId === tabId ? null : current));
+    });
+    const offAutopilot = bridge.onAutopilotState?.((ap) => {
+      setAutopilotStates((prev) => ({ ...prev, [ap.tabId]: ap }));
+      if (ap.tabId === activeIdRef.current && ap.phase !== "idle" && ap.phase !== "stopped") {
+        setAutopilotOpen(true);
+      }
+    });
+    const offInspector = bridge.onInspectorAction?.((evt) => {
+      if (evt.tabId !== activeIdRef.current) return;
+      if (evt.action === "undo-field") {
+        if (evt.undone) toast.success(`已撤回「${evt.label || "该字段"}」`);
+        else toast.info(`未能撤回「${evt.label || "该字段"}」`);
+        return;
+      }
+      if (evt.action === "ask-xiaoou") {
+        const prompt = `网申页面上的「${evt.label || "这个字段"}」${evt.value ? `（当前内容：「${evt.value.slice(0, 120)}」）` : ""}应该怎么填更合适？请结合我的简历给出直接可填入的建议。`;
+        openAgent(prompt);
+        return;
+      }
+      if (evt.action === "remember-field") {
+        const live = liveRef.current;
+        void bridge
+          .saveCorrections(live.resumeVersionId || undefined, true, live.positionId || undefined, live.variantChoice || undefined, true)
+          .then((res) => {
+            if ((res?.saved || 0) > 0 || (res?.handTyped || 0) > 0) {
+              toast.success(`已记住「${evt.label || "该字段"}」的新内容，后续网申自动复用`);
+              setPendingRefreshToken((n) => n + 1);
+            } else {
+              toast.info(`请先在网页上修改「${evt.label || "该字段"}」后再点击「修正并记住」`);
+            }
+          })
+          .catch(() => toast.error("保存字段修改失败"));
+      }
     });
     const offForm = bridge.onFormDetected((payload) => {
       const live = liveRef.current;
@@ -780,6 +844,8 @@ export function EmbeddedBrowser({
       offForm();
       offSubmitted();
       offOtp?.();
+      offAutopilot?.();
+      offInspector?.();
     };
     // Only wire this up once per mount — re-running on every initialUrl
     // change would re-navigate away from wherever the user has since clicked.
@@ -806,7 +872,7 @@ export function EmbeddedBrowser({
       .then((st) => {
         if (cancelled) return;
         setOtpChoices([]);
-        setOtpPrompt(st?.visible ? { tabId, emailLikely: st.emailLikely } : null);
+        setOtpPrompt(st?.visible ? { tabId, emailLikely: st.emailLikely, otpKind: st.otpKind } : null);
       })
       .catch(() => {});
     return () => {
@@ -867,19 +933,29 @@ export function EmbeddedBrowser({
           title: result.title,
           urls: [...(snapshot.history ?? []).map((entry) => entry.url), snapshot.url],
         }).catch(() => null);
-        return { result, resume, sentAt: snapshot.lastSendAt ?? null };
+        const poolPos = result.positionId ? poolPositions.find((p) => p.id === result.positionId) : undefined;
+        const recruitmentType = resolveRecruitmentType({
+          explicit: poolPos?.recruitmentType ?? undefined,
+          title: poolPos?.title ?? result.title,
+          jdText: poolPos?.jdText ?? snapshot.jdPage?.text,
+          url: snapshot.jdPage?.url || snapshot.url,
+          source: sourceFromUrl(snapshot.url),
+          companyName: poolPos?.companyName ?? result.companyName,
+        });
+        return { result, resume, sentAt: snapshot.lastSendAt ?? null, recruitmentType };
       })
       .catch(() => null)
       .then((found) => {
         if (controller.signal.aborted) return;
         // Settled either way, so the bar stops saying "正在识别" when nothing came of it.
         const settled: Recognition = found?.result ?? { companyName: "", title: "", evidence: [], usedAi: false };
-        setSubmittedRecognition((current) => (current && current.tabId === tabId && current.url === url ? { ...current, result: settled, resume: found?.resume ?? null } : current));
+        const detectedTrack: RecruitmentType = found?.recruitmentType ?? resolveRecruitmentType({ title: settled.title, url, source: sourceFromUrl(url), companyName: settled.companyName });
+        setSubmittedRecognition((current) => (current && current.tabId === tabId && current.url === url ? { ...current, result: settled, resume: found?.resume ?? null, recruitmentType: detectedTrack } : current));
         // Recorded on its own only when all is clear: a real send a moment ago, the
         // job known, the resume not in doubt. Otherwise the bar asks. 撤销 is one click.
         const resumeUnsure = !!found?.resume && !found.resume.resumeVersionId && !!found.resume.reason;
         if (autoRecord && found?.sentAt && Date.now() - found.sentAt < 5 * 60000 && settled.companyName && settled.title && !resumeUnsure) {
-          void recordSubmittedRef.current?.(settled, found.resume, true);
+          void recordSubmittedRef.current?.(settled, found.resume, true, detectedTrack);
         }
       });
     return () => controller.abort();
@@ -1338,7 +1414,7 @@ export function EmbeddedBrowser({
 
   // 投递成功 → recorded: the recognised company and job, the 简历 that went out,
   // the form as it was sent and the JD page. By itself (`auto`) or in one click.
-  async function recordSubmitted(result: Recognition, resume: { resumeVersionId: string | null; reason: string } | null, auto: boolean) {
+  async function recordSubmitted(result: Recognition, resume: { resumeVersionId: string | null; reason: string } | null, auto: boolean, explicitTrack?: RecruitmentType) {
     const announced = submitted;
     if (!bridge || !announced || !result.companyName || !result.title) return;
     setRecordingSubmitted(true);
@@ -1351,12 +1427,21 @@ export function EmbeddedBrowser({
       const title = pool?.title ?? result.title;
       const resumeId = resume?.resumeVersionId || resumeVersionId || resumeVersions.find((r) => r.isDefault)?.id || resumeVersions[0]?.id || undefined;
       const jd = snapshot.jdPage?.text ? { url: snapshot.jdPage.url, text: snapshot.jdPage.text } : undefined;
+      const recruitmentType: RecruitmentType = explicitTrack ?? submittedRecognition?.recruitmentType ?? resolveRecruitmentType({
+        explicit: pool?.recruitmentType ?? undefined,
+        title,
+        jdText: pool?.jdText ?? snapshot.jdPage?.text,
+        url: snapshot.jdPage?.url || snapshot.url,
+        source: sourceFromUrl(snapshot.url),
+        companyName,
+      });
       const res = await fetch("/api/desktop-browser/record-application", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           companyName,
           title,
+          recruitmentType,
           appliedDate: new Date().toISOString(),
           source: sourceFromUrl(snapshot.url),
           positionId: pool?.id,
@@ -1381,14 +1466,16 @@ export function EmbeddedBrowser({
       setRecordedPages((list) => [...list, snapshot.url]);
       const resumeName = resumeVersions.find((r) => r.id === resumeId)?.name;
       const kept = [body.jdSaved ? "JD" : "", snapshot.fields.length ? `${snapshot.fields.length} 项填写内容` : ""].filter(Boolean).join(" 和 ");
+      const savedTrack: RecruitmentType = RECRUITMENT_TYPES.includes(body.recruitmentType) ? body.recruitmentType : recruitmentType;
       setRecordedBar({
         tabId: announced.tabId,
         id: body.id,
         createdPositionId: body.createdPositionId ?? null,
         label: `${companyName} · ${title}`,
+        recruitmentType: savedTrack,
         auto,
         note: [resumeName ? `简历「${resumeName}」` : "", kept ? `${kept}一起存好了` : "", body.jdSaved ? "" : "没读到 JD，可在投递详情里粘贴"].filter(Boolean).join("，"),
-        restore: { submitted: announced, result, resume },
+        restore: { submitted: announced, result, resume, recruitmentType: savedTrack },
       });
       setSubmitted(null);
       setSubmittedRecognition(null);
@@ -1414,7 +1501,7 @@ export function EmbeddedBrowser({
     setRecordedPages((list) => list.filter((page) => page !== bar.restore.submitted.url));
     setSubmitted(bar.restore.submitted);
     setSubmittedDuplicate(false);
-    setSubmittedRecognition({ tabId: bar.restore.submitted.tabId, url: bar.restore.submitted.url, result: bar.restore.result, resume: bar.restore.resume });
+    setSubmittedRecognition({ tabId: bar.restore.submitted.tabId, url: bar.restore.submitted.url, result: bar.restore.result, resume: bar.restore.resume, recruitmentType: bar.restore.recruitmentType });
     toast.success("已撤销这条投递");
     router.refresh();
   }
@@ -1733,6 +1820,20 @@ export function EmbeddedBrowser({
             </div>
           )}
 
+          {bridge.autopilotStart && (
+            <Button
+              size="sm"
+              variant={autopilotOpen || (tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running) ? "secondary" : "outline"}
+              className="shrink-0 gap-1"
+              disabled={!currentUrl}
+              onClick={() => setAutopilotOpen((open) => !open)}
+              title="网申领航：自动推进多步网申表单，遇验证码/登录/协议与最终提交前强制暂停交给你"
+            >
+              <Compass className={cn("size-3.5", tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running && "animate-spin text-primary")} />
+              {tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running ? "领航中" : "领航"}
+            </Button>
+          )}
+
           <ToolbarIcon
             label={agentOpen ? "关闭小欧" : "问小欧（看着这个页面回答）"}
             onClick={() => (agentOpen ? setAgentOpen(false) : openAgent())}
@@ -1857,6 +1958,41 @@ export function EmbeddedBrowser({
           </div>
         )}
 
+        {(() => {
+          const activeAp = tabsState.activeId != null ? autopilotStates[tabsState.activeId] ?? null : null;
+          const visible = autopilotOpen || !!activeAp?.running || (!!activeAp && activeAp.phase !== "idle" && activeAp.phase !== "stopped");
+          if (!visible || !bridge.autopilotStart) return null;
+          return (
+            <AutopilotBar
+              state={activeAp}
+              mode={autopilotMode}
+              onModeChange={setAutopilotMode}
+              hasPage={!!currentUrl}
+              disabled={busy}
+              onStart={() => {
+                setAutopilotOpen(true);
+                void bridge.autopilotStart?.({
+                  tabId: tabsState.activeId ?? undefined,
+                  mode: autopilotMode,
+                  resumeVersionId: resumeVersionId || undefined,
+                  variantId: variantChoice && variantChoice !== "default" ? variantChoice : undefined,
+                  positionId: positionId || undefined,
+                  modules: fillModules,
+                  expandBlocks,
+                  saveBlocks: expandBlocks && saveBlocks,
+                });
+              }}
+              onConfirm={() => void bridge.autopilotConfirm?.(tabsState.activeId ?? undefined)}
+              onResume={() => void bridge.autopilotResume?.(tabsState.activeId ?? undefined)}
+              onStop={() => {
+                void bridge.autopilotStop?.(tabsState.activeId ?? undefined);
+                if (activeAp?.phase === "ready_to_submit") setAutopilotOpen(false);
+              }}
+              onClose={() => setAutopilotOpen(false)}
+            />
+          );
+        })()}
+
         {showBanner("autofillBusy") && status && (status.phase === "scanning" || status.phase === "ai") && busy && (
           <Infobar
             tone="info"
@@ -1962,7 +2098,11 @@ export function EmbeddedBrowser({
               <Button size="xs" variant="outline" onClick={() => void undoRecorded()}><Undo2 />撤销</Button>
             </>}
           >
-            {recordedBar.auto ? "已自动记为投递" : "已记为投递"}：<strong className="font-medium">{recordedBar.label}</strong>{recordedBar.note ? <>。{recordedBar.note}。</> : "。"}
+            {recordedBar.auto ? "已自动记为投递" : "已记为投递"}：
+            <span className={cn("mr-1 inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium align-middle", RECRUITMENT_TYPE_META[recordedBar.recruitmentType].badgeClass)}>
+              {recordedBar.recruitmentType}
+            </span>
+            <strong className="font-medium">{recordedBar.label}</strong>{recordedBar.note ? <>。{recordedBar.note}。</> : "。"}
           </Infobar>
         )}
         {showBanner("tailoredResume") && tailoredHere && resumeVersionId !== tailoredHere.resumeVersionId && !skippedTailored.includes(tailoredHere.site) && !submitted && !recordedBar && (
@@ -2030,12 +2170,25 @@ export function EmbeddedBrowser({
             closeLabel="不是投递成功"
             actions={(() => {
               const result = submittedRecognition?.tabId === submitted.tabId ? submittedRecognition.result : null;
+              const currentTrack: RecruitmentType = submittedRecognition?.tabId === submitted.tabId && submittedRecognition.recruitmentType ? submittedRecognition.recruitmentType : "秋招";
               // A file was put on the page that matches no 简历版本: check it rather than record the default.
               const resumeUnsure = !!submittedRecognition?.resume && !submittedRecognition.resume.resumeVersionId && !!submittedRecognition.resume.reason;
               return result?.companyName && result.title && !resumeUnsure ? (
                 <>
+                  <select
+                    aria-label="投递轨道"
+                    disabled={recordingSubmitted}
+                    value={currentTrack}
+                    onChange={(e) => {
+                      const nextTrack = e.target.value as RecruitmentType;
+                      setSubmittedRecognition((cur) => (cur && cur.tabId === submitted.tabId ? { ...cur, recruitmentType: nextTrack } : cur));
+                    }}
+                    className="h-7 rounded-md border bg-background px-1.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    {RECRUITMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
                   <Button size="xs" variant="outline" disabled={recordingSubmitted} onClick={reviewSubmitted}>核对后再记…</Button>
-                  <Button size="xs" disabled={recordingSubmitted} onClick={() => void recordSubmitted(result, submittedRecognition?.resume ?? null, false)}>{recordingSubmitted ? <Loader2 className="animate-spin" /> : <Send />}{submittedDuplicate ? "再记一条" : "记为已投递"}</Button>
+                  <Button size="xs" disabled={recordingSubmitted} onClick={() => void recordSubmitted(result, submittedRecognition?.resume ?? null, false, currentTrack)}>{recordingSubmitted ? <Loader2 className="animate-spin" /> : <Send />}{submittedDuplicate ? "再记一条" : "记为已投递"}</Button>
                 </>
               ) : (
                 <Button size="xs" disabled={!result} onClick={reviewSubmitted}><Send />核对并建档…</Button>
@@ -2044,16 +2197,22 @@ export function EmbeddedBrowser({
           >
             {(() => {
               const result = submittedRecognition?.tabId === submitted.tabId ? submittedRecognition.result : null;
+              const currentTrack: RecruitmentType = submittedRecognition?.tabId === submitted.tabId && submittedRecognition.recruitmentType ? submittedRecognition.recruitmentType : "秋招";
               const named = result && (result.companyName || result.title) ? [result.companyName, result.title].filter(Boolean).join(" · ") : "";
               const guess = submittedRecognition?.resume;
               const resumeUnsure = !!guess && !guess.resumeVersionId && !!guess.reason;
               const resumeName = result && !resumeUnsure ? resumeVersions.find((r) => r.id === submittedResumeId())?.name : undefined;
+              const trackPill = (
+                <span className={cn("mr-1 inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium align-middle", RECRUITMENT_TYPE_META[currentTrack].badgeClass)}>
+                  {currentTrack}
+                </span>
+              );
               return named
                 ? resumeUnsure
-                  ? <>官网显示“{submitted.evidence}”，识别为 <strong className="font-medium">{named}</strong>。{guess!.reason.replace(/，请选一下$/, "")}，核对一下再记。</>
+                  ? <>官网显示“{submitted.evidence}”，识别为 {trackPill}<strong className="font-medium">{named}</strong>。{guess!.reason.replace(/，请选一下$/, "")}，核对一下再记。</>
                   : submittedDuplicate
-                    ? <>官网显示“{submitted.evidence}”，识别为 <strong className="font-medium">{named}</strong>。这个岗位之前已经记录过，确实又投了一次的话再记一条。</>
-                    : <>官网显示“{submitted.evidence}”，识别为 <strong className="font-medium">{named}</strong>{resumeName ? <>，简历「{resumeName}」</> : null}。确实提交完成的话，一键记进投递记录。</>
+                    ? <>官网显示“{submitted.evidence}”，识别为 {trackPill}<strong className="font-medium">{named}</strong>。这个岗位之前已经记录过，确实又投了一次的话再记一条。</>
+                    : <>官网显示“{submitted.evidence}”，识别为 {trackPill}<strong className="font-medium">{named}</strong>{resumeName ? <>，简历「{resumeName}」</> : null}。确实提交完成的话，一键记进投递记录。</>
                 : <>官网显示“{submitted.evidence}”{result ? "" : "，正在识别公司和岗位…"}。确实提交完成的话，把它记进投递记录。</>;
             })()}
           </Infobar>
@@ -2062,30 +2221,41 @@ export function EmbeddedBrowser({
           <LoginOfferInfobar bridge={bridge} offer={savedLogins.offer} onDone={savedLogins.clearOffer} />
         )}
         {showBanner("otpPrompt") && ((otpPrompt && otpPrompt.tabId === tabsState.activeId) || otpChoices.length > 0) && (
-          <Infobar
-            icon={otpBusy ? <Loader2 className="animate-spin" /> : <MailCheck />}
-            onClose={() => { setOtpPrompt(null); setOtpChoices([]); }}
-            closeLabel="关闭"
-            actions={
-              <div className="flex flex-wrap items-center gap-1.5">
-                {otpChoices.length > 1 ? (
-                  otpChoices.slice(0, 3).map((c) => (
-                    <Button key={c.code} size="xs" variant="outline" onClick={() => void fillEmailOtp(c.code)}>
-                      填 {c.code}（{c.from.split("@")[0]}）
+          otpPrompt?.otpKind === "sms" && otpChoices.length === 0 ? (
+            <Infobar
+              tone="info"
+              icon={<Smartphone />}
+              onClose={() => { setOtpPrompt(null); setOtpChoices([]); }}
+              closeLabel="知道了"
+            >
+              检测到手机短信验证码输入框，请查看手机短信后直接在网页输入（不会触发邮箱验证码读取）。
+            </Infobar>
+          ) : (
+            <Infobar
+              icon={otpBusy ? <Loader2 className="animate-spin" /> : <MailCheck />}
+              onClose={() => { setOtpPrompt(null); setOtpChoices([]); }}
+              closeLabel="关闭"
+              actions={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {otpChoices.length > 1 ? (
+                    otpChoices.slice(0, 3).map((c) => (
+                      <Button key={c.code} size="xs" variant="outline" onClick={() => void fillEmailOtp(c.code)}>
+                        填 {c.code}（{c.from.split("@")[0]}）
+                      </Button>
+                    ))
+                  ) : (
+                    <Button size="xs" disabled={otpBusy} onClick={() => void fillEmailOtp()}>
+                      {otpBusy ? "读取邮箱中…" : "读取邮箱并一键填入"}
                     </Button>
-                  ))
-                ) : (
-                  <Button size="xs" disabled={otpBusy} onClick={() => void fillEmailOtp()}>
-                    {otpBusy ? "读取邮箱中…" : "读取邮箱并一键填入"}
-                  </Button>
-                )}
-              </div>
-            }
-          >
-            {otpChoices.length > 1
-              ? `发现多封近期验证码邮件，已优先填入「${otpChoices[0].code}」，也可点击右侧切换：`
-              : `检测到当前页面需要填写${otpPrompt?.emailLikely ? "邮箱" : ""}验证码，可直接从绑定邮箱提取最新验证码并填入。`}
-          </Infobar>
+                  )}
+                </div>
+              }
+            >
+              {otpChoices.length > 1
+                ? `发现多封近期验证码邮件，已优先填入「${otpChoices[0].code}」，也可点击右侧切换：`
+                : `检测到当前页面需要填写${otpPrompt?.emailLikely ? "邮箱" : ""}验证码，可直接从绑定邮箱提取最新验证码并填入。`}
+            </Infobar>
+          )
         )}
         <SiteBanner
           bridge={bridge}
@@ -2175,6 +2345,7 @@ export function EmbeddedBrowser({
               status={status}
               busy={busy}
               hasPage={!!currentUrl}
+              currentUrl={currentUrl ?? undefined}
               resumeId={resumeVersionId}
               variantId={variantChoice}
               positionId={positionId}

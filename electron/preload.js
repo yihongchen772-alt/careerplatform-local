@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   applicationRecorded: (undone, tabId) => ipcRenderer.invoke("browser:application-recorded", !!undone, tabId),
   autofill: (resumeVersionId, options) => ipcRenderer.invoke("browser:autofill", resumeVersionId, options),
   undoAutofill: () => ipcRenderer.invoke("browser:undo-autofill"),
+  undoField: (fieldId, tabId) => ipcRenderer.invoke("browser:undo-field", fieldId, tabId),
   cancelAutofill: (tabId) => ipcRenderer.invoke("browser:cancel-autofill", tabId),
   saveCorrections: (resumeVersionId, onlyUserEdited, positionId, variantId, discover) => ipcRenderer.invoke("browser:save-corrections", resumeVersionId, onlyUserEdited, positionId, variantId, discover),
   captureSample: (note) => ipcRenderer.invoke("browser:capture-sample", note),
@@ -156,6 +157,22 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on("browser:otp-state", listener);
     return () => ipcRenderer.removeListener("browser:otp-state", listener);
+  },
+  autopilotInspect: (tabId) => ipcRenderer.invoke("browser:autopilot-inspect", tabId),
+  autopilotState: (tabId) => ipcRenderer.invoke("browser:autopilot-state", tabId),
+  autopilotStart: (options) => ipcRenderer.invoke("browser:autopilot-start", options),
+  autopilotConfirm: (tabId) => ipcRenderer.invoke("browser:autopilot-confirm", tabId),
+  autopilotResume: (tabId) => ipcRenderer.invoke("browser:autopilot-resume", tabId),
+  autopilotStop: (tabId) => ipcRenderer.invoke("browser:autopilot-stop", tabId),
+  onAutopilotState: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("browser:autopilot-state", listener);
+    return () => ipcRenderer.removeListener("browser:autopilot-state", listener);
+  },
+  onInspectorAction: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("browser:inspector-action", listener);
+    return () => ipcRenderer.removeListener("browser:inspector-action", listener);
   },
 });
 

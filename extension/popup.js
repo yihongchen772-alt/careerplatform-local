@@ -53,7 +53,33 @@ function renderDetails(details = resultDetails) {
   $("result-list").textContent = "";
   const visible = $("only-manual").checked ? details.filter((d) => d.source === "manual") : details;
   for (const detail of visible) {
-    const li = document.createElement("li"); li.textContent = `${detail.label} · ${detail.state}`; if (detail.id) { li.style.cursor = "pointer"; li.addEventListener("click", () => send("focus", { id: detail.id })); } $("result-list").appendChild(li);
+    const li = document.createElement("li");
+    const span = document.createElement("span");
+    span.textContent = `${detail.label} · ${detail.state}`;
+    if (detail.id) { span.style.cursor = "pointer"; span.addEventListener("click", () => send("focus", { id: detail.id })); }
+    li.appendChild(span);
+    if (detail.id && detail.source && !["manual", "prefilled", "excluded"].includes(detail.source)) {
+      const undoBtn = document.createElement("button");
+      undoBtn.type = "button";
+      undoBtn.textContent = "撤回";
+      undoBtn.style.marginLeft = "6px";
+      undoBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        undoBtn.disabled = true;
+        const res = await send("undoField", { fieldId: detail.id }).catch(() => null);
+        if (res && res.undone) {
+          span.textContent = `${detail.label} · 已撤回`;
+          span.style.textDecoration = "line-through";
+          undoBtn.remove();
+          message(`已撤回「${detail.label}」`);
+        } else {
+          undoBtn.disabled = false;
+          message(`未能撤回「${detail.label}」`, "error");
+        }
+      });
+      li.appendChild(undoBtn);
+    }
+    $("result-list").appendChild(li);
   }
   if (!visible.length && details.length) { const li = document.createElement("li"); li.textContent = "没有需要手填或写入失败的字段"; $("result-list").appendChild(li); }
 }

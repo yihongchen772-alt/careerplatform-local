@@ -122,6 +122,7 @@ export default async function BrowserPage({
             companyName: p.company.name,
             source: p.source,
             title: p.title,
+            recruitmentType: p.recruitmentType ?? null,
             jdUrl: p.jdUrl,
             jdText: p.jdText?.slice(0, 3000) ?? null,
             applicationRules:

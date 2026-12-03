@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ClipboardCopy, Crosshair, FileText, ListChecks, NotebookPen, Plus, ScanSearch, Settings2, SquareDashedMousePointer, Trash2, UserPlus, X } from "lucide-react";
+import { ClipboardCopy, Crosshair, FileText, ListChecks, NotebookPen, Plus, ScanSearch, Settings2, Sparkles, SquareDashedMousePointer, Trash2, Undo2, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { InlinePendingReview } from "@/components/browser/inline-pending-review";
@@ -64,8 +64,8 @@ const TABS: { id: AssistantTab; label: string; icon: typeof ScanSearch }[] = [
  * fill settings. It sits beside the page, so the page stays visible and
  * clickable while it is open.
  */
-export function ApplicationAssistant({ bridge, status, busy, hasPage, resumeId, variantId, positionId, onRegion, tab, onTab, onClose, onPosition, onPreview, onApply, settings, onOpenProfile, pendingCount = 0, pendingRefreshToken = 0, onPendingCountChange, onOpenSettingsPending }: {
-  bridge: DesktopBridge; status: DesktopBridgeAutofillStatus | null; busy: boolean; hasPage: boolean; resumeId: string; variantId: string; positionId: string; onRegion: () => void;
+export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl, resumeId, variantId, positionId, onRegion, tab, onTab, onClose, onPosition, onPreview, onApply, settings, onOpenProfile, pendingCount = 0, pendingRefreshToken = 0, onPendingCountChange, onOpenSettingsPending }: {
+  bridge: DesktopBridge; status: DesktopBridgeAutofillStatus | null; busy: boolean; hasPage: boolean; currentUrl?: string; resumeId: string; variantId: string; positionId: string; onRegion: () => void;
   tab: AssistantTab; onTab: (tab: AssistantTab) => void; onClose: () => void;
   onPosition: (id: string) => void; onPreview: (extra?: DesktopBridgeAutofillOptions) => void; onApply: (options: DesktopBridgeAutofillOptions) => void;
   settings: React.ReactNode; onOpenProfile: () => void;
@@ -147,7 +147,7 @@ export function ApplicationAssistant({ bridge, status, busy, hasPage, resumeId, 
         </details>}
       </>}
 
-      {tab === "result" && (status?.details?.length ? <FillResult status={status} bridge={bridge} onOpenProfile={onOpenProfile} /> : (
+      {tab === "result" && (status?.details?.length ? <FillResult status={status} bridge={bridge} currentUrl={currentUrl} positionId={positionId} onOpenProfile={onOpenProfile} /> : (
         <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-xs text-muted-foreground">
           <FileText className="size-8 opacity-40" />
           填写完成后，这里会逐项列出每个字段的来源，以及还需要你手填的项目；点一下就能在网页上定位。
@@ -388,32 +388,92 @@ function ProfileCards({
   );
 }
 
-function FillResult({ status, bridge, onOpenProfile }: { status: DesktopBridgeAutofillStatus; bridge: DesktopBridge; onOpenProfile: () => void }) {
+function FillResult({ status, bridge, currentUrl, positionId, onOpenProfile }: { status: DesktopBridgeAutofillStatus; bridge: DesktopBridge; currentUrl?: string; positionId?: string; onOpenProfile: () => void }) {
   const details = status.details ?? [];
   const manual = details.filter((item) => item.source === "manual");
   const reviewItems = details.filter((item) => item.confidence === "medium");
   const exactItems = details.filter((item) => item.confidence === "high" || (!item.confidence && item.source !== "manual" && item.source !== "ai"));
   const preflight = status.summary?.preflight;
+  const schemaSuggestions = (status.summary?.schemaSuggestions ?? []).filter((s) => s.fieldKey && s.suggestedProfileRef);
   const hasFocus = manual.length > 0 || reviewItems.length > 0;
   const [focusMode, setFocusMode] = useState(hasFocus);
+  const [undoneIds, setUndoneIds] = useState<Set<string>>(() => new Set());
+  const [savedMappings, setSavedMappings] = useState<Set<string>>(() => new Set());
+  const [savingMappingKey, setSavingMappingKey] = useState<string | null>(null);
   const preflightIssues: string[] = [];
   if (preflight?.validationErrors) preflightIssues.push(`校验报错 ${preflight.validationErrors} 处`);
   if (preflight?.requiredMissing) preflightIssues.push(`必填空缺 ${preflight.requiredMissing} 项`);
   if (preflight?.conflicts) preflightIssues.push(`与档案冲突 ${preflight.conflicts} 处`);
   if (preflight?.shortened) preflightIssues.push(`截短 ${preflight.shortened} 项`);
 
-  const renderRow = (item: NonNullable<DesktopBridgeAutofillStatus["details"]>[number], index: number) => (
-    <li key={`${item.label}-${index}`}>
-      <button type="button" disabled={!item.id} onClick={() => item.id && void bridge.focusField(item.id)} title={item.id ? "在网页上定位这个字段" : undefined} className="group flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-muted disabled:hover:bg-transparent">
-        <span className="min-w-0 flex-1">
-          <span className="text-foreground">{item.label}</span>
-          <span className="text-muted-foreground"> · {item.state}</span>
-          {item.value ? <span className="block truncate text-[11px] text-muted-foreground/80">「{item.value}」</span> : null}
-        </span>
-        {item.id && <Crosshair className="mt-0.5 size-3 shrink-0 opacity-0 group-hover:opacity-60" />}
-      </button>
-    </li>
-  );
+  async function handleUndoField(item: NonNullable<DesktopBridgeAutofillStatus["details"]>[number]) {
+    if (!item.id || !bridge.undoField) return;
+    const res = await bridge.undoField(item.id).catch(() => null);
+    if (res?.undone) {
+      setUndoneIds((prev) => new Set(prev).add(item.id!));
+      toast.success(`已撤回「${item.label}」`);
+    } else {
+      toast.info(`未能撤回「${item.label}」（可能已被网页重置或页面已切换）`);
+    }
+  }
+
+  async function handleSaveSchemaMapping(s: NonNullable<NonNullable<DesktopBridgeAutofillStatus["summary"]>["schemaSuggestions"]>[number]) {
+    if (!s.fieldKey || !s.suggestedProfileRef) return;
+    const contextKey = positionId ? `job:v1:${positionId}` : currentUrl ? `page:v2:${currentUrl.split("#")[0]}` : "";
+    if (!contextKey) return;
+    setSavingMappingKey(s.fieldKey);
+    try {
+      const res = await fetch("/api/desktop-browser/field-mapping", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contextKey,
+          url: currentUrl || undefined,
+          mappings: [{ fieldKey: s.fieldKey, ref: s.suggestedProfileRef }],
+        }),
+      });
+      if (!res.ok) throw new Error("保存失败");
+      setSavedMappings((prev) => new Set(prev).add(s.fieldKey!));
+      toast.success(`已记住「${s.label}」→ 档案字段映射，下次同类网站将直接秒填`);
+    } catch {
+      toast.error("保存映射失败，请稍后重试");
+    } finally {
+      setSavingMappingKey(null);
+    }
+  }
+
+  const renderRow = (item: NonNullable<DesktopBridgeAutofillStatus["details"]>[number], index: number) => {
+    const canUndo =
+      !!item.id &&
+      !!bridge.undoField &&
+      !undoneIds.has(item.id) &&
+      item.source !== "manual" &&
+      item.source !== "prefilled" &&
+      item.source !== "excluded";
+    const isUndone = !!item.id && undoneIds.has(item.id);
+    return (
+      <li key={`${item.label}-${index}`} className="flex items-start gap-1">
+        <button type="button" disabled={!item.id} onClick={() => item.id && void bridge.focusField(item.id)} title={item.id ? "在网页上定位这个字段" : undefined} className="group flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-muted disabled:hover:bg-transparent">
+          <span className={cn("min-w-0 flex-1", isUndone && "line-through opacity-55")}>
+            <span className="text-foreground">{item.label}</span>
+            <span className="text-muted-foreground"> · {isUndone ? "已撤回" : item.state}</span>
+            {item.value && !isUndone ? <span className="block truncate text-[11px] text-muted-foreground/80">「{item.value}」</span> : null}
+          </span>
+          {item.id && <Crosshair className="mt-0.5 size-3 shrink-0 opacity-0 group-hover:opacity-60" />}
+        </button>
+        {canUndo && (
+          <button
+            type="button"
+            onClick={() => void handleUndoField(item)}
+            title={`撤回「${item.label}」并恢复原值`}
+            className="mt-1 shrink-0 rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <Undo2 className="inline size-3" />
+          </button>
+        )}
+      </li>
+    );
+  };
 
   return <div className="space-y-3 text-xs">
     {preflight && (
@@ -423,6 +483,35 @@ function FillResult({ status, bridge, onOpenProfile }: { status: DesktopBridgeAu
             ? `提交前体检：发现 ${preflightIssues.join(" · ")}`
             : `✓ 提交前体检通过（无必填遗漏 · 无红字报错 · 附件已上传 ${preflight.uploaded} 个）`}
         </p>
+      </div>
+    )}
+    {schemaSuggestions.length > 0 && (
+      <div className="space-y-1.5 rounded-lg border border-primary/25 bg-primary/5 p-2">
+        <p className="flex items-center gap-1 font-medium text-primary">
+          <Sparkles className="size-3.5" />
+          AI 发现 {schemaSuggestions.length} 个可长期复用的字段映射
+        </p>
+        <ul className="space-y-1">
+          {schemaSuggestions.slice(0, 5).map((s) => {
+            const done = !!s.fieldKey && savedMappings.has(s.fieldKey);
+            return (
+              <li key={`${s.id}-${s.suggestedProfileRef}`} className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="font-medium text-foreground">{s.label}</span>
+                  <span className="text-muted-foreground"> → {s.suggestedProfileRef}</span>
+                </span>
+                <Button
+                  size="xs"
+                  variant={done ? "ghost" : "outline"}
+                  disabled={done || savingMappingKey === s.fieldKey}
+                  onClick={() => void handleSaveSchemaMapping(s)}
+                >
+                  {done ? "已记住" : savingMappingKey === s.fieldKey ? "保存中…" : "记住映射"}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
       </div>
     )}
     {status.summary && <div className="grid grid-cols-3 gap-1.5 text-center">

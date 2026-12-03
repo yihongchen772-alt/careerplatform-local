@@ -238,7 +238,7 @@ const suites = {
     { label: "实习 工作内容", read: fv(["exp", 0, "desc"]), expect: /抖音电商/ },
     { label: "是否服从调剂", read: fv("adjust"), expect: "1" },
     { label: "为什么选择", read: fv("why"), expect: /AI草稿/ },
-    { label: "期望城市(多选)", read: fv("cities"), expect: "" },
+    { label: "期望城市(多选)", read: fv("cities"), expect: "上海" },
     { label: "隐私同意", read: fv("agree"), expect: "" },
   ], { wait: 900 }],
   "element-beisen": [[

@@ -259,6 +259,16 @@ async function fillTab(tabId, options) {
       chrome.storage.session.set({ [`filled-at:${tabId}`]: Date.now() }).catch(() => {});
       chrome.storage.session.remove(`typed:${tabId}`).catch(() => {});
       api("fill-stats", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: adapter.url(), fills: 1, filled: result.summary.filled || 0, manual: result.summary.manual || 0 }) }).catch(() => {});
+      if (typeof core.installFieldInspector === "function") {
+        const metaById = {};
+        for (const d of result.details || []) {
+          if (!d?.id) continue;
+          metaById[d.id] = { id: d.id, label: d.label || "字段", source: d.source || "profile", confidence: d.confidence || (d.source === "ai" ? "low" : "high"), mappingKey: d.mappingKey || "" };
+        }
+        for (const frameId of await tabFrames(tabId).catch(() => [])) {
+          runInFrame(tabId, frameId, core.installFieldInspector, [metaById, ""]).catch(() => {});
+        }
+      }
     }
     return result;
   } catch (err) {
@@ -710,6 +720,15 @@ const handlers = {
     const cleared = await undoTabAutofill(tabId, true);
     broadcast(tabId, { phase: "done", message: cleared > 0 ? `已撤销刚才填入的 ${cleared} 处内容（你手填的已保留）` : "这页没有可撤销的自动填写内容", details: [], summary: { filled: 0, manual: 0, preserved: 0, excluded: 0, uploaded: 0 } });
     return { cleared };
+  },
+  async undoField({ tabId, fieldId }) {
+    if (typeof fieldId !== "string" || !fieldId.trim()) return { undone: false, id: "" };
+    const cleanId = fieldId.trim().slice(0, 160);
+    for (const frameId of await tabFrames(tabId).catch(() => [])) {
+      const res = await runInFrame(tabId, frameId, core.undoSingleField, [cleanId]).catch(() => null);
+      if (res && res.undone) return res;
+    }
+    return { undone: false, id: cleanId };
   },
   async watchMemory({ tabId, enabled }) { return watchMemory(tabId, enabled === true); },
   async undoLearned({ tabId, ids }) {

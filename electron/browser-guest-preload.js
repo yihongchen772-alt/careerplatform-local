@@ -83,34 +83,105 @@ document.addEventListener("keydown", (event) => {
 }, true);
 
 // A password box or email/verification OTP box showing up: notify main process.
-const OTP_INPUT_HINT = /验证码|校验码|动态码|邮箱验证|email.*code|mail.*code|verif.*code|auth.*code|one-time-code|passcode|\botp\b/i;
+const OTP_INPUT_HINT = /验证码|校验码|动态码|邮箱验证|短信验证|手机验证|email.*code|mail.*code|sms.*code|verif.*code|auth.*code|one-time-code|passcode|\botp\b/i;
 const GRAPHIC_CAPTCHA = /图形|图片验证|图像|滑块|滑动|slider|image.?captcha/i;
+const EMAIL_OTP_HINT = /邮箱|电子邮件|邮件|收件箱|发送至[^\n]{0,24}@|e-?mail|mailbox/i;
+const SMS_OTP_HINT = /短信|手机验证码|手机动态码|手机号验证|手机验证|发送到手机|发送至\s*(?:\+?86)?\s*1\d{2}\*+\d{2,4}|\bsms\b|text\s*message|mobile\s*(?:code|verif|otp)|phone\s*(?:code|verif|otp)/i;
+
+function collectInputsDeep(root, maxDepth = 6) {
+  const out = [];
+  const visitedRoots = new Set();
+  const walk = (node, depth) => {
+    if (!node || depth > maxDepth || visitedRoots.has(node)) return;
+    visitedRoots.add(node);
+    const list = node.querySelectorAll ? node.querySelectorAll("input") : [];
+    for (const inp of list) out.push(inp);
+    const all = node.querySelectorAll ? node.querySelectorAll("*") : [];
+    for (const el of all) {
+      if (el && el.shadowRoot) walk(el.shadowRoot, depth + 1);
+    }
+  };
+  walk(root, 0);
+  return out;
+}
 
 function rowTextOf(el) {
-  const wrap = el.closest("form, [class*='item'], [class*='field'], [class*='row'], [class*='group']") || el.parentElement;
-  return String((wrap && (wrap.innerText || wrap.textContent)) || "").replace(/\s+/g, " ").slice(0, 120);
+  const wrap = (el.closest && el.closest("form, [class*='item'], [class*='field'], [class*='row'], [class*='group']")) || el.parentElement;
+  let text = String((wrap && (wrap.innerText || wrap.textContent)) || "");
+  if (!text && el.getRootNode) {
+    const rootNode = el.getRootNode();
+    if (rootNode && rootNode.host) {
+      const hostWrap = rootNode.host.closest && rootNode.host.closest("form, [class*='item'], [class*='field'], [class*='row'], [class*='group']");
+      text = String(((hostWrap || rootNode.host).innerText || (hostWrap || rootNode.host).textContent) || "");
+    }
+  }
+  return text.replace(/\s+/g, " ").slice(0, 140);
+}
+
+function formContextForOtp(el) {
+  let scope = (el.closest && el.closest("form, [role='dialog'], [class*='modal'], [class*='login'], [class*='auth'], [class*='verify']")) || null;
+  if (!scope && el.getRootNode) {
+    const rootNode = el.getRootNode();
+    if (rootNode && rootNode.host) {
+      scope = (rootNode.host.closest && rootNode.host.closest("form, [role='dialog'], [class*='modal'], [class*='login'], [class*='auth'], [class*='verify']")) || rootNode.host.parentElement;
+    }
+  }
+  scope = scope || el.parentElement;
+  if (!scope) return { text: "", hasPhoneInput: false, hasEmailInput: false };
+  const text = String(scope.innerText || scope.textContent || "").replace(/\s+/g, " ").slice(0, 320);
+  const siblings = collectInputsDeep(scope, 3).filter((inp) => inp !== el && visible(inp));
+  let hasPhoneInput = false;
+  let hasEmailInput = false;
+  for (const sib of siblings) {
+    const d = describe(sib);
+    const t = (sib.getAttribute("type") || "text").toLowerCase();
+    if (OTP_INPUT_HINT.test(d)) continue;
+    if (t === "email" || /邮箱|e-?mail/i.test(d)) hasEmailInput = true;
+    if (t === "tel" || /手机|电话|mobile|phone/i.test(d)) hasPhoneInput = true;
+  }
+  return { text, hasPhoneInput, hasEmailInput };
 }
 
 function detectOtpBox(root) {
-  const inputs = Array.from(root.querySelectorAll("input")).filter((input) => {
+  const inputs = collectInputsDeep(root).filter((input) => {
     if (!visible(input)) return false;
     const type = (input.getAttribute("type") || "text").toLowerCase();
     return /^(?:text|tel|number|)$/.test(type);
   });
   let foundVisible = false;
-  let emailLikely = false;
+  let hasEmail = false;
+  let hasSms = false;
   for (const input of inputs) {
     const desc = describe(input);
     const row = rowTextOf(input);
     if (GRAPHIC_CAPTCHA.test(desc) || GRAPHIC_CAPTCHA.test(row)) continue;
-    const isSegmentedOtp = input.maxLength === 1 && /验证码|动态码|校验码|otp|code|邮箱/i.test(row);
+    const isSegmentedOtp = input.maxLength === 1 && /验证码|动态码|校验码|otp|code|邮箱|短信|手机/i.test(row);
     const matchesHint = input.getAttribute("autocomplete") === "one-time-code" || OTP_INPUT_HINT.test(desc) || (/验证码|动态码|校验码|verification code|otp/i.test(row) && !PASSWORD_ONLY_HINT(input));
     if (isSegmentedOtp || matchesHint) {
       foundVisible = true;
-      if (/邮箱|email|mail/i.test(`${desc} ${row}`) || /发送至.*@|邮件|收件箱/i.test(row)) emailLikely = true;
+      const local = `${desc} ${row}`;
+      const localEmail = EMAIL_OTP_HINT.test(local);
+      const localSms = SMS_OTP_HINT.test(local);
+      if (localEmail && !localSms) {
+        hasEmail = true;
+      } else if (localSms && !localEmail) {
+        hasSms = true;
+      } else if (localEmail && localSms) {
+        if (EMAIL_OTP_HINT.test(desc)) hasEmail = true;
+        else if (SMS_OTP_HINT.test(desc)) hasSms = true;
+      } else {
+        const ctx = formContextForOtp(input);
+        const ctxEmail = EMAIL_OTP_HINT.test(ctx.text);
+        const ctxSms = SMS_OTP_HINT.test(ctx.text);
+        if (ctx.hasEmailInput && !ctx.hasPhoneInput) hasEmail = true;
+        else if (ctx.hasPhoneInput && !ctx.hasEmailInput) hasSms = true;
+        else if (ctxEmail && !ctxSms) hasEmail = true;
+        else if (ctxSms && !ctxEmail) hasSms = true;
+      }
     }
   }
-  return { visible: foundVisible, emailLikely };
+  const otpKind = !foundVisible ? "unknown" : hasEmail ? "email" : hasSms ? "sms" : "unknown";
+  return { visible: foundVisible, emailLikely: otpKind === "email", otpKind };
 }
 
 function PASSWORD_ONLY_HINT(el) {
@@ -128,7 +199,7 @@ function checkForPasswordBox() {
   announced = present;
 
   const otp = detectOtpBox(document);
-  const otpKey = otp.visible ? `1:${otp.emailLikely ? 1 : 0}` : "0";
+  const otpKey = otp.visible ? `1:${otp.otpKind}:${otp.emailLikely ? 1 : 0}` : "0";
   if (otpKey !== lastOtpKey) {
     lastOtpKey = otpKey;
     ipcRenderer.send("browser-guest:otp-form", otp);
@@ -350,3 +421,24 @@ document.addEventListener("click", (event) => {
   const text = buttonText(target);
   if (text && text.length <= 12 && SEND_TEXT.test(text) && reportSentForm(target, text)) watchForSuccess(text);
 }, true);
+
+// Relay in-page floating field inspector HUD button clicks from the page world
+// across Electron's isolated world to the main process (authenticated by per-tab nonce).
+const ALLOWED_INSPECTOR_ACTIONS = new Set(["undo-field", "remember-field", "ask-xiaoou"]);
+window.addEventListener("message", (event) => {
+  if (event.source !== window || !event.data || event.data.__cpInspectorAction !== true) return;
+  const detail = event.data.detail;
+  if (!detail || typeof detail !== "object") return;
+  const action = String(detail.action || "");
+  if (!ALLOWED_INSPECTOR_ACTIONS.has(action)) return;
+  ipcRenderer.send("browser-guest:inspector-action", {
+    nonce: typeof event.data.nonce === "string" ? event.data.nonce.slice(0, 128) : "",
+    action,
+    fieldId: String(detail.fieldId || "").slice(0, 160),
+    mappingKey: String(detail.mappingKey || "").slice(0, 400),
+    label: String(detail.label || "").slice(0, 200),
+    value: String(detail.value || "").slice(0, 1200),
+    source: String(detail.source || "").slice(0, 40),
+    confidence: String(detail.confidence || "").slice(0, 20),
+  });
+});

@@ -1,3 +1,5 @@
+import type { AutopilotMode, AutopilotTabState, PageStateSnapshot } from "@/lib/autopilot-engine";
+
 export type DesktopBridgeTabFillState = {
   status: "idle" | "queued" | "loading" | "filling" | "ready" | "needs_login" | "recorded" | "error";
   filled: number;
@@ -139,8 +141,42 @@ export type DesktopBridgeAutofillStatus = {
       reviewCount: number;
       uploaded: number;
     };
+    /** AI-discovered reusable fieldKey → profile ref mapping suggestions. */
+    schemaSuggestions?: {
+      id: string;
+      fieldKey?: string;
+      label: string;
+      suggestedProfileRef: string;
+      confidence?: "high" | "medium";
+    }[];
   };
-  details?: { id?: string; label: string; state: string; source?: DesktopBridgeFillSource; confidence?: "high" | "medium" | "low"; value?: string }[];
+  details?: { id?: string; mappingKey?: string; label: string; state: string; source?: DesktopBridgeFillSource; confidence?: "high" | "medium" | "low"; value?: string }[];
+};
+
+export type DesktopBridgeInspectorAction = {
+  tabId: number;
+  action: "undo-field" | "remember-field" | "ask-xiaoou";
+  fieldId: string;
+  mappingKey?: string;
+  label: string;
+  value?: string;
+  source?: string;
+  confidence?: string;
+  undone?: boolean;
+};
+
+export type DesktopBridgeAutopilotStartOptions = {
+  tabId?: number;
+  mode?: AutopilotMode;
+  maxSteps?: number;
+  resumeVersionId?: string;
+  variantId?: string;
+  positionId?: string;
+  modules?: DesktopBridgeAutofillModule[];
+  expandBlocks?: boolean;
+  saveBlocks?: boolean;
+  uploadResume?: boolean;
+  uploadAttachments?: boolean;
 };
 
 export type DesktopBridgeSavedBatchItem = DesktopBridgeBatchJob & {
@@ -189,6 +225,7 @@ export type DesktopBridge = {
   applicationSnapshot(options?: { detailed?: boolean }): Promise<ApplicationSnapshot | null>;
   autofill(resumeVersionId?: string, options?: DesktopBridgeAutofillOptions): Promise<unknown>;
   undoAutofill(): Promise<{ cleared: number }>;
+  undoField?(fieldId: string, tabId?: number): Promise<{ undone: boolean; id: string; label?: string }>;
   cancelAutofill(tabId?: number): Promise<void>;
   saveCorrections(resumeVersionId?: string, onlyUserEdited?: boolean, positionId?: string, variantId?: string, discover?: boolean): Promise<{ saved: number; handTyped?: number; pending?: number; pendingTotal?: number; draftSaved?: boolean; unchanged?: number; learned?: { id: string; label: string }[] }>;
   /** 「这页没填好」: saves the page's form structure (no filled-in values) as a file and shows it in Finder. */
@@ -259,9 +296,17 @@ export type DesktopBridge = {
   loginNeverRemove?(realm: string): Promise<void>;
   onLoginOffer?(callback: (payload: LoginOffer) => void): () => void;
   onLoginState?(callback: (payload: { tabId: number; state: LoginState | null }) => void): () => void;
-  otpState?(tabId?: number): Promise<{ visible: boolean; emailLikely: boolean } | null>;
+  otpState?(tabId?: number): Promise<{ visible: boolean; emailLikely: boolean; otpKind?: "sms" | "email" | "unknown" } | null>;
   fillOtp?(code: string, tabId?: number): Promise<{ filled: boolean; segmented?: boolean; message?: string }>;
-  onOtpState?(callback: (payload: { tabId: number; state: { visible: boolean; emailLikely: boolean } | null }) => void): () => void;
+  onOtpState?(callback: (payload: { tabId: number; state: { visible: boolean; emailLikely: boolean; otpKind?: "sms" | "email" | "unknown" } | null }) => void): () => void;
+  autopilotInspect?(tabId?: number): Promise<PageStateSnapshot | null>;
+  autopilotState?(tabId?: number): Promise<AutopilotTabState | null>;
+  autopilotStart?(options?: DesktopBridgeAutopilotStartOptions): Promise<AutopilotTabState | null>;
+  autopilotConfirm?(tabId?: number): Promise<AutopilotTabState | null>;
+  autopilotResume?(tabId?: number): Promise<AutopilotTabState | null>;
+  autopilotStop?(tabId?: number): Promise<{ ok: boolean }>;
+  onAutopilotState?(callback: (state: AutopilotTabState) => void): () => void;
+  onInspectorAction?(callback: (action: DesktopBridgeInspectorAction) => void): () => void;
 };
 
 declare global {

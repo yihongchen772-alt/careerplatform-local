@@ -5,6 +5,11 @@ const path = require("path");
 const { createLoginStore, loginRealm, realmLabel, noteLanding, inheritedJdFits } = require("./saved-logins");
 const { historyMarkAt, historySinceMark, recordedMark } = require("./history-mark");
 const { browserPartitionForProfile, DEFAULT_BROWSER_PARTITION } = require("./profiles.cjs");
+const {
+  createInitialAutopilotTabState,
+  mergeFrameSnapshots,
+  decideNextAutopilotAction,
+} = require("./autopilot-core.cjs");
 
 // The page-injected helpers and field matchers live in autofill-core.js so
 // the Chrome extension can reuse them unchanged.
@@ -77,6 +82,12 @@ const {
   insertIntoLastField, lastFieldFocusAt, pickPageRegion, iframeOffsets,
   runAutofillCore,
   resetAutofillInFrame,
+  undoSingleField,
+  installFieldInspector,
+  waitForDomQuiet,
+  scanUploadTriggers,
+  inspectPageState,
+  clickAutopilotAction,
   saveCorrectionsCore,
 } = require("./autofill-core.js");
 
@@ -138,6 +149,83 @@ function comparableUrl(input) {
 const ZOOM_STEP = 0.1;
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 2;
+const MAX_BATCH_TABS = 50;
+const OAUTH_SSO_URL_RE = /(?:oauth|sso|authorize|weixin|okta|auth0|microsoftonline|passport|\/cas\/login)/i;
+const AUTH_PROVIDER_HOST_RE = /(?:^|\.)(?:(?:open|graph|ssl|xui|ptlogin2?|login|connect)\.(?:qq|weixin\.qq)\.com|(?:login|oapi|auth)\.dingtalk\.com|(?:accounts|open|passport|login)\.feishu\.cn)$/i;
+const CAREER_PORTAL_HOST_RE = /(?:^|\.)(?:jobs\.feishu\.cn|join\.qq\.com|careers\.qq\.com|campus\.qq\.com)$/i;
+const AUTH_PATH_RE = /(?:oauth|sso|authorize|login|signin|passport|qrconnect|connect\/|\/cas\/login)/i;
+
+function isOauthSsoPopupUrl(rawUrl) {
+  const urlStr = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  if (!urlStr || !/^https?:\/\//i.test(urlStr)) return false;
+  let parsed;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const pathAndQuery = `${parsed.pathname}${parsed.search}`;
+  // Normal job links on *.jobs.feishu.cn or join.qq.com open in tabs, not popups.
+  if (CAREER_PORTAL_HOST_RE.test(host)) {
+    return AUTH_PATH_RE.test(pathAndQuery);
+  }
+  if (AUTH_PROVIDER_HOST_RE.test(host)) return true;
+  if (OAUTH_SSO_URL_RE.test(urlStr)) return true;
+  if (/(?:dingtalk|feishu|qq\.com)/i.test(host) && AUTH_PATH_RE.test(pathAndQuery)) return true;
+  return false;
+}
+
+function shouldOpenAsPopup(details) {
+  if (!details || typeof details !== "object") return false;
+  if (details.disposition === "new-window" && details.features) return true;
+  if (details.disposition === "background-tab") return false;
+  return isOauthSsoPopupUrl(details.url);
+}
+
+function dedupeBatchJobs(jobs, existingTabs = [], limit = MAX_BATCH_TABS) {
+  const openUrls = new Set();
+  const openTabByUrl = new Map();
+  for (const t of existingTabs || []) {
+    if (!t) continue;
+    const candidates = [
+      t.deferredUrl,
+      t.initialUrl,
+      t.url,
+      t.view && t.view.webContents && !t.view.webContents.isDestroyed?.() ? t.view.webContents.getURL() : "",
+    ];
+    for (const raw of candidates) {
+      const key = comparableUrl(raw);
+      if (key) {
+        openUrls.add(key);
+        if (!openTabByUrl.has(key)) openTabByUrl.set(key, t);
+      }
+    }
+  }
+  const unique = [];
+  const seenBatch = new Set();
+  let skipped = 0;
+  let firstMatchedTab = null;
+  for (const job of Array.isArray(jobs) ? jobs : []) {
+    if (!job || typeof job.url !== "string" || !/^https?:\/\//i.test(job.url.trim())) continue;
+    const key = comparableUrl(job.url.trim());
+    if (!key) continue;
+    if (openUrls.has(key)) {
+      skipped++;
+      if (!firstMatchedTab) firstMatchedTab = openTabByUrl.get(key) || null;
+      continue;
+    }
+    if (seenBatch.has(key)) {
+      skipped++;
+      continue;
+    }
+    seenBatch.add(key);
+    unique.push(job);
+    if (unique.length >= limit) break;
+  }
+  return { jobs: unique, skipped, firstMatchedTab };
+}
+
 const PARTITION = DEFAULT_BROWSER_PARTITION;
 let activePartition = PARTITION;
 let activeBrowserDataDir = null;
@@ -375,9 +463,33 @@ const pendingPlans = new Map();
 const savingAnswersForTabs = new Set();
 const fillingTabs = new Set();
 const fillTasks = new Map();
+const autopilotStates = new Map();
+const autopilotTasks = new Map();
 let resumeLoginHandler = null;
 // The applicant pressed 暂停: what is filled stays, and 继续填写 runs the fill again for the rest.
 const PAUSED = "已暂停填写，已填入的内容保留";
+function stopAutopilot(tabId, reason = "已停止网申领航", phase = "stopped") {
+  const running = autopilotTasks.get(tabId);
+  if (running && !running.controller.signal.aborted) {
+    running.reason = reason;
+    running.controller.abort();
+  }
+  autopilotTasks.delete(tabId);
+  const existing = autopilotStates.get(tabId);
+  if (existing) {
+    const next = {
+      ...existing,
+      running: false,
+      phase,
+      pendingAction: null,
+      confirmedStep: false,
+      pauseReason: reason,
+      updatedAt: Date.now(),
+    };
+    autopilotStates.set(tabId, next);
+    send("browser:autopilot-state", next);
+  }
+}
 function stopFillTask(tabId, reason = PAUSED, { force = false } = {}) {
   const task = fillTasks.get(tabId);
   if (!task || task.controller.signal.aborted) return;
@@ -465,7 +577,7 @@ function persistBatchQueue(allowClear = false) {
         status: t.fillState?.status || "queued",
         updatedAt: Date.now(),
       }))
-      .slice(0, 20);
+      .slice(0, MAX_BATCH_TABS);
     if (!unfinished.length) {
       fs.rmSync(batchQueueFile(), { force: true });
     } else {
@@ -810,7 +922,7 @@ function createTab(url, { activate = true, deferLoad = false } = {}) {
   // trips back into the page that started it; they share the partition, so
   // the cookies land where the tab expects them.
   wc.setWindowOpenHandler((details) => {
-    if (details.disposition === "new-window" && details.features) {
+    if (shouldOpenAsPopup(details)) {
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
@@ -885,6 +997,8 @@ function closeTab(id) {
   const index = tabs.findIndex((t) => t.id === id);
   if (index === -1) return;
   stopFillTask(id, "标签页已关闭，填写已停止", { force: true });
+  stopAutopilot(id, "标签页已关闭", "stopped");
+  autopilotStates.delete(id);
   const [tab] = tabs.splice(index, 1);
   if (tab.batchMeta) persistBatchQueue(true);
   if (attachedView === tab.view) detach();
@@ -1028,6 +1142,89 @@ async function setInputFilesByAttr(wc, attrName, attrValue, filePath, stillOnPag
   }
 }
 
+// Fallback for SPA portals that dynamically create <input type="file"> on button click
+// (no static <input type="file"> in DOM): intercepts Chromium's native file chooser via CDP
+// and hands it the local file without popping an OS file dialog.
+async function uploadViaFileChooser(wc, role, filePath, stillOnPage = () => true) {
+  if (!wc || wc.isDestroyed() || !filePath) return 0;
+  let triggerFrame = null;
+  for (const frame of allFrames(wc)) {
+    if (!stillOnPage()) return 0;
+    const found = await frame.executeJavaScript(`(${scanUploadTriggers.toString()})(${JSON.stringify(role)})`).catch(() => null);
+    if (found && found.found) {
+      triggerFrame = frame;
+      break;
+    }
+  }
+  if (!triggerFrame || !stillOnPage()) return 0;
+
+  const dbg = wc.debugger;
+  const ownedAttachment = !dbg.isAttached();
+  if (ownedAttachment) {
+    try {
+      dbg.attach("1.3");
+    } catch {
+      return 0;
+    }
+  }
+  let handled = false;
+  let onMessage = null;
+  try {
+    await dbg.sendCommand("Page.enable");
+    await dbg.sendCommand("DOM.enable");
+    await dbg.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
+
+    const chooserPromise = new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 4500);
+      onMessage = async (_event, method, params) => {
+        if (method !== "Page.fileChooserOpened" || handled) return;
+        handled = true;
+        clearTimeout(timer);
+        try {
+          if (!stillOnPage()) {
+            resolve(false);
+            return;
+          }
+          if (params && params.backendNodeId) {
+            await dbg.sendCommand("DOM.setFileInputFiles", { files: [filePath], backendNodeId: params.backendNodeId });
+            resolve(true);
+            return;
+          }
+          resolve(false);
+        } catch {
+          resolve(false);
+        }
+      };
+      dbg.on("message", onMessage);
+    });
+
+    await triggerFrame.executeJavaScript(`(() => {
+      const roots = [document];
+      for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((n) => { if (n.shadowRoot) roots.push(n.shadowRoot); });
+      let btn = null;
+      for (const r of roots) { btn = r.querySelector && r.querySelector('[data-cp-upload-trigger=${JSON.stringify(role)}]'); if (btn) break; }
+      if (!btn) return false;
+      btn.scrollIntoView && btn.scrollIntoView({ block: "center" });
+      btn.click();
+      return true;
+    })()`).catch(() => false);
+
+    const ok = await chooserPromise;
+    if (ok) {
+      await new Promise((r) => setTimeout(r, 350));
+      return 1;
+    }
+    return 0;
+  } catch {
+    return 0;
+  } finally {
+    if (onMessage) dbg.removeListener("message", onMessage);
+    await dbg.sendCommand("Page.setInterceptFileChooserDialog", { enabled: false }).catch(() => {});
+    await triggerFrame.executeJavaScript(`document.querySelectorAll('[data-cp-upload-trigger]').forEach((n) => n.removeAttribute('data-cp-upload-trigger'))`).catch(() => {});
+    if (ownedAttachment && dbg.isAttached()) dbg.detach();
+  }
+}
+
 async function uploadResumeFiles(wc, filePath, stillOnPage = () => true) {
   const isEnglishResume = /english|英文|(?:^|[-_\s])en(?:[-_\s.]|$)/i.test(path.basename(filePath || ""));
   let candidates = 0;
@@ -1039,12 +1236,18 @@ async function uploadResumeFiles(wc, filePath, stillOnPage = () => true) {
       // inaccessible/disappearing frame
     }
   }
-  if (!candidates) return 0;
-  return setInputFilesByAttr(wc, "data-cp-resume-upload", "1", filePath, stillOnPage, "页面已切换，已停止上传简历");
+  const uploaded = candidates
+    ? await setInputFilesByAttr(wc, "data-cp-resume-upload", "1", filePath, stillOnPage, "页面已切换，已停止上传简历")
+    : 0;
+  if (uploaded > 0) return uploaded;
+  // Fallback: SPA portal creates <input type="file"> only when clicking an upload button.
+  return uploadViaFileChooser(wc, "resume", filePath, stillOnPage);
 }
 
 async function uploadTypedFiles(wc, role, filePath, stillOnPage = () => true) {
-  return setInputFilesByAttr(wc, "data-cp-upload-role", role, filePath, stillOnPage, "页面已切换，已停止上传附件");
+  const uploaded = await setInputFilesByAttr(wc, "data-cp-upload-role", role, filePath, stillOnPage, "页面已切换，已停止上传附件");
+  if (uploaded > 0) return uploaded;
+  return uploadViaFileChooser(wc, role, filePath, stillOnPage);
 }
 
 // ---- multi-step form watcher ----
@@ -1279,10 +1482,11 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     sendTabsState();
   });
   handle("browser:open-batch", async (_e, jobs, options = {}) => {
-    const list = Array.isArray(jobs)
-      ? jobs.filter((j) => j && typeof j.url === "string" && /^https?:\/\//i.test(j.url.trim())).slice(0, 20)
-      : [];
-    if (!list.length) return { opened: 0, tabIds: [] };
+    const { jobs: list, skipped, firstMatchedTab } = dedupeBatchJobs(jobs, tabs, MAX_BATCH_TABS);
+    if (!list.length) {
+      if (firstMatchedTab && firstMatchedTab.id !== activeId) switchTab(firstMatchedTab.id);
+      return { opened: 0, skipped, tabIds: [] };
+    }
     const openedIds = [];
     const firstBlank = tabs.length === 1 && !hasPage(tabs[0]) && !tabs[0].batchMeta ? tabs[0] : null;
     for (let i = 0; i < list.length; i++) {
@@ -1325,18 +1529,17 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         saveBlocks: options.saveBlocks !== false,
       });
     }
-    return { opened: openedIds.length, tabIds: openedIds };
+    return { opened: openedIds.length, skipped, tabIds: openedIds };
   });
   handle("browser:get-saved-batch", () => {
     const saved = readSavedBatchQueue();
     if (!saved.length) return [];
-    const openUrls = new Set(tabs.filter(hasPage).map((t) => comparableUrl(t.initialUrl || t.view.webContents.getURL())));
+    const openUrls = new Set(tabs.filter(hasPage).map((t) => comparableUrl(t.deferredUrl || t.initialUrl || t.view.webContents.getURL())));
     return saved.filter((item) => !openUrls.has(comparableUrl(item.url)));
   });
   handle("browser:resume-saved-batch", async () => {
     const saved = readSavedBatchQueue();
-    const openUrls = new Set(tabs.filter(hasPage).map((t) => comparableUrl(t.initialUrl || t.view.webContents.getURL())));
-    const pending = saved.filter((item) => !openUrls.has(comparableUrl(item.url))).slice(0, 20);
+    const { jobs: pending } = dedupeBatchJobs(saved, tabs, MAX_BATCH_TABS);
     if (!pending.length) return { opened: 0, tabIds: [] };
     const openedIds = [];
     const firstBlank = tabs.length === 1 && !hasPage(tabs[0]) && !tabs[0].batchMeta ? tabs[0] : null;
@@ -1663,10 +1866,38 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     const tab = tabForSender(event.sender);
     if (!tab) return;
     if (payload && payload.visible) {
-      sendOtpState(tab, { visible: true, emailLikely: !!payload.emailLikely });
+      const next = { visible: true, emailLikely: !!payload.emailLikely };
+      if (payload.otpKind === "sms" || payload.otpKind === "email" || payload.otpKind === "unknown") {
+        next.otpKind = payload.otpKind;
+      }
+      sendOtpState(tab, next);
     } else if (otpStates.has(tab.id)) {
       sendOtpState(tab, null);
     }
+  });
+  ipcMain.on("browser-guest:inspector-action", async (event, payload) => {
+    const tab = tabForSender(event.sender);
+    if (!tab || !payload || typeof payload !== "object") return;
+    // Per-tab secret nonce prevents arbitrary web scripts from spoofing HUD actions.
+    if (!tab.inspectorNonce || typeof payload.nonce !== "string" || payload.nonce !== tab.inspectorNonce) return;
+    const action = String(payload.action || "");
+    if (!["undo-field", "remember-field", "ask-xiaoou"].includes(action)) return;
+    const fieldId = String(payload.fieldId || "").slice(0, 160);
+    const label = String(payload.label || "").slice(0, 200);
+    const mappingKey = String(payload.mappingKey || "").slice(0, 400);
+    const value = String(payload.value || "").slice(0, 1200);
+    const source = String(payload.source || "").slice(0, 40);
+    const confidence = String(payload.confidence || "").slice(0, 20);
+    if (action === "undo-field" && fieldId && !tab.view.webContents.isDestroyed()) {
+      let undone = false;
+      for (const frame of allFrames(tab.view.webContents)) {
+        const res = await frame.executeJavaScript(`(${undoSingleField.toString()})(${JSON.stringify(fieldId)})`).catch(() => null);
+        if (res && res.undone) { undone = true; break; }
+      }
+      send("browser:inspector-action", { tabId: tab.id, action, fieldId, mappingKey, label, value, source, confidence, undone });
+      return;
+    }
+    send("browser:inspector-action", { tabId: tab.id, action, fieldId, mappingKey, label, value, source, confidence });
   });
   handle("browser:otp-state", (_e, tabId) => otpStates.get(tabId ?? activeId) || null);
   handle("browser:fill-otp", async (_e, code, tabId) => {
@@ -2199,6 +2430,22 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           tab.typedPage = wc.getURL().split("#")[0];
           recordFillStats(tab.archiveUrl, { fills: 1, filled: result.summary.filled || 0, manual: result.summary.manual || 0, deliberate: result.summary.deliberate || 0 });
           noteMissedFields(tab, result);
+          // Mount in-page floating field inspector HUD with per-tab unguessable nonce.
+          if (!tab.inspectorNonce) tab.inspectorNonce = crypto.randomBytes(16).toString("hex");
+          const metaById = {};
+          for (const d of result.details || []) {
+            if (!d?.id) continue;
+            metaById[d.id] = {
+              id: d.id,
+              label: d.label || "字段",
+              source: d.source || "profile",
+              confidence: d.confidence || (d.source === "ai" ? "low" : "high"),
+              mappingKey: d.mappingKey || "",
+            };
+          }
+          for (const frame of allFrames(wc)) {
+            frame.executeJavaScript(`(${installFieldInspector.toString()})(${JSON.stringify(metaById)}, ${JSON.stringify(tab.inspectorNonce)})`).catch(() => null);
+          }
         } else if (result?.phase === "error" && !/已停止|已暂停/.test(result.message || "")) {
           recordFillStats(tab.archiveUrl, { errors: 1, lastError: String(result.message || "").slice(0, 80) });
         }
@@ -2355,6 +2602,19 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           isAutoResume: true,
         }).catch(() => null);
       }
+      // Also auto-resume any Autopilot tab waiting on a login wall once cleared.
+      for (const tab of [...tabs]) {
+        const ap = autopilotStates.get(tab.id);
+        if (!ap || ap.phase !== "paused_login" || ap.running || !tab.autopilotRunOpts) continue;
+        const wc = tab.view?.webContents;
+        if (!wc || wc.isDestroyed() || wc.isLoading() || fillingTabs.has(tab.id)) continue;
+        if (now - (ap.updatedAt || 0) > 15 * 60 * 1000) continue;
+        const snapshot = await inspectTabPageState(tab).catch(() => null);
+        if (!snapshot || snapshot.state === "LOGIN_WALL" || snapshot.state === "CAPTCHA_GATE" || snapshot.state === "OTP_GATE") continue;
+        if (["FORM_STEP", "RESUME_IMPORT_STEP", "JOB_LISTING", "REVIEW_AND_SUBMIT"].includes(snapshot.state)) {
+          void runAutopilotLoop(tab, tab.autopilotRunOpts, { resume: true });
+        }
+      }
     } finally {
       resumingLogins = false;
     }
@@ -2473,6 +2733,343 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     tab.fillState = { status: "idle", filled: 0, manual: 0, uploaded: 0, message: cleared ? `已撤销 ${cleared} 个自动填写字段` : "没有可撤销的自动填写内容", updatedAt: Date.now() };
     sendTabsState();
     return { cleared };
+  });
+
+  handle("browser:undo-field", async (_e, fieldId, tabId) => {
+    const tab = typeof tabId === "number" ? tabs.find((t) => t.id === tabId) : activeTab();
+    if (!tab || tab.view.webContents.isDestroyed() || typeof fieldId !== "string" || !fieldId.trim()) {
+      return { undone: false, id: fieldId || "" };
+    }
+    const cleanId = fieldId.trim().slice(0, 160);
+    for (const frame of allFrames(tab.view.webContents)) {
+      const res = await frame.executeJavaScript(`(${undoSingleField.toString()})(${JSON.stringify(cleanId)})`).catch(() => null);
+      if (res && res.undone) return res;
+    }
+    return { undone: false, id: cleanId };
+  });
+
+  // ---- Auto-Apply Copilot (网申领航) ----
+  async function inspectTabPageState(tab) {
+    if (!tab || tab.view.webContents.isDestroyed()) {
+      return mergeFrameSnapshots([]);
+    }
+    const frames = allFrames(tab.view.webContents);
+    const collected = [];
+    for (let i = 0; i < frames.length; i++) {
+      const snapshot = await frames[i].executeJavaScript(`(${inspectPageState.toString()})()`).catch(() => null);
+      if (snapshot) collected.push({ frameIndex: i, snapshot });
+    }
+    return mergeFrameSnapshots(collected);
+  }
+
+  function emitAutopilotState(tab, state) {
+    const next = { ...state, updatedAt: Date.now() };
+    autopilotStates.set(tab.id, next);
+    send("browser:autopilot-state", next);
+    return next;
+  }
+
+  function appendAutopilotLog(state, phase, pageState, message, detail) {
+    const logs = [
+      ...(state.logs || []),
+      { at: Date.now(), step: state.stepCount || 0, phase, pageState: pageState || "UNKNOWN", message, ...(detail ? { detail } : {}) },
+    ].slice(-40);
+    state.logs = logs;
+  }
+
+  async function waitDomQuietOnTab(tab, quietMs = 500, maxMs = 2800) {
+    if (!tab || tab.view.webContents.isDestroyed()) return;
+    const main = tab.view.webContents.mainFrame;
+    if (!main) return;
+    await main.executeJavaScript(`(${waitForDomQuiet.toString()})(${quietMs}, ${maxMs})`).catch(() => null);
+  }
+
+  async function runAutopilotLoop(tab, runOpts = {}, { resume = false, confirmStep = false } = {}) {
+    if (!tab || tab.view.webContents.isDestroyed()) return null;
+    if (autopilotTasks.has(tab.id)) {
+      stopAutopilot(tab.id, "重新启动网申领航", "idle");
+    }
+    const controller = new AbortController();
+    const signal = controller.signal;
+    tab.autopilotRunOpts = {
+      ...(tab.autopilotRunOpts || {}),
+      ...runOpts,
+    };
+    const effectiveOpts = tab.autopilotRunOpts;
+    let state = resume && autopilotStates.get(tab.id)
+      ? {
+          ...autopilotStates.get(tab.id),
+          mode: effectiveOpts.mode === "autorun" ? "autorun" : autopilotStates.get(tab.id).mode || "copilot",
+          running: true,
+          pauseReason: null,
+          confirmedStep: !!confirmStep,
+          sameFingerprintCount: 0,
+        }
+      : {
+          ...createInitialAutopilotTabState(tab.id, {
+            mode: effectiveOpts.mode === "autorun" ? "autorun" : "copilot",
+            maxSteps: effectiveOpts.maxSteps,
+          }),
+          running: true,
+          phase: "inspecting",
+          confirmedStep: !!confirmStep,
+        };
+    autopilotTasks.set(tab.id, { controller, options: effectiveOpts });
+    state = emitAutopilotState(tab, state);
+
+    try {
+      while (!signal.aborted && state.running && !tab.view.webContents.isDestroyed()) {
+        await waitForTabReady(tab, 12000);
+        if (signal.aborted || tab.view.webContents.isDestroyed()) break;
+
+        state.phase = "inspecting";
+        emitAutopilotState(tab, state);
+        const snapshot = await inspectTabPageState(tab);
+        if (signal.aborted || tab.view.webContents.isDestroyed()) break;
+
+        const fp = snapshot.pageFingerprint || "";
+        if (fp && fp === state.lastFingerprint) {
+          state.sameFingerprintCount = (state.sameFingerprintCount || 0) + 1;
+        } else {
+          state.lastFingerprint = fp;
+          state.sameFingerprintCount = 0;
+        }
+        state.lastPageState = snapshot.state;
+        state.stepInfo = snapshot.stepInfo || state.stepInfo;
+        state.otpKind = snapshot.otpKind || null;
+        state.captchaReason = snapshot.captchaReason || null;
+
+        const decision = decideNextAutopilotAction(snapshot, state);
+        appendAutopilotLog(state, decision.phase, snapshot.state, decision.message);
+
+        if (decision.type === "COMPLETE") {
+          state.running = false;
+          state.phase = "submitted";
+          state.pendingAction = null;
+          state.pauseReason = null;
+          emitAutopilotState(tab, state);
+          break;
+        }
+
+        if (decision.type === "PAUSE") {
+          state.running = false;
+          state.phase = decision.phase;
+          state.pendingAction = null;
+          state.confirmedStep = false;
+          state.pauseReason = decision.reason;
+          emitAutopilotState(tab, state);
+          break;
+        }
+
+        if (decision.type === "AWAIT_CONFIRM") {
+          state.running = false;
+          state.phase = "awaiting_confirm";
+          state.pendingAction = {
+            kind: decision.actionKind,
+            text: decision.cta.text,
+            selectorHint: decision.cta.selectorHint,
+            frameIndex: decision.cta.frameIndex,
+          };
+          state.pauseReason = decision.message;
+          emitAutopilotState(tab, state);
+          break;
+        }
+
+        if (decision.type === "FETCH_EMAIL_OTP") {
+          state.phase = "paused_otp_email";
+          emitAutopilotState(tab, state);
+          let otpFilled = false;
+          try {
+            const wc = tab.view.webContents;
+            const res = await fetch(`http://localhost:${port}/api/desktop-browser/email-otp`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url: wc.getURL(), title: wc.getTitle() }),
+              signal,
+            });
+            const data = res.ok ? await res.json().catch(() => null) : null;
+            const code = data?.candidates?.[0]?.code;
+            if (code && !signal.aborted) {
+              for (const frame of allFrames(wc)) {
+                const fillRes = await frame.executeJavaScript(`(${fillOtpInPage.toString()})(${JSON.stringify(String(code))})`).catch(() => null);
+                if (fillRes && fillRes.filled) {
+                  otpFilled = true;
+                  appendAutopilotLog(state, "filling", snapshot.state, `已自动填入邮箱验证码（${String(code).slice(0, 2)}****）`);
+                  sendOtpState(tab, null);
+                  break;
+                }
+              }
+            }
+          } catch {
+            // Fall through to manual OTP pause cleanly.
+          }
+          if (!otpFilled) {
+            state.running = false;
+            state.phase = "paused_otp_email";
+            state.pauseReason = "暂未在已绑定邮箱中找到新验证码，请查收邮箱后手动填写验证码再点继续";
+            emitAutopilotState(tab, state);
+            break;
+          }
+          await waitDomQuietOnTab(tab, 600, 3000);
+          state.stepCount += 1;
+          continue;
+        }
+
+        if (decision.type === "UPLOAD_RESUME") {
+          const resumeId = effectiveOpts.resumeVersionId || tab.resumeVersionId;
+          if (!resumeId) {
+            state.running = false;
+            state.phase = "paused_user_input";
+            state.pauseReason = "请先在顶部工具栏选择要上传的简历版本，再点继续";
+            emitAutopilotState(tab, state);
+            break;
+          }
+          state.phase = "filling";
+          emitAutopilotState(tab, state);
+          const task = { id: crypto.randomUUID(), controller, reason: null, allowBackground: false };
+          const adapter = electronAdapter(tab, task, { allowBackground: false });
+          const uploaded = await adapter.uploadResume(resumeId).catch(() => 0);
+          if (fp && !state.uploadedFingerprints.includes(fp)) state.uploadedFingerprints.push(fp);
+          if (uploaded > 0) {
+            appendAutopilotLog(state, "filling", snapshot.state, `已上传简历（${uploaded} 处），等待网页解析完成…`);
+            await waitDomQuietOnTab(tab, 700, 4000);
+            state.stepCount += 1;
+            continue;
+          }
+          state.running = false;
+          state.phase = "paused_user_input";
+          state.pauseReason = "未能自动触发该页面的简历上传按钮，请手动上传简历后再点继续";
+          emitAutopilotState(tab, state);
+          break;
+        }
+
+        if (decision.type === "FILL_FORM") {
+          state.phase = "filling";
+          emitAutopilotState(tab, state);
+          const fillResult = await runAutofillOnTab(tab, effectiveOpts.resumeVersionId || tab.resumeVersionId, {
+            positionId: effectiveOpts.positionId || tab.positionId || undefined,
+            variantId: effectiveOpts.variantId || tab.variantId || undefined,
+            modules: effectiveOpts.modules,
+            expandBlocks: effectiveOpts.expandBlocks !== false,
+            saveBlocks: !!effectiveOpts.saveBlocks,
+            uploadResume: effectiveOpts.uploadResume !== false,
+            uploadAttachments: effectiveOpts.uploadAttachments !== false,
+          }).catch((err) => ({ phase: "error", message: err?.message || "填表失败" }));
+          if (signal.aborted) break;
+          if (fillResult?.phase === "error") {
+            state.running = false;
+            state.phase = /已暂停|已停止/.test(fillResult.message || "") ? "stopped" : "error";
+            state.pauseReason = fillResult.message || "自动填写失败";
+            emitAutopilotState(tab, state);
+            break;
+          }
+          if (fillResult?.summary) {
+            state.filledCount += fillResult.summary.filled || 0;
+            state.aiFilledCount += fillResult.summary.aiFilled || 0;
+            state.healedCount += fillResult.summary.healed || 0;
+            state.manualCount = fillResult.summary.manual || 0;
+          }
+          if (fp && !state.filledFingerprints.includes(fp)) state.filledFingerprints.push(fp);
+          appendAutopilotLog(
+            state,
+            fillResult?.summary?.healed ? "healing" : "filling",
+            snapshot.state,
+            fillResult?.message || `本页已填 ${fillResult?.summary?.filled || 0} 项`
+          );
+          await waitDomQuietOnTab(tab, 500, 2400);
+          continue;
+        }
+
+        if (decision.type === "CLICK_APPLY" || decision.type === "CLICK_NEXT") {
+          // HARD SAFETY INVARIANT: never invoke clickAutopilotAction with "submit".
+          const safeActionKind = decision.type === "CLICK_APPLY" ? "apply" : "next";
+          state.phase = decision.phase;
+          state.pendingAction = null;
+          state.confirmedStep = false;
+          emitAutopilotState(tab, state);
+          const frames = allFrames(tab.view.webContents);
+          const targetFrame = frames[decision.cta?.frameIndex] || frames[0];
+          const clickRes = targetFrame
+            ? await targetFrame.executeJavaScript(
+                `(${clickAutopilotAction.toString()})(${JSON.stringify(safeActionKind)}, ${JSON.stringify(decision.cta?.text || "")})`
+              ).catch(() => ({ clicked: false, reason: "execute_failed" }))
+            : { clicked: false, reason: "no_frame" };
+          if (!clickRes || !clickRes.clicked) {
+            state.running = false;
+            state.phase = "paused_user_input";
+            state.pauseReason = `未能自动点击「${decision.cta?.text || "下一步"}」（${clickRes?.reason || "按钮不可点"}），请手动点击后继续`;
+            emitAutopilotState(tab, state);
+            break;
+          }
+          state.stepCount += 1;
+          appendAutopilotLog(state, decision.phase, snapshot.state, `已点击「${clickRes.text || decision.cta?.text || "下一步"}」，等待页面切换…`);
+          await new Promise((r) => setTimeout(r, 450));
+          await waitDomQuietOnTab(tab, 600, 3500);
+          continue;
+        }
+
+        // Defensive fallback: never spin infinitely on unknown decision.
+        state.running = false;
+        state.phase = "paused_user_input";
+        state.pauseReason = "领航已暂停，请检查当前页面";
+        emitAutopilotState(tab, state);
+        break;
+      }
+    } catch (err) {
+      if (!signal.aborted) {
+        state.running = false;
+        state.phase = "error";
+        state.pauseReason = err?.message || "网申领航异常中断";
+        emitAutopilotState(tab, state);
+      }
+    } finally {
+      const current = autopilotTasks.get(tab.id);
+      if (current && current.controller === controller) {
+        autopilotTasks.delete(tab.id);
+      }
+    }
+    return autopilotStates.get(tab.id) || state;
+  }
+
+  handle("browser:autopilot-inspect", async (_e, tabId) => {
+    const tab = typeof tabId === "number" ? tabs.find((t) => t.id === tabId) : activeTab();
+    if (!tab) return null;
+    return inspectTabPageState(tab);
+  });
+
+  handle("browser:autopilot-state", (_e, tabId) => {
+    const targetId = typeof tabId === "number" ? tabId : activeId;
+    return targetId != null ? autopilotStates.get(targetId) || null : null;
+  });
+
+  handle("browser:autopilot-start", async (_e, options = {}) => {
+    const tab = typeof options?.tabId === "number" ? tabs.find((t) => t.id === options.tabId) : activeTab();
+    if (!tab) return null;
+    // Start non-blocking so the UI receives live phase updates immediately.
+    void runAutopilotLoop(tab, options || {}, { resume: false, confirmStep: false });
+    return autopilotStates.get(tab.id) || createInitialAutopilotTabState(tab.id, options);
+  });
+
+  handle("browser:autopilot-confirm", async (_e, tabId) => {
+    const tab = typeof tabId === "number" ? tabs.find((t) => t.id === tabId) : activeTab();
+    if (!tab) return null;
+    void runAutopilotLoop(tab, tab.autopilotRunOpts || {}, { resume: true, confirmStep: true });
+    return autopilotStates.get(tab.id) || null;
+  });
+
+  handle("browser:autopilot-resume", async (_e, tabId) => {
+    const tab = typeof tabId === "number" ? tabs.find((t) => t.id === tabId) : activeTab();
+    if (!tab) return null;
+    void runAutopilotLoop(tab, tab.autopilotRunOpts || {}, { resume: true, confirmStep: false });
+    return autopilotStates.get(tab.id) || null;
+  });
+
+  handle("browser:autopilot-stop", (_e, tabId) => {
+    const targetId = typeof tabId === "number" ? tabId : activeId;
+    if (targetId == null) return { ok: false };
+    stopAutopilot(targetId, "已手动停止网申领航", "stopped");
+    if (fillingTabs.has(targetId)) stopFillTask(targetId, PAUSED, { force: true });
+    return { ok: true };
   });
 
   handle("browser:focus-field", async (_e, id) => {
@@ -2852,5 +3449,5 @@ module.exports = {
   syncChromeExtension,
   switchBrowserProfile,
   getActiveBrowserPartition: () => currentPartition(),
-  __test: { detectLoginGateCleared, siteStrategyFor },
+  __test: { detectLoginGateCleared, siteStrategyFor, isOauthSsoPopupUrl, shouldOpenAsPopup, dedupeBatchJobs, MAX_BATCH_TABS },
 };
