@@ -92,6 +92,8 @@ export const assistantActionSchema = z.object({
   growthNote: z.string().nullish(),
   /// For update_position: EVALUATING | PLANNED | DROPPED (or Chinese equivalents).
   positionStatus: z.string().nullish(),
+  /// Recruitment track: 秋招 / 实习 / 春招 / 社招.
+  recruitmentType: z.string().nullish(),
   /// For add_journey: happy | ok | down | angry | cry (or Chinese equivalents).
   mood: z.string().nullish(),
 });

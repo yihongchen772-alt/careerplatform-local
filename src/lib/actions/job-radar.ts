@@ -8,6 +8,7 @@ import { LOCAL_USER_ID, requireUser } from "@/lib/session";
 import { getUserAiConfig, callTextAi } from "@/lib/ai-providers";
 import { renderPageText } from "@/lib/render-bridge-client";
 import { toActionResult, UserFacingError, type ActionResult } from "@/lib/action-result";
+import { resolveRecruitmentType } from "@/lib/recruitment-track";
 
 const FETCH_TIMEOUT_MS = 15000;
 const USER_AGENT = "Mozilla/5.0 (compatible; CareerCompassRadar/1.0)";
@@ -444,6 +445,12 @@ export async function importRadarJobToLeads(
         userId: user.id,
         companyName: company.name,
         title,
+        recruitmentType: resolveRecruitmentType({
+          title,
+          jdText: posting.summary,
+          url: company.careerUrl,
+          companyName: company.name,
+        }),
         note: posting.summary,
         source: "岗位雷达",
         jdUrl: company.careerUrl ?? undefined,

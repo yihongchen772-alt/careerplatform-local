@@ -14,6 +14,7 @@ import { parseBackup } from "@/lib/backup-validation";
 import { fetchBackupFile } from "@/lib/fetch-backup-file";
 import { FILE_FIELDS, MAX_BACKUP_BYTES, referencedBackupFiles, storedBackupFilename } from "@/lib/backup-files";
 import { TABLES, buildBackupPayload, uploadsDir, type Delegate, type TableName } from "@/lib/backup-core";
+import { backfillRecruitmentTracks } from "@/lib/recruitment-track-backfill";
 
 /** Where a backup lands. Downloads exists on both macOS and Windows; fall back to userData. */
 async function backupTargetDir(): Promise<string> {
@@ -356,10 +357,15 @@ export async function importBackup(
       await rm(staging, { recursive: true, force: true }).catch((err) => console.error("[restore] staging cleanup failed", err));
     }
 
+    if (committed) {
+      await backfillRecruitmentTracks(db).catch((err) => console.error("[restore] recruitment track backfill warning", err));
+    }
+
     for (const p of [
       "/dashboard",
       "/pool",
       "/applications",
+      "/insights",
       "/resumes",
       "/settings",
       "/companies",

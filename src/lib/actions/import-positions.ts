@@ -12,6 +12,7 @@ import { getResumeContext } from "@/lib/resume-context";
 import { computeInterestScore } from "@/lib/scoring";
 import { resolveCompanyIds } from "@/lib/company-resolver";
 import { toActionResult, UserFacingError, type ActionResult } from "@/lib/action-result";
+import { resolveRecruitmentType } from "@/lib/recruitment-track";
 import {
   sheetToText,
   MAX_ROWS,
@@ -422,6 +423,13 @@ export async function importLeads(
           userId: user.id,
           companyName,
           title,
+          recruitmentType: resolveRecruitmentType({
+            title,
+            jdText: row.note,
+            url: row.jdUrl,
+            source: [row.source, batch].filter(Boolean).join(" "),
+            companyName,
+          }),
           track: trackLabel(row.track) ?? undefined,
           department: row.department ?? undefined,
           location: row.location ?? undefined,
@@ -498,6 +506,14 @@ export async function promoteLeads(
           userId: user.id,
           companyId,
           title: lead.title,
+          recruitmentType: resolveRecruitmentType({
+            explicit: lead.recruitmentType,
+            title: lead.title,
+            jdText: notes,
+            url: lead.jdUrl,
+            source: [lead.source, lead.batch].filter(Boolean).join(" "),
+            companyName: lead.companyName,
+          }),
           track: trackLabel(lead.track) ?? undefined,
           department: lead.department ?? undefined,
           location: lead.location ?? undefined,

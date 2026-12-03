@@ -1,4 +1,10 @@
 import type { Prisma } from "@prisma/client";
+import {
+  detectRecruitmentType,
+  normalizeRecruitmentType,
+  resolveRecruitmentType,
+  trackConflicts,
+} from "@/lib/recruitment-track";
 
 /**
  * 「投递成功 / 简历已收到」 mail for something not recorded yet: the 投递
@@ -33,27 +39,46 @@ export function sameJobTitle(a: string, b: string): boolean {
   return x === y || (Math.min(x.length, y.length) >= 2 && (x.includes(y) || y.includes(x)));
 }
 
-export type KnownApplication = { companyNames: string[]; title: string };
+export type KnownApplication = { companyNames: string[]; title: string; recruitmentType?: string | null };
 
 /**
  * Is this 投递 already on record? With no job title in the mail, any 投递 to
- * that company counts — better to miss one than to create a duplicate.
+ * that company (on a compatible track) counts — better to miss one than to create a duplicate.
+ * Applying to the same company on a different track (e.g. 实习 vs 秋招) is NOT a duplicate.
  */
-export function alreadyRecorded(company: string, title: string, known: KnownApplication[]): boolean {
-  return known.some((entry) => sameCompanyName(company, entry.companyNames) && (!title.trim() || sameJobTitle(title, entry.title)));
+export function alreadyRecorded(
+  company: string,
+  title: string,
+  known: KnownApplication[],
+  incomingTrack?: string | null
+): boolean {
+  const incoming = normalizeRecruitmentType(incomingTrack) ?? detectRecruitmentType({ title });
+  return known.some((entry) => {
+    if (!sameCompanyName(company, entry.companyNames)) return false;
+    const entryTrack = normalizeRecruitmentType(entry.recruitmentType) ?? detectRecruitmentType({ title: entry.title });
+    if (incoming && entryTrack && trackConflicts(incoming, entryTrack)) return false;
+    return !title.trim() || sameJobTitle(title, entry.title);
+  });
 }
 
 export async function createApplicationFromMail(
   tx: Prisma.TransactionClient,
-  input: { userId: string; companyId: string; title: string; appliedAt: Date; subject: string }
+  input: { userId: string; companyId: string; title: string; appliedAt: Date; subject: string; body?: string; recruitmentType?: string | null }
 ): Promise<string> {
   const portals = await tx.applicationPortal.findMany({ where: { companyId: input.companyId }, select: { id: true }, take: 2 });
+  const recruitmentType = resolveRecruitmentType({
+    explicit: input.recruitmentType,
+    title: input.title,
+    emailSubject: input.subject,
+    emailBody: input.body,
+  });
   const application = await tx.application.create({
     data: {
       userId: input.userId,
       companyId: input.companyId,
       portalId: portals.length === 1 ? portals[0].id : null,
       title: input.title.slice(0, 200),
+      recruitmentType,
       appliedDate: input.appliedAt,
       source: "邮件自动记录",
       currentStage: "APPLIED",

@@ -8,6 +8,7 @@ import { checkPostingSources, syncSource, type SyncSummary } from "@/lib/campus-
 import { BUILTIN_FEED_NAME, BUILTIN_FEED_URL, formatBuiltinFeedUrl } from "@/lib/builtin-feed";
 import { resolveCompanyId } from "@/lib/company-resolver";
 import { computeInterestScore } from "@/lib/scoring";
+import { resolveRecruitmentType } from "@/lib/recruitment-track";
 
 /** A synced sheet older than this is synced again when the page is opened. */
 const STALE_MS = 12 * 3600_000;
@@ -147,6 +148,13 @@ async function addSinglePostingForUser(
       userId,
       companyId,
       title,
+      recruitmentType: resolveRecruitmentType({
+        kind: posting.kind,
+        title: posting.roles || title,
+        url: posting.applyUrl,
+        jdText: posting.note,
+        companyName: posting.company,
+      }),
       track: posting.industry ?? undefined,
       location: posting.cities ?? undefined,
       deadline: posting.deadline ?? undefined,
@@ -217,6 +225,13 @@ export async function addDiscoveredJobsToPool(
           userId: user.id,
           companyId,
           title,
+          recruitmentType: resolveRecruitmentType({
+            title,
+            jdText: job.description,
+            url,
+            source: job.source,
+            companyName,
+          }),
           location: job.location?.trim().slice(0, 120) || undefined,
           jdUrl: url,
           jdText: job.description?.trim().slice(0, 5000) || undefined,

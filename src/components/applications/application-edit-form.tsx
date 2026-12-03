@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { updateApplication } from "@/lib/actions/applications";
 import { toDateKey } from "@/lib/dates";
+import { RECRUITMENT_TYPES, normalizeRecruitmentType, type RecruitmentType } from "@/lib/recruitment-track";
 
 type ResumeOption = { id: string; name: string };
 
@@ -27,6 +28,7 @@ export function ApplicationEditForm({
   applicationId: string;
   initial: {
     appliedDate: Date;
+    recruitmentType?: string | null;
     referrer: string | null;
     source: string | null;
     resumeVersionId: string | null;
@@ -38,6 +40,9 @@ export function ApplicationEditForm({
   resumeVersions: ResumeOption[];
 }) {
   const [appliedDate, setAppliedDate] = useState(toDateKey(initial.appliedDate));
+  const [recruitmentType, setRecruitmentType] = useState<RecruitmentType>(
+    normalizeRecruitmentType(initial.recruitmentType) ?? "秋招"
+  );
   const [referrer, setReferrer] = useState(initial.referrer ?? "");
   const [source, setSource] = useState(initial.source ?? "");
   const [resumeVersionId, setResumeVersionId] = useState(initial.resumeVersionId ?? "");
@@ -54,6 +59,7 @@ export function ApplicationEditForm({
       const cityChanged = trimmedCity !== initialCity.trim();
       await updateApplication(applicationId, {
         appliedDate: new Date(appliedDate),
+        recruitmentType,
         referrer: referrer || undefined,
         source: source || undefined,
         resumeVersionId: resumeVersionId || null,
@@ -78,6 +84,26 @@ export function ApplicationEditForm({
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-3">
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">招聘轨道</Label>
+            <Select
+              value={recruitmentType}
+              onValueChange={(value) => {
+                if (value) setRecruitmentType(value as RecruitmentType);
+              }}
+            >
+              <SelectTrigger className="w-full" aria-label="招聘轨道">
+                <SelectValue>{(value: string) => value || "秋招"}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {RECRUITMENT_TYPES.map((rt) => (
+                  <SelectItem key={rt} value={rt}>
+                    {rt}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label className="text-xs text-muted-foreground">投递日期</Label>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LEGACY_RECRUITMENT_TYPES } from "@/lib/recruitment-track";
 
 export const updateProfileSchema = z.object({
   name: z.string().min(1).optional(),
@@ -64,7 +65,7 @@ export const positionStatusValues = [
 ] as const;
 
 export const positionSchema = z.object({
-  recruitmentType: z.enum(["校招", "实习", "社招"]).optional().nullable(),
+  recruitmentType: z.enum(LEGACY_RECRUITMENT_TYPES).optional().nullable(),
   companyName: z.string().min(1, "公司名称必填"),
   title: z.string().min(1, "岗位名称必填"),
   track: z.string().optional(),
@@ -109,6 +110,7 @@ export const applicationSchema = z.object({
   positionId: z.string().optional().nullable(),
   companyName: z.string().min(1, "公司名称必填"),
   title: z.string().min(1, "岗位名称必填"),
+  recruitmentType: z.enum(LEGACY_RECRUITMENT_TYPES).optional().nullable(),
   appliedDate: z.coerce.date(),
   referrer: z.string().optional(),
   source: z.string().optional(),
@@ -119,6 +121,7 @@ export const applicationSchema = z.object({
 
 export const applicationCoreUpdateSchema = z.object({
   appliedDate: z.coerce.date(),
+  recruitmentType: z.enum(LEGACY_RECRUITMENT_TYPES).optional().nullable(),
   referrer: z.string().optional(),
   source: z.string().optional(),
   resumeVersionId: z.string().optional().nullable(),

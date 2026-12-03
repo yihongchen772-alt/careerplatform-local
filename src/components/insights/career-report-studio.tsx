@@ -45,11 +45,13 @@ export function CareerReportStudio({
   heatmap,
   topCompanies,
   userLabel,
+  trackLabel = "",
 }: {
   sankey: SankeyData;
   heatmap: ActivityHeatmapData;
   topCompanies: string[];
   userLabel: string;
+  trackLabel?: string;
 }) {
   const [hoveredLink, setHoveredLink] = useState<string | null>(null);
   const [anonymize, setAnonymize] = useState(true);
@@ -191,9 +193,10 @@ export function CareerReportStudio({
     ctx.font = "600 15px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif";
     ctx.fillText("JOBCOMPASS · 求职罗盘战报", 48, 66);
 
+    const scopeWord = trackLabel || "求职";
     ctx.fillStyle = fg;
     ctx.font = "700 34px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif";
-    ctx.fillText(anonymize ? "我的校招冲刺战报" : `${userLabel || "我"}的校招战报`, 48, 114);
+    ctx.fillText(anonymize ? `我的${scopeWord}冲刺战报` : `${userLabel || "我"}的${scopeWord}战报`, 48, 114);
 
     ctx.fillStyle = muted;
     ctx.font = "400 15px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif";
@@ -300,12 +303,12 @@ export function CareerReportStudio({
     // Footer
     ctx.fillStyle = muted;
     ctx.font = "500 12px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif";
-    ctx.fillText("Generated locally by 求职罗盘 JobCompass v2.2 · 数据 100% 本地隐私安全", 48, 916);
+    ctx.fillText("Generated locally by 求职罗盘 JobCompass v2.4 · 数据 100% 本地隐私安全", 48, 916);
 
     const url = canvas.toDataURL("image/png");
     const a = document.createElement("a");
     a.href = url;
-    a.download = `求职战报-${new Date().toLocaleDateString("sv-SE")}.png`;
+    a.download = `${trackLabel || "求职"}战报-${new Date().toLocaleDateString("sv-SE")}.png`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -320,7 +323,7 @@ export function CareerReportStudio({
           <div className="space-y-0.5">
             <CardTitle className="flex items-center gap-2 text-base">
               <GitBranch className="size-4 text-primary" />
-              投递流向桑基图（Sankey）& 一键秋招战报海报
+              {trackLabel ? `${trackLabel}投递流向桑基图（Sankey）& 战报海报` : "投递流向桑基图（Sankey）& 一键求职战报海报"}
             </CardTitle>
             <p className="text-xs text-muted-foreground">
               直观展示从总投递 → 笔试/测评 → 进入面试 → 二面/终面 → Offer 的真实分流与折损；支持一键脱敏导出高清战报长图。

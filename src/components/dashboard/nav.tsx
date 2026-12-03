@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -37,6 +37,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/compon
 import { CommandPalette } from "@/components/layout/command-palette";
 import { BrandMark } from "@/components/brand-mark";
 import { ProfileSwitcher } from "@/components/dashboard/profile-switcher";
+import { SidebarTrackSwitcher } from "@/components/layout/track-switcher";
+import type { TrackFilter } from "@/lib/recruitment-track";
 
 type NavLink = { href: string; label: string; icon: LucideIcon; chipClass: string };
 
@@ -166,12 +168,14 @@ function NavItem({
 
 function NavContent({
   userLabel,
+  initialTrack = "all",
   collapsed = false,
   onToggleCollapse,
   onSearchClick,
   onNavigate,
 }: {
   userLabel: string;
+  initialTrack?: TrackFilter;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   onSearchClick: () => void;
@@ -207,6 +211,9 @@ function NavContent({
 
       <div className="mt-3">
         <ProfileSwitcher userLabel={userLabel} collapsed={collapsed} />
+        <Suspense fallback={null}>
+          <SidebarTrackSwitcher initialTrack={initialTrack} collapsed={collapsed} />
+        </Suspense>
       </div>
 
       <button
@@ -507,7 +514,7 @@ function subscribeSidebar(onStoreChange: () => void) {
   };
 }
 
-export function DashboardNav({ userLabel }: { userLabel: string }) {
+export function DashboardNav({ userLabel, initialTrack = "all" }: { userLabel: string; initialTrack?: TrackFilter }) {
   const pathname = usePathname();
   const [searchOpen, setSearchOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -537,6 +544,7 @@ export function DashboardNav({ userLabel }: { userLabel: string }) {
         <div className="sticky top-0 h-screen overflow-y-auto">
           <NavContent
             userLabel={userLabel}
+            initialTrack={initialTrack}
             collapsed={collapsed}
             onToggleCollapse={toggleCollapse}
             onSearchClick={() => setSearchOpen(true)}
@@ -574,6 +582,7 @@ export function DashboardNav({ userLabel }: { userLabel: string }) {
           <SheetTitle className="sr-only">导航菜单</SheetTitle>
           <NavContent
             userLabel={userLabel}
+            initialTrack={initialTrack}
             onSearchClick={() => {
               setDrawerOpen(false);
               setSearchOpen(true);

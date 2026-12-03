@@ -10,8 +10,9 @@ import { resolveProfileVariant, parseApplicationProfile } from "@/lib/applicatio
 import { cityFromJobText, cityFromSubmission, parseCities } from "@/lib/application-city";
 import { submissionSnapshotSchema, safeSubmissionFields } from "@/lib/submission-package";
 import { deleteApplication } from "@/lib/actions/applications";
+import { LEGACY_RECRUITMENT_TYPES, resolveRecruitmentType } from "@/lib/recruitment-track";
 import { revalidatePath } from "next/cache";
-const schema = z.object({ companyName: z.string().trim().min(1).max(120), title: z.string().trim().min(1).max(200), appliedDate: z.coerce.date(), applyUrl: z.string().url().max(16384).refine((v) => /^https?:\/\//i.test(v)), source: z.string().max(200).optional(), positionId: z.string().max(100).optional(), resumeVersionId: z.string().max(100).optional(), snapshot: submissionSnapshotSchema.optional(), city: z.string().trim().max(40).optional(),
+const schema = z.object({ companyName: z.string().trim().min(1).max(120), title: z.string().trim().min(1).max(200), recruitmentType: z.enum(LEGACY_RECRUITMENT_TYPES).optional().nullable(), appliedDate: z.coerce.date(), applyUrl: z.string().url().max(16384).refine((v) => /^https?:\/\//i.test(v)), source: z.string().max(200).optional(), positionId: z.string().max(100).optional(), resumeVersionId: z.string().max(100).optional(), snapshot: submissionSnapshotSchema.optional(), city: z.string().trim().max(40).optional(),
   /** The job description page the tab showed before the form (browser-view.js jdPage). */
   jd: z.object({ url: z.string().max(2000).optional(), text: z.string().max(8000) }).optional(),
   /** Recorded on its own, not by the applicant: a job already on record is left for them to decide. */
@@ -53,6 +54,15 @@ export async function recordSubmittedApplication(input: z.input<typeof schema>) 
       // A job from outside the pool whose JD was read off its page is kept as a 岗位, already
       // 已投递: 模拟面试, 面试准备, 简历深挖 and 小欧 all work from a 岗位's JD.
       const jdRead = data.jd?.text?.trim() || "";
+      const jdFrozen = (position?.jdText?.trim() || jdRead || "") || null;
+      const resolvedTrack = resolveRecruitmentType({
+        explicit: data.recruitmentType ?? position?.recruitmentType,
+        title: data.title,
+        jdText: jdFrozen,
+        url: effectiveApplyUrl || data.jd?.url || position?.jdUrl,
+        source: data.source || position?.source,
+        companyName: data.companyName,
+      });
       let kept: { id: string; created: boolean } | null = position ? { id: position.id, created: false } : null;
       if (!position && jdRead) {
         const same = await tx.position.findFirst({ where: { userId: user.id, companyId, title: data.title }, select: { id: true, jdText: true, jdUrl: true } });
@@ -60,13 +70,12 @@ export async function recordSubmittedApplication(input: z.input<typeof schema>) 
           kept = { id: same.id, created: false };
           if (!same.jdText) await tx.position.update({ where: { id: same.id }, data: { jdText: jdRead, ...(same.jdUrl || !data.jd?.url ? {} : { jdUrl: data.jd.url }) } });
         } else {
-          const made = await tx.position.create({ data: { userId: user.id, companyId, title: data.title, jdText: jdRead, jdUrl: data.jd?.url, source: data.source, location: city ?? undefined, status: "APPLIED" }, select: { id: true } });
+          const made = await tx.position.create({ data: { userId: user.id, companyId, title: data.title, recruitmentType: resolvedTrack, jdText: jdRead, jdUrl: data.jd?.url, source: data.source, location: city ?? undefined, status: "APPLIED" }, select: { id: true } });
           kept = { id: made.id, created: true };
         }
       }
       // The JD as it reads right now, frozen with the record: the 岗位 may be edited or deleted later.
-      const jdFrozen = (position?.jdText?.trim() || jdRead || "") || null;
-      const app = await tx.application.create({ data: { jdSnapshot: jdFrozen, jdSnapshotUrl: jdFrozen ? (data.jd?.url || position?.jdUrl || null) : null, userId: user.id, companyId, positionId: kept?.id, title: data.title, appliedDate: data.appliedDate, currentStageDate: data.appliedDate, applyUrl: effectiveApplyUrl, resumeVersionId: resume?.id, portalId: portals.length === 1 ? portals[0].id : null, source: data.source || position?.source, city, currentStage: "APPLIED" } });
+      const app = await tx.application.create({ data: { jdSnapshot: jdFrozen, jdSnapshotUrl: jdFrozen ? (data.jd?.url || position?.jdUrl || null) : null, userId: user.id, companyId, positionId: kept?.id, title: data.title, recruitmentType: resolvedTrack, appliedDate: data.appliedDate, currentStageDate: data.appliedDate, applyUrl: effectiveApplyUrl, resumeVersionId: resume?.id, portalId: portals.length === 1 ? portals[0].id : null, source: data.source || position?.source, city, currentStage: "APPLIED" } });
       let attachmentId: string | null = null;
       if (copy) { const attachment = await tx.attachment.create({ data: { userId: user.id, applicationId: app.id, url: copy.url, name: `投递时简历 · ${resume!.name}` } }); attachmentId = attachment.id; }
       const jd = position?.jdText || jdRead;

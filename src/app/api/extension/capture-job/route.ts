@@ -5,6 +5,7 @@ import { parseJd } from "@/lib/actions/jd-parse";
 import { createPosition } from "@/lib/actions/positions";
 import { findDuplicatePositions } from "@/lib/actions/job-capture";
 import { sourceFromUrl } from "@/lib/source-from-url";
+import { resolveRecruitmentType } from "@/lib/recruitment-track";
 
 const bodySchema = z.object({ url: z.string().max(2000).regex(/^https?:\/\//i), title: z.string().max(500).default(""), text: z.string().min(20, "页面上读不到岗位内容").max(60000) });
 
@@ -28,7 +29,13 @@ export async function POST(request: Request) {
   // the pool stores whole K. Anything off-schema is dropped, not guessed.
   const salary = (value: number | null | undefined) => (typeof value === "number" && Number.isFinite(value) ? Math.round(value) : null);
   const deadline = data.deadline ? new Date(data.deadline) : null;
-  const recruitmentType = (["校招", "实习", "社招"] as const).find((type) => type === data.recruitmentType) ?? null;
+  const recruitmentType = resolveRecruitmentType({
+    explicit: data.recruitmentType,
+    title: positionTitle,
+    jdText: text,
+    url,
+    companyName,
+  });
   try {
     await createPosition({
       companyName,

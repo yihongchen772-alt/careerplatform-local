@@ -19,11 +19,14 @@ import type { Group } from "@/lib/application-groups";
 import { cityHint } from "@/lib/application-city";
 import { GroupHeader, groupSummary } from "@/components/applications/group-header";
 import type { ScheduleItem, StepView } from "@/lib/interview-schedule";
+import { RecruitmentTypeBadge } from "@/components/layout/track-switcher";
+import type { RecruitmentType } from "@/lib/recruitment-track";
 
 export type BoardApplication = {
   id: string;
   companyName: string;
   title: string;
+  recruitmentType?: RecruitmentType;
   currentStage: ApplicationStage;
   currentStageLabel?: string | null;
   terminatedAtStage?: string | null;
@@ -113,6 +116,7 @@ function ApplicationCard({
       </div>
       <div className="mt-2 flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
         <span className={cn("shrink-0 rounded-full px-1.5 py-px font-medium", tone.pill)}>{STAGE_LABELS[app.currentStage]}</span>
+        {app.recruitmentType && <RecruitmentTypeBadge type={app.recruitmentType} />}
         {detail && <span className="min-w-0 truncate text-foreground/80" title={detail}>{detail}</span>}
         {app.portalSuggestedStage && <span className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-px font-medium text-amber-700 dark:text-amber-300">官网待核对</span>}
         <span className="ml-auto shrink-0" title={`投递于 ${app.appliedDate.slice(0, 10)}`}>{app.appliedDate.slice(5, 10).replace("-", "/")}</span>

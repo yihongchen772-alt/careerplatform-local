@@ -1,10 +1,43 @@
+import {
+  detectRecruitmentType,
+  normalizeRecruitmentType,
+  trackConflicts,
+  type RecruitmentType,
+} from "@/lib/recruitment-track";
+
 /**
  * Which 投递 a recruiting mail is about, when the AI could not say. Mail names
  * the company in full (「惠州市德赛西威汽车电子股份有限公司笔试邀请」) while the
  * 投递 says 「德赛西威」: a company counts when its name, or one of its aliases,
  * appears in the subject, the company the AI read, or the top of the body.
  */
-export type MatchableApplication = { id: string; companyName: string; aliases?: string[]; careerUrls?: string[]; title: string };
+export type MatchableApplication = {
+  id: string;
+  companyName: string;
+  aliases?: string[];
+  careerUrls?: string[];
+  title: string;
+  recruitmentType?: string | null;
+};
+
+function appTrack(app: MatchableApplication): RecruitmentType | null {
+  return normalizeRecruitmentType(app.recruitmentType) ?? detectRecruitmentType({ title: app.title });
+}
+
+function mailTrackOf(mail: {
+  subject: string;
+  company?: string | null;
+  summary?: string;
+  body?: string;
+  jobTitle?: string | null;
+}): RecruitmentType | null {
+  return detectRecruitmentType({
+    title: mail.jobTitle,
+    emailSubject: mail.subject,
+    emailBody: [mail.summary, mail.body].filter(Boolean).join("\n"),
+    companyName: mail.company,
+  });
+}
 
 const SHARED_MAIL_OR_ATS_DOMAINS = new Set([
   "qq.com", "foxmail.com", "163.com", "126.com", "yeah.net", "sina.com", "sohu.com",
@@ -62,20 +95,64 @@ const bareJob = (value: string) => fold(value).replace(/[(（【\[][^)）】\]]*
  * a mail naming another of them (「确认您预约的软件测试工程师初试」, picked 算法工程师) is about
  * that one. A mail naming none keeps the pick; one naming two equally is left unmatched.
  */
-export function correctMailApplication(mail: { subject: string; summary?: string; body?: string }, picked: string, apps: MatchableApplication[]): string | null {
+export function correctMailApplication(
+  mail: { subject: string; summary?: string; body?: string; jobTitle?: string | null; company?: string | null },
+  picked: string,
+  apps: MatchableApplication[]
+): string | null {
   const chosen = apps.find((app) => app.id === picked);
   if (!chosen) return picked;
   const siblings = apps.filter((app) => app.companyName === chosen.companyName);
-  if (siblings.length < 2) return picked;
+  const mTrack = mailTrackOf(mail);
+  if (siblings.length < 2) {
+    return trackConflicts(mTrack, appTrack(chosen)) ? null : picked;
+  }
   const text = bareJob(`${mail.subject} ${mail.summary ?? ""} ${mail.body ?? ""}`);
-  const named = siblings.map((app) => ({ app, key: bareJob(app.title) })).filter((entry) => entry.key.length >= 4 && text.includes(entry.key)).sort((a, b) => b.key.length - a.key.length);
-  if (!named.length || named[0].app.id === picked) return picked;
+  const rawNamed = siblings
+    .map((app) => ({ app, key: bareJob(app.title), track: appTrack(app) }))
+    .filter((entry) => entry.key.length >= 4 && text.includes(entry.key))
+    .sort((a, b) => b.key.length - a.key.length);
+
+  // Filter out cross-track conflicting title hits when the mail states a clear track.
+  const named = mTrack
+    ? rawNamed.filter((entry) => !trackConflicts(mTrack, entry.track))
+    : rawNamed;
+
+  if (!named.length) {
+    // Even without an explicit job title, disambiguate same-company 秋招 vs 实习 by track.
+    if (mTrack && trackConflicts(mTrack, appTrack(chosen))) {
+      const sameTrack = siblings.filter((app) => appTrack(app) === mTrack);
+      return sameTrack.length === 1 ? sameTrack[0].id : null;
+    }
+    return picked;
+  }
+
+  // If the picked entry itself conflicts on track, prefer a compatible sibling hit.
+  if (named[0].app.id === picked) {
+    return trackConflicts(mTrack, appTrack(chosen)) ? null : picked;
+  }
+
+  const bestLen = named[0].key.length;
+  const topTied = named.filter((entry) => entry.key.length === bestLen);
+  if (mTrack && topTied.length > 1) {
+    const exactTrack = topTied.filter((entry) => entry.track === mTrack);
+    if (exactTrack.length === 1) return exactTrack[0].app.id;
+  }
+
   const pickedEntry = named.find((entry) => entry.app.id === picked);
-  // As closely named as the best (the same title applied to twice): keep the pick.
-  if (pickedEntry && pickedEntry.key.length === named[0].key.length) return picked;
+  // As closely named as the best (the same title applied to twice on the same track): keep the pick.
+  if (pickedEntry && pickedEntry.key.length === bestLen) return picked;
   // Named too, and not just as a part of the longer title: the mail may be about both.
   if (pickedEntry && !named[0].key.includes(pickedEntry.key)) return picked;
-  if (named[1] && named[1].key.length === named[0].key.length && named[1].key !== named[0].key) return null;
+  if (named[1] && named[1].key.length === bestLen && named[1].key !== named[0].key) return null;
+  if (topTied.length > 1 && topTied.every((entry) => entry.key === named[0].key)) {
+    // Identical bare title across multiple applications (e.g. same role in 秋招 & 实习).
+    if (mTrack) {
+      const exactTrack = topTied.filter((entry) => entry.track === mTrack);
+      if (exactTrack.length === 1) return exactTrack[0].app.id;
+    }
+    return null;
+  }
   return named[0].app.id;
 }
 
@@ -113,11 +190,23 @@ export function matchMailApplication(
   const longest = Math.max(...hits.map((hit) => hit.length));
   const best = hits.filter((hit) => hit.length === longest).map((hit) => hit.app);
   if (new Set(best.map((app) => app.companyName)).size > 1) return null;
-  if (best.length === 1) return best[0].id;
-  // Several 岗位 at one company: the one whose title the mail repeats.
+  const mTrack = mailTrackOf(mail);
+  const compatible = mTrack ? best.filter((app) => !trackConflicts(mTrack, appTrack(app))) : best;
+  if (!compatible.length) return null;
+  if (compatible.length === 1) return compatible[0].id;
+  // Several 岗位 at one company: prefer the one whose title the mail repeats.
   const full = fold(`${mail.subject} ${mail.body ?? ""}`);
-  const named = best.filter((app) => fold(app.title).length >= 4 && full.includes(fold(app.title)));
-  return named.length === 1 ? named[0].id : null;
+  const named = compatible.filter((app) => fold(app.title).length >= 4 && full.includes(fold(app.title)));
+  if (named.length === 1) return named[0].id;
+  if (named.length > 1 && mTrack) {
+    const exactTrack = named.filter((app) => appTrack(app) === mTrack);
+    if (exactTrack.length === 1) return exactTrack[0].id;
+  }
+  if (mTrack) {
+    const exactTrack = compatible.filter((app) => appTrack(app) === mTrack);
+    if (exactTrack.length === 1) return exactTrack[0].id;
+  }
+  return null;
 }
 
 /** Words that say what kind of job it is. Two titles sharing none are different jobs. */
@@ -179,8 +268,10 @@ export function resolveMailApplication(
     chosen = matchMailApplication(text, active);
   }
   const pool = [...active, ...all.filter((app) => !active.some((entry) => entry.id === app.id))];
-  if (chosen) chosen = correctMailApplication({ subject: mail.subject, summary: [mail.summary, mail.jobTitle].filter(Boolean).join(" "), body: mail.body }, chosen, pool);
+  if (chosen) chosen = correctMailApplication({ subject: mail.subject, summary: [mail.summary, mail.jobTitle].filter(Boolean).join(" "), body: mail.body, jobTitle: mail.jobTitle, company: mail.company }, chosen, pool);
   const app = chosen ? pool.find((entry) => entry.id === chosen) : null;
   if (app && jobConflicts(mail.jobTitle, app.title)) return null;
+  const mTrack = mailTrackOf(mail);
+  if (app && trackConflicts(mTrack, appTrack(app))) return null;
   return chosen;
 }

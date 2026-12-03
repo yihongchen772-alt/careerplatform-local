@@ -9,6 +9,7 @@ import { toActionResult, UserFacingError, type ActionResult } from "@/lib/action
 import { resolveCompanyIds } from "@/lib/company-resolver";
 import { IMPORT_NOTE_PREFIX, IMPORT_STAGES, MAX_IMPORT_ROWS } from "@/lib/application-import";
 import { terminationFields } from "@/lib/termination";
+import { resolveRecruitmentType } from "@/lib/recruitment-track";
 
 const rowSchema = z.object({
   companyName: z.string().trim().min(1).max(80),
@@ -66,6 +67,13 @@ export async function importApplications(
             userId: user.id,
             companyId,
             title: row.title,
+            recruitmentType: resolveRecruitmentType({
+              title: row.title,
+              url: row.applyUrl,
+              source: row.source,
+              jdText: row.note,
+              companyName: row.companyName,
+            }),
             city: row.city,
             source: row.source,
             applyUrl: row.applyUrl,

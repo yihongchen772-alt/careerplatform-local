@@ -2,6 +2,7 @@ import type { ApplicationStage } from "@prisma/client";
 import { applicationCities } from "@/lib/application-city";
 import { industryLabel } from "@/lib/company-industry";
 import { STAGE_LABELS } from "@/lib/stage-labels";
+import { effectiveRecruitmentType } from "@/lib/recruitment-track";
 import {
   applicationScheduleItems,
   currentStageRow,
@@ -33,6 +34,7 @@ export const EXPORT_FORMAT_LABELS: Record<ExportFormat, { label: string; ext: st
 export type ApplicationExportSource = {
   id: string;
   title: string;
+  recruitmentType?: string | null;
   appliedDate: Date | string;
   currentStage: ApplicationStage;
   currentStageLabel?: string | null;
@@ -70,6 +72,7 @@ export type ApplicationExportRow = {
   id: string;
   companyName: string;
   title: string;
+  recruitmentType: string;
   industry: string;
   stage: ApplicationStage;
   stageDisplay: string;
@@ -220,6 +223,12 @@ export function buildApplicationExportRows(
       id: app.id,
       companyName: app.company.name.trim(),
       title: app.title.trim(),
+      recruitmentType: effectiveRecruitmentType(app.recruitmentType, {
+        title: app.title,
+        url: app.applyUrl || app.jdSnapshotUrl || app.position?.jdUrl,
+        source: app.source,
+        companyName: app.company.name,
+      }),
       industry: industryLabel(app.company),
       stage: app.currentStage,
       stageDisplay: stageText(app.currentStage, app.currentStageLabel ?? current?.stageLabel),
@@ -279,6 +288,7 @@ export function buildCompanySummaries(rows: ApplicationExportRow[]): CompanyExpo
 const POSITION_HEADERS = [
   "企业名称",
   "岗位名称",
+  "招聘轨道",
   "所属行业",
   "当前阶段",
   "结束于",
@@ -299,6 +309,7 @@ function rowToCells(row: ApplicationExportRow): string[] {
   return [
     row.companyName,
     row.title,
+    row.recruitmentType,
     row.industry,
     row.stageDisplay,
     row.endedAt,
@@ -365,8 +376,8 @@ function mdLink(rawUrl: string): string {
     ``,
     `## 二、已投递岗位明细（${rows.length} 条）`,
     ``,
-    `| 企业名称 | 岗位名称 | 行业 | 城市 | 当前阶段 | 薪资 | 渠道 / 内推 | 投递日期 | 安排 / 官网状态 | 使用简历 | 链接 |`,
-    `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |`,
+    `| 企业名称 | 岗位名称 | 轨道 | 行业 | 城市 | 当前阶段 | 薪资 | 渠道 / 内推 | 投递日期 | 安排 / 官网状态 | 使用简历 | 链接 |`,
+    `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |`,
   );
 
   for (const row of rows) {
@@ -374,7 +385,7 @@ function mdLink(rawUrl: string): string {
     const channel = [row.source, row.referrer ? `内推:${row.referrer}` : ""].filter(Boolean).join(" · ");
     const link = row.applyUrl ? mdLink(row.applyUrl) : "—";
     lines.push(
-      `| ${mdCell(row.companyName)} | ${mdCell(row.title)} | ${mdCell(row.industry)} | ${mdCell(row.cities)} | ${mdCell(row.stageDisplay)} | ${mdCell(row.salaryRange)} | ${mdCell(channel)} | ${mdCell(row.appliedDate)} | ${mdCell(extraStatus)} | ${mdCell(row.resumeName)} | ${link} |`,
+      `| ${mdCell(row.companyName)} | ${mdCell(row.title)} | ${mdCell(row.recruitmentType)} | ${mdCell(row.industry)} | ${mdCell(row.cities)} | ${mdCell(row.stageDisplay)} | ${mdCell(row.salaryRange)} | ${mdCell(channel)} | ${mdCell(row.appliedDate)} | ${mdCell(extraStatus)} | ${mdCell(row.resumeName)} | ${link} |`,
     );
   }
 
@@ -400,7 +411,7 @@ export async function applicationsToXlsxBuffer(rows: ApplicationExportRow[]): Pr
   const detailSheet = workbook.addWorksheet("投递岗位明细", {
     views: [{ state: "frozen", ySplit: 1 }],
   });
-  const detailWidths = [22, 28, 12, 18, 14, 14, 13, 13, 24, 12, 12, 12, 18, 22, 32, 42];
+  const detailWidths = [22, 28, 10, 12, 18, 14, 14, 13, 13, 24, 12, 12, 12, 18, 22, 32, 42];
   detailSheet.columns = POSITION_HEADERS.map((header, idx) => ({
     header,
     key: `c${idx}`,

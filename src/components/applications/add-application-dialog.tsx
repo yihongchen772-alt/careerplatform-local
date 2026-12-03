@@ -28,15 +28,24 @@ import {
   recallValue,
 } from "@/lib/remembered-values";
 import { todayKey } from "@/lib/dates";
+import {
+  RECRUITMENT_TYPES,
+  detectRecruitmentType,
+  trackFilterToRecruitmentType,
+  type RecruitmentType,
+  type TrackFilter,
+} from "@/lib/recruitment-track";
 
 type ResumeOption = { id: string; name: string };
 
 export function AddApplicationDialog({
   resumeVersions = [],
   defaultResumeVersionId,
+  defaultTrack = "all",
 }: {
   resumeVersions?: ResumeOption[];
   defaultResumeVersionId?: string | null;
+  defaultTrack?: TrackFilter;
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -45,6 +54,10 @@ export function AddApplicationDialog({
   );
   const [companyName, setCompanyName] = useState("");
   const [title, setTitle] = useState("");
+  const [recruitmentType, setRecruitmentType] = useState<RecruitmentType>(
+    trackFilterToRecruitmentType(defaultTrack) ?? "秋招"
+  );
+  const [trackTouched, setTrackTouched] = useState(false);
   // Empty until the dialog opens. This component renders on the server (its
   // trigger button is always on the page), and the local clock and localStorage
   // exist only in the browser — reading them in the initializer would desync the
@@ -59,8 +72,18 @@ export function AddApplicationDialog({
       setAppliedDate(todayKey());
       setReferrer(recallValue(LAST_REFERRER_KEY));
       setSource(recallValue(LAST_SOURCE_KEY));
+      setRecruitmentType(trackFilterToRecruitmentType(defaultTrack) ?? "秋招");
+      setTrackTouched(false);
     }
     setOpen(next);
+  }
+
+  function handleTitleChange(nextTitle: string) {
+    setTitle(nextTitle);
+    if (!trackTouched) {
+      const detected = detectRecruitmentType({ title: nextTitle, companyName, source });
+      if (detected) setRecruitmentType(detected);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -74,6 +97,7 @@ export function AddApplicationDialog({
       await createApplication({
         companyName,
         title,
+        recruitmentType,
         appliedDate: new Date(appliedDate),
         referrer: referrer || undefined,
         source: source || undefined,
@@ -81,7 +105,7 @@ export function AddApplicationDialog({
       });
       rememberValue(LAST_REFERRER_KEY, referrer);
       rememberValue(LAST_SOURCE_KEY, source);
-      toast.success("已新增投递记录");
+      toast.success(`已新增${recruitmentType}投递记录`);
       setCompanyName("");
       setTitle("");
       setOpen(false);
@@ -110,16 +134,41 @@ export function AddApplicationDialog({
           </div>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">岗位名称 *</Label>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} required />
+            <Input value={title} onChange={(e) => handleTitleChange(e.target.value)} required />
           </div>
-          <div className="space-y-1">
-            <Label className="text-xs text-muted-foreground">投递日期</Label>
-            <Input
-              type="date"
-              value={appliedDate}
-              onChange={(e) => setAppliedDate(e.target.value)}
-              required
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">招聘轨道</Label>
+              <Select
+                value={recruitmentType}
+                onValueChange={(value) => {
+                  if (value) {
+                    setTrackTouched(true);
+                    setRecruitmentType(value as RecruitmentType);
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full" aria-label="招聘轨道">
+                  <SelectValue>{(value: string) => value || "秋招"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {RECRUITMENT_TYPES.map((rt) => (
+                    <SelectItem key={rt} value={rt}>
+                      {rt}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">投递日期</Label>
+              <Input
+                type="date"
+                value={appliedDate}
+                onChange={(e) => setAppliedDate(e.target.value)}
+                required
+              />
+            </div>
           </div>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">内推人（可选）</Label>

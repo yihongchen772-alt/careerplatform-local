@@ -8,10 +8,13 @@ import { parseApplicationProfile } from "@/lib/application-profile";
 import type { InterviewPrep, GroupInterviewPrep } from "@/lib/validation";
 import { PageHero } from "@/components/layout/page-hero";
 import { MODULE_CLUSTERS, ModuleTabs } from "@/components/layout/module-tabs";
+import { readActiveTrack } from "@/lib/recruitment-track-server";
+import { effectiveRecruitmentType } from "@/lib/recruitment-track";
 import { ListChecks } from "lucide-react";
 
-export default async function PoolPage({ searchParams }: { searchParams: Promise<{ position?: string; prep?: string; from?: string }> }) {
-  const { position: selected, prep, from } = await searchParams;
+export default async function PoolPage({ searchParams }: { searchParams: Promise<{ position?: string; prep?: string; from?: string; track?: string | string[] }> }) {
+  const { position: selected, prep, from, track: rawTrack } = await searchParams;
+  const initialTrack = await readActiveTrack(rawTrack);
   // Opened from a 投递's 「岗位 JD / 面试攻略」: a way straight back to it.
   const backTo = from && /^[A-Za-z0-9_-]{1,100}$/.test(from) ? from : null;
   const user = await requireUser();
@@ -62,6 +65,7 @@ export default async function PoolPage({ searchParams }: { searchParams: Promise
       <Card>
         <CardContent className="pt-6">
           <PoolTable
+            initialTrack={initialTrack}
             positions={positions.map((p) => {
               const { positionMatches, coverLetter, ...rest } = p;
               const bestMatch = positionMatches.reduce<
@@ -75,6 +79,13 @@ export default async function PoolPage({ searchParams }: { searchParams: Promise
               );
               return {
                 ...rest,
+                recruitmentType: effectiveRecruitmentType(p.recruitmentType, {
+                  title: p.title,
+                  jdText: p.jdText,
+                  url: p.jdUrl,
+                  source: p.source,
+                  companyName: p.company.name,
+                }),
                 deadline: p.deadline?.toISOString() ?? null,
                 interviewPrep: p.interviewPrep
                   ? (p.interviewPrep.content as InterviewPrep)

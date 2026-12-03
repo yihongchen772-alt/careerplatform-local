@@ -26,6 +26,16 @@ import { ApplicationsOverview } from "@/components/applications/applications-ove
 import { CityLookupBar } from "@/components/applications/city-lookup-bar";
 import { ExportApplicationsMenu } from "@/components/applications/export-applications-menu";
 import { useNow } from "@/components/schedule/use-now";
+import { FunnelCard } from "@/components/insights/funnel-card";
+import { computeFunnel, computeOutcomes } from "@/lib/funnel";
+import { TrackSwitcher, useActiveTrack } from "@/components/layout/track-switcher";
+import {
+  countByTrack,
+  filterByTrack,
+  parseTrackFilter,
+  TRACK_FILTER_LABELS,
+  type TrackFilter,
+} from "@/lib/recruitment-track";
 
 /**
  * Board and table over the same data. The board answers "where am I stuck",
@@ -46,6 +56,7 @@ function toBoard(a: ApplicationRow): BoardApplication {
     id: a.id,
     companyName: a.company.name,
     title: a.title,
+    recruitmentType: a.recruitmentType,
     currentStage: a.currentStage,
     currentStageLabel: a.currentStageLabel,
     terminatedAtStage: a.terminatedAtStage,
@@ -63,12 +74,15 @@ function toBoard(a: ApplicationRow): BoardApplication {
   };
 }
 
-export function ApplicationsView({ applications, now: serverNow, funnel, cityLookup }: { applications: ApplicationRow[]; now: number; funnel?: ReactNode; cityLookup?: { missing: number; pending: number; guessed?: number } }) {
+export function ApplicationsView({ applications, now: serverNow, initialTrack = "all", funnel: serverFunnel, cityLookup }: { applications: ApplicationRow[]; now: number; initialTrack?: TrackFilter; funnel?: ReactNode; cityLookup?: { missing: number; pending: number; guessed?: number } }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const now = useNow(serverNow);
   const [view, setView] = useStoredChoice("careerplatform.applications.view", VIEWS, "board");
+  const rawUrlTrack = searchParams.get("track");
+  const urlTrack = rawUrlTrack ? parseTrackFilter(rawUrlTrack) : null;
+  const [track, setTrack] = useActiveTrack(urlTrack ?? initialTrack);
   // What the box shows, and what the lists are filtered by. They differ only
   // while a Chinese input method is composing, whose pinyin letters would
   // otherwise flash through the filter.
@@ -94,11 +108,12 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
     setFoldState({ kind: groupBy, keys });
   }
   const [classifying, setClassifying] = useState(false);
-  const urlKey = `${urlQuery}|${urlFilter}|${urlRound}|${urlCity}|${urlTime}`;
+  const urlKey = `${urlQuery}|${urlFilter}|${urlRound}|${urlCity}|${urlTime}|${rawUrlTrack ?? ""}`;
   const [seenUrl, setSeenUrl] = useState(urlKey);
-  // Opened again with another ?q= / ?f= (from ⌘K search, say) while already here.
+  // Opened again with another ?q= / ?f= / ?track= (from ⌘K search, say) while already here.
   if (urlKey !== seenUrl) {
     setSeenUrl(urlKey);
+    if (urlTrack && urlTrack !== track) setTrack(urlTrack);
     if (urlCity !== city) setCityState(urlCity);
     if (urlTime !== time) setTimeState(urlTime);
     if (urlRound !== round) setRoundState(urlRound);
@@ -113,7 +128,7 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
   const listRef = useRef<HTMLDivElement>(null);
 
   // In the address too, so coming back from a 投递 shows the same results.
-  function writeUrl(change: { q?: string; f?: ApplicationFilter; r?: string; c?: string; t?: string }) {
+  function writeUrl(change: { q?: string; f?: ApplicationFilter; r?: string; c?: string; t?: string; track?: TrackFilter }) {
     const params = new URLSearchParams(window.location.search);
     if (change.q !== undefined) {
       if (change.q.trim()) params.set("q", change.q.trim());
@@ -135,8 +150,17 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
       if (change.t !== "all") params.set("t", change.t);
       else params.delete("t");
     }
+    if (change.track !== undefined) {
+      if (change.track !== "all") params.set("track", change.track);
+      else params.delete("track");
+    }
     const search = params.toString();
     router.replace(search ? `${pathname}?${search}` : pathname, { scroll: false });
+  }
+
+  function chooseTrack(next: TrackFilter) {
+    setTrack(next);
+    writeUrl({ track: next });
   }
 
   function commit(value: string) {
@@ -151,8 +175,31 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
     writeUrl({ f: value, r: "" });
   }
 
+  const trackCounts = useMemo(
+    () => countByTrack(applications, (app) => app.recruitmentType ?? "秋招"),
+    [applications]
+  );
+  const trackApplications = useMemo(
+    () => filterByTrack(applications, track, (app) => app.recruitmentType ?? "秋招"),
+    [applications, track]
+  );
+  const funnel = useMemo(() => {
+    if (serverFunnel && track === "all") return serverFunnel;
+    const funnelApps = trackApplications.map((app) => ({
+      currentStage: app.currentStage,
+      stageHistory: app.stageHistoryStages ?? [],
+    }));
+    return (
+      <FunnelCard
+        levels={computeFunnel(funnelApps).levels}
+        total={trackApplications.length}
+        outcomes={computeOutcomes(funnelApps)}
+      />
+    );
+  }, [serverFunnel, track, trackApplications]);
+
   // Companies still without a 行业: the AI can name them from their names alone.
-  const unclassified = useMemo(() => new Set(applications.filter((app) => app.industry === NO_INDUSTRY).map((app) => app.company.name)).size, [applications]);
+  const unclassified = useMemo(() => new Set(trackApplications.filter((app) => app.industry === NO_INDUSTRY).map((app) => app.company.name)).size, [trackApplications]);
 
   async function classify() {
     if (classifying) return;
@@ -205,7 +252,7 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
   const hits = useMemo(() => {
     if (!term) return null;
     const found = new Map<string, ApplicationHits>();
-    for (const app of applications) {
+    for (const app of trackApplications) {
       // A word that is one of this 投递's cities ("上海") matches it by city, not only by title.
       const words = term.split(/\s+/).filter(Boolean);
       const cityWords = words.filter((word) => word.length >= 2 && app.cities.some((name) => name.includes(word)));
@@ -216,8 +263,8 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
       if (hit) found.set(app.id, hit);
     }
     return found;
-  }, [applications, term]);
-  const searched = hits ? applications.filter((app) => hits.has(app.id)) : applications;
+  }, [trackApplications, term]);
+  const searched = hits ? trackApplications.filter((app) => hits.has(app.id)) : trackApplications;
   const timed = time === "all" ? searched : searched.filter((app) => inTimeWindow(app.appliedDate, time, now));
   const inCity = (app: ApplicationRow) =>
     !city ||
@@ -234,7 +281,8 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
   const companies = new Set(shown.map((app) => app.company.name)).size;
   const narrowed = !!term || filter !== "all" || !!city || time !== "all";
   const roundLabel = activeRound ? `面到${STAGE_LABELS[activeRound]}` : "";
-  const orderLabel = [roundLabel || (filter !== "all" ? FILTER_LABELS[filter] : ""), city ? `城市 ${city}` : "", time !== "all" ? timeLabel(time) : "", term ? `搜索「${term}」` : ""].filter(Boolean).join(" · ");
+  const trackOrderLabel = track !== "all" ? `${TRACK_FILTER_LABELS[track]}轨道` : "";
+  const orderLabel = [trackOrderLabel, roundLabel || (filter !== "all" ? FILTER_LABELS[filter] : ""), city ? `城市 ${city}` : "", time !== "all" ? timeLabel(time) : "", term ? `搜索「${term}」` : ""].filter(Boolean).join(" · ");
 
   // Cities to pick from, counted over what the other filters already leave.
   const cityOptions = useMemo(() => {
@@ -253,7 +301,7 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
     if (none || city === NO_CITY) list.push({ name: NO_CITY, count: none });
     return list;
   }, [timed, filter, now, city]);
-  const months = useMemo(() => monthsPresent(applications.map((app) => app.appliedDate)), [applications]);
+  const months = useMemo(() => monthsPresent(trackApplications.map((app) => app.appliedDate)), [trackApplications]);
   const sections = useMemo(
     () => (groupBy === "none" ? null : groupApplications(shown, groupBy, now, (app) => app.company.name)),
     [shown, groupBy, now],
@@ -291,7 +339,15 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
 
   return (
     <div className="space-y-6">
-      <PortalReviewBanner items={applications.filter((a) => a.portalSuggestedStage).map((a) => ({
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <TrackSwitcher value={track} onChange={chooseTrack} counts={trackCounts} ariaLabel="投递记录招聘轨道筛选" />
+        {track !== "all" && (
+          <p className="text-xs text-muted-foreground">
+            当前仅看「<span className="font-medium text-foreground">{TRACK_FILTER_LABELS[track]}</span>」轨道（总表、漏斗与看板均已隔离）
+          </p>
+        )}
+      </div>
+      <PortalReviewBanner items={trackApplications.filter((a) => a.portalSuggestedStage).map((a) => ({
         id: a.id,
         companyName: a.company.name,
         title: a.title,
@@ -300,14 +356,14 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
         portalStatus: a.portalStatus ?? null,
       }))} />
       {cityLookup && <CityLookupBar missing={cityLookup.missing} pending={cityLookup.pending} guessed={cityLookup.guessed} showList={groupBy === "city"} onFilterGuessed={() => { chooseCity(GUESSED_CITY); listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />}
-      <ApplicationsOverview applications={applications} now={now} filter={filter} selectedRound={activeRound} onFilter={showFilter} funnel={funnel} />
+      <ApplicationsOverview applications={trackApplications} now={now} filter={filter} selectedRound={activeRound} onFilter={showFilter} funnel={funnel} />
       <div ref={listRef} className="flex scroll-mt-4 flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h2 className="text-base font-semibold tracking-tight">进度视图</h2>
           <p className="mt-1 text-xs text-muted-foreground">把每次投递放在它当前所处的位置，下一步一眼可见。</p>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        {applications.length > 0 && <div className="relative w-full sm:w-80" role="search">
+        {trackApplications.length > 0 && <div className="relative w-full sm:w-80" role="search">
           <Search className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             ref={inputRef}
@@ -378,10 +434,10 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
             );
           })}
         </div>
-        {applications.length > 0 && (
+        {trackApplications.length > 0 && (
           <ExportApplicationsMenu
-            totalCount={applications.length}
-            filteredIds={narrowed ? shown.map((app) => app.id) : undefined}
+            totalCount={trackApplications.length}
+            filteredIds={narrowed || track !== "all" ? shown.map((app) => app.id) : undefined}
             scopeLabel={orderLabel || undefined}
             className="h-9 shrink-0 rounded-full px-3.5"
           />
@@ -389,7 +445,7 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
         </div>
       </div>
 
-      {applications.length > 0 && (
+      {trackApplications.length > 0 && (
       <div className="-mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="快捷筛选">
           {chips.map((key) => (
@@ -473,7 +529,16 @@ export function ApplicationsView({ applications, now: serverNow, funnel, cityLoo
         </p>
       )}
 
-      {narrowed && shown.length === 0 ? (
+      {track !== "all" && trackApplications.length === 0 && applications.length > 0 ? (
+        <div className="flex min-h-56 flex-col items-center justify-center rounded-xl border border-dashed border-border/80 bg-card/55 px-6 py-10 text-center" role="status">
+          <FilterX className="size-6 text-muted-foreground" />
+          <h3 className="mt-4 text-base font-semibold">「{TRACK_FILTER_LABELS[track]}」轨道还没有投递记录</h3>
+          <p className="mt-1 max-w-md text-sm text-muted-foreground">
+            全部投递共 {applications.length} 条。你可以切换回全部轨道查看，或在列表视图里勾选记录批量调整轨道。
+          </p>
+          <Button variant="outline" size="sm" className="mt-4" onClick={() => chooseTrack("all")}>查看全部投递</Button>
+        </div>
+      ) : narrowed && shown.length === 0 ? (
         <div className="flex min-h-56 flex-col items-center justify-center rounded-xl border border-dashed border-border/80 bg-card/55 px-6 py-10 text-center" role="status">
           {term ? <SearchX className="size-6 text-muted-foreground" /> : <FilterX className="size-6 text-muted-foreground" />}
           <h3 className="mt-4 text-base font-semibold">

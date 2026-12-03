@@ -1,7 +1,16 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Clock, Mail, NotebookPen, Send, Trophy, XCircle, type LucideIcon } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
+import { readActiveTrack } from "@/lib/recruitment-track-server";
+import {
+  countByTrack,
+  effectiveRecruitmentType,
+  matchesTrackFilter,
+  TRACK_FILTER_LABELS,
+} from "@/lib/recruitment-track";
+import { TrackSwitcher } from "@/components/layout/track-switcher";
 import { Card, CardContent } from "@/components/ui/card";
 import { buildTodos } from "@/lib/todos";
 import { TodoCard } from "@/components/dashboard/todo-card";
@@ -42,8 +51,13 @@ function greeting(now: Date) {
   return hour < 6 ? "夜深了" : hour < 11 ? "早上好" : hour < 13 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
 }
 
-export default async function DashboardPage() {
-  const user = await requireUser();
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ track?: string | string[] }>;
+}) {
+  const [user, params] = await Promise.all([requireUser(), searchParams]);
+  const activeTrack = await readActiveTrack(params.track);
   const now = currentTimeMs();
   // Skip write transaction on cold dashboard visits when no pending captures exist.
   const pendingCaptureCount = await db.pendingApplicationChange.count({ where: { userId: user.id, status: "PENDING" } });
@@ -90,6 +104,7 @@ export default async function DashboardPage() {
       where: { userId: user.id },
       include: {
         company: { include: { aliases: { select: { alias: true } } } },
+        position: { select: { recruitmentType: true, jdText: true, jdUrl: true } },
         stageHistory: { select: { stage: true } },
       },
       orderBy: { appliedDate: "desc" },
@@ -122,19 +137,88 @@ export default async function DashboardPage() {
     Promise.all([db.applicationDraft.count({ where: { userId: user.id } }), db.applicationMemory.count({ where: { userId: user.id } })]).then(([drafts, memories]) => drafts + memories),
   ]);
 
-  const positions = allPositions.filter((p) => p.status !== "APPLIED");
-  const total = applications.length;
+  const allApplications = applications.map((a) => ({
+    ...a,
+    effectiveTrack: effectiveRecruitmentType(a.recruitmentType ?? a.position?.recruitmentType, {
+      title: a.title,
+      jdText: a.jdSnapshot ?? a.position?.jdText,
+      url: a.applyUrl ?? a.jdSnapshotUrl ?? a.position?.jdUrl,
+      source: a.source,
+      companyName: a.company.name,
+    }),
+  }));
+  const trackCounts = countByTrack(allApplications, (a) => a.effectiveTrack);
+  const scopedApplications =
+    activeTrack === "all"
+      ? allApplications
+      : allApplications.filter((a) => matchesTrackFilter(a.effectiveTrack, activeTrack));
+  const scopedAppIds = new Set(scopedApplications.map((a) => a.id));
+
+  const scopedAllPositions =
+    activeTrack === "all"
+      ? allPositions
+      : allPositions.filter((p) =>
+          matchesTrackFilter(
+            effectiveRecruitmentType(p.recruitmentType, {
+              title: p.title,
+              jdText: p.jdText,
+              url: p.jdUrl,
+              source: p.source,
+              companyName: p.company.name,
+            }),
+            activeTrack
+          )
+        );
+  const positions = scopedAllPositions.filter((p) => p.status !== "APPLIED");
+  const scopedStageHistories =
+    activeTrack === "all"
+      ? stageHistories
+      : stageHistories.filter((h) => scopedAppIds.has(h.application.id));
+  const scopedUpcoming =
+    activeTrack === "all"
+      ? upcoming
+      : upcoming.filter((item) => !item.applicationId || scopedAppIds.has(item.applicationId));
+  const scopedJustFinished =
+    activeTrack === "all"
+      ? justFinished
+      : justFinished.filter((item) => scopedAppIds.has(item.applicationId));
+  const scopedAutoUpdates =
+    activeTrack === "all"
+      ? autoUpdates
+      : autoUpdates.filter((item) => scopedAppIds.has(item.applicationId));
+  const scopedAutoSchedules =
+    activeTrack === "all"
+      ? autoSchedules
+      : autoSchedules.filter((item) => !item.applicationId || scopedAppIds.has(item.applicationId));
+  const scopedMailConflicts =
+    activeTrack === "all"
+      ? mailConflicts
+      : mailConflicts.filter((item) => !item.applicationId || scopedAppIds.has(item.applicationId));
+
+  const allTotal = allApplications.length;
+  const total = scopedApplications.length;
   // The same counts as 投递记录's 总表: Offer takes in accepted and declined ones, 已结束 every closed one.
-  const offers = applications.filter((a) => ["OFFER", "ACCEPTED", "DECLINED"].includes(a.currentStage)).length;
-  const closed = applications.filter((a) => ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"].includes(a.currentStage)).length;
+  const offers = scopedApplications.filter((a) => ["OFFER", "ACCEPTED", "DECLINED"].includes(a.currentStage)).length;
+  const closed = scopedApplications.filter((a) => ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"].includes(a.currentStage)).length;
   const inProgress = total - closed;
 
-  const shareStats = computeShareStats(applications.map((a) => ({ currentStage: a.currentStage, stageHistory: a.stageHistory, companyName: a.company.name, industry: a.company.industry })));
-  const todos = buildTodos(applications, positions, stageHistories, personalTasks, contacts, calendarEvents);
+  // Dual-track summary strip shown on 「全部」 when user has both 秋招 and 实习 records.
+  const autumnApps = allApplications.filter((a) => a.effectiveTrack === "秋招");
+  const internApps = allApplications.filter((a) => a.effectiveTrack === "实习");
+  const autumnOffers = autumnApps.filter((a) => ["OFFER", "ACCEPTED", "DECLINED"].includes(a.currentStage)).length;
+  const autumnInProgress = autumnApps.filter((a) => !["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"].includes(a.currentStage)).length;
+  const internOffers = internApps.filter((a) => ["OFFER", "ACCEPTED", "DECLINED"].includes(a.currentStage)).length;
+  const internInProgress = internApps.filter((a) => !["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"].includes(a.currentStage)).length;
+  const trackQuerySuffix = activeTrack === "all" ? "" : `&track=${activeTrack}`;
+  const trackQueryOnly = activeTrack === "all" ? "" : `?track=${activeTrack}`;
+  const trackPrefix = activeTrack === "all" ? "" : `${TRACK_FILTER_LABELS[activeTrack]} · `;
+
+  const shareStats = computeShareStats(scopedApplications.map((a) => ({ currentStage: a.currentStage, stageHistory: a.stageHistory, companyName: a.company.name, industry: a.company.industry })));
+  const todos = buildTodos(scopedApplications, positions, scopedStageHistories, personalTasks, contacts, calendarEvents);
   // 待办 is what the app watches for you; the tasks you wrote are in 我的待办,
   // and mail times waiting for the calendar are in 日历 — each in one place.
   // What 接下来 already lists right above isn't listed again.
-  const listedAbove = new Set(upcoming.flatMap((item) => (item.source === "event" ? [`event-${item.sourceId}`] : item.source === "stage" ? [`next-${item.sourceId}`] : [])));
+  const listedAbove = new Set(scopedUpcoming.flatMap((item) => (item.source === "event" ? [`event-${item.sourceId}`] : item.source === "stage" ? [`next-${item.sourceId}`] : [])));
   const watchTodos = todos.filter((todo) => !todo.id.startsWith("task-") && !listedAbove.has(todo.id));
   // Mail with a time shows in 接下来 with its own 写入 button; only those with no
   // time need the calendar, so only those are pointed at.
@@ -152,7 +236,7 @@ export default async function DashboardPage() {
   // A result in the last two days with nothing written about it: one gentle line, not a card.
   const journeyNudge = nudgeEvent(journeyEvents, recentEntries.map((entry) => ({ about: entry.about, createdAt: entry.createdAt.toISOString() })), now);
   // One line under the greeting: today's / the next sitting, open 测评, what is pressing.
-  const heroSummary = dashboardBrief(upcoming, todos, now);
+  const heroSummary = dashboardBrief(scopedUpcoming, todos, now);
   const showAgentBrief = Boolean(dbUser?.agentDailyBrief && dbUser.defaultAiProvider);
   const [dailyDigest, weeklyReview] = showAgentBrief
     ? [null, null]
@@ -221,44 +305,94 @@ export default async function DashboardPage() {
               ))}
             </ul>
           </div>
-          <Link href="/applications" className="hero-action inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground">
-            投递记录 <ArrowUpRight className="size-3.5" />
-          </Link>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Suspense fallback={null}>
+              <TrackSwitcher value={activeTrack} counts={trackCounts} syncUrl ariaLabel="首页招聘轨道切换" />
+            </Suspense>
+            <Link href={`/applications${trackQueryOnly}`} className="hero-action inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground">
+              投递记录 <ArrowUpRight className="size-3.5" />
+            </Link>
+          </div>
         </div>
       </header>
 
-      {total === 0 && (
+      {allTotal === 0 && (
         <>
           <FirstRunCard />
           <OnboardingCard steps={onboardingSteps} defaultOpen />
         </>
       )}
 
+      {allTotal > 0 && total === 0 && activeTrack !== "all" && (
+        <section className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-5 py-4 text-sm">
+          <p className="text-muted-foreground">
+            当前「<span className="font-medium text-foreground">{TRACK_FILTER_LABELS[activeTrack]}</span>」轨道还没有投递记录（全部共 {allTotal} 条）。
+          </p>
+          <div className="flex items-center gap-2">
+            <Link href="/dashboard?track=all" className="inline-flex h-8 items-center rounded-full border border-border/70 px-3 text-xs font-medium hover:bg-muted">
+              切回全部
+            </Link>
+            <Link href={`/applications${trackQueryOnly}`} className="inline-flex h-8 items-center rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90">
+              去投递记录新增
+            </Link>
+          </div>
+        </section>
+      )}
+
       <InferredProfileBanner due={inferred.due} initial={inferred.record} />
       <LearnedBacklogBanner notices={backlog} showLink />
       {scanHealth.failing && <ScanHealthBanner error={scanHealth.error} since={scanHealth.since?.toISOString() ?? null} lastOkAt={scanHealth.lastOkAt?.toISOString() ?? null} />}
-      <AutoProgressBanner items={autoUpdates} schedules={autoSchedules} conflicts={mailConflicts} />
+      <AutoProgressBanner items={scopedAutoUpdates} schedules={scopedAutoSchedules} conflicts={scopedMailConflicts} />
 
-      <JustFinishedStrip items={justFinished} now={now} />
+      <JustFinishedStrip items={scopedJustFinished} now={now} />
 
       {/* Today's interviews, one click from their meeting links — what to act on first. */}
       <div id="upcoming" className="scroll-mt-4" />
-      {applications.length > 0 && (
+      {scopedApplications.length > 0 && (
         <UpcomingSchedule
-          items={upcoming}
+          items={scopedUpcoming}
           now={now}
-          applications={applications.filter((a) => !isTerminalStage(a.currentStage)).map((a) => ({ id: a.id, companyName: a.company.name, title: a.title, currentStage: a.currentStage, aliases: a.company.aliases.map((entry) => entry.alias) }))}
+          applications={scopedApplications.filter((a) => !isTerminalStage(a.currentStage)).map((a) => ({ id: a.id, companyName: a.company.name, title: a.title, currentStage: a.currentStage, aliases: a.company.aliases.map((entry) => entry.alias) }))}
         />
       )}
 
       <AgentBriefCard {...briefs} />
 
       <div className="grid grid-cols-2 gap-3.5 md:grid-cols-4 md:gap-4">
-        <StatCard label="总投递数" sub="累计全部网申记录" value={total} href="/applications?f=all" icon={Send} tone="brand" />
-        <StatCard label="进行中" sub="简历筛选 · 笔试 · 面试" value={inProgress} href="/applications?f=active" icon={Clock} tone="amber" />
-        <StatCard label="Offer" sub="已收获录用意向" value={offers} href="/applications?f=offer" icon={Trophy} tone="emerald" />
-        <StatCard label="已结束" sub="已归档或流程结束" value={closed} href="/applications?f=closed" icon={XCircle} tone="slate" />
+        <StatCard label={`${trackPrefix}总投递数`} sub={activeTrack === "all" ? "累计全部网申记录" : `仅统计${TRACK_FILTER_LABELS[activeTrack]}轨道`} value={total} href={`/applications?f=all${trackQuerySuffix}`} icon={Send} tone="brand" />
+        <StatCard label="进行中" sub="简历筛选 · 笔试 · 面试" value={inProgress} href={`/applications?f=active${trackQuerySuffix}`} icon={Clock} tone="amber" />
+        <StatCard label="Offer" sub="已收获录用意向" value={offers} href={`/applications?f=offer${trackQuerySuffix}`} icon={Trophy} tone="emerald" />
+        <StatCard label="已结束" sub="已归档或流程结束" value={closed} href={`/applications?f=closed${trackQuerySuffix}`} icon={XCircle} tone="slate" />
       </div>
+
+      {activeTrack === "all" && autumnApps.length > 0 && internApps.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Link href="/dashboard?track=autumn" className="surface-card group flex items-center justify-between gap-3 rounded-xl px-4 py-3 transition-all hover:border-indigo-500/35 hover:bg-indigo-500/[0.03]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="size-2.5 shrink-0 rounded-full bg-indigo-500" />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">秋招轨道</p>
+                <p className="text-xs text-muted-foreground tabular-nums">{autumnApps.length} 投 · {autumnInProgress} 进行中 · {autumnOffers} Offer</p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+              专注看秋招 <ArrowUpRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </Link>
+          <Link href="/dashboard?track=intern" className="surface-card group flex items-center justify-between gap-3 rounded-xl px-4 py-3 transition-all hover:border-teal-500/35 hover:bg-teal-500/[0.03]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="size-2.5 shrink-0 rounded-full bg-teal-500" />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">实习轨道</p>
+                <p className="text-xs text-muted-foreground tabular-nums">{internApps.length} 投 · {internInProgress} 进行中 · {internOffers} Offer</p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-0.5 text-xs font-medium text-teal-600 dark:text-teal-400">
+              专注看实习 <ArrowUpRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </Link>
+        </div>
+      )}
 
       {mailNeedingTime.length > 0 && (
         <Link href="/calendar" className="flex items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm transition-colors hover:bg-primary/10">
@@ -314,13 +448,13 @@ export default async function DashboardPage() {
       {total > 0 && (
         <section className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-xl px-5 py-4">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold tracking-tight">阶段转化概览</h2>
+            <h2 className="text-sm font-semibold tracking-tight">{trackPrefix}阶段转化概览</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
               共 {total} 条投递 · {inProgress} 条进行中 · {offers} 个 Offer · 完整漏斗与简历/渠道转化见「转化率」
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link href="/insights" className="inline-flex h-8 items-center gap-1 rounded-full border border-border/70 bg-card/80 px-3 text-xs font-medium hover:bg-muted">
+            <Link href={`/insights${trackQueryOnly}`} className="inline-flex h-8 items-center gap-1 rounded-full border border-border/70 bg-card/80 px-3 text-xs font-medium hover:bg-muted">
               查看转化分析 <ArrowUpRight className="size-3.5" />
             </Link>
             <ShareCardDialog stats={shareStats} />
@@ -328,7 +462,7 @@ export default async function DashboardPage() {
         </section>
       )}
 
-      {total > 0 && <OnboardingCard steps={onboardingSteps} />}
+      {allTotal > 0 && <OnboardingCard steps={onboardingSteps} />}
     </div>
   );
 }

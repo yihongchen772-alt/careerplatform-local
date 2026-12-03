@@ -8,6 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { importRadarJobToLeads } from "@/lib/actions/job-radar";
+import { RecruitmentTypeBadge, useActiveTrack } from "@/components/layout/track-switcher";
+import { matchesTrackFilter, type RecruitmentType, type TrackFilter } from "@/lib/recruitment-track";
 
 export type RadarEventRow = {
   id: string;
@@ -15,6 +17,7 @@ export type RadarEventRow = {
   companyName: string;
   careerUrl: string | null;
   title: string;
+  recruitmentType?: RecruitmentType;
   type: "NEW" | "UPDATED" | "REMOVED";
   detail: string | null;
   createdAt: string;
@@ -33,13 +36,19 @@ const TYPE_BADGE_VARIANT: Record<RadarEventRow["type"], "default" | "secondary" 
   REMOVED: "outline",
 };
 
-export function RadarEventsCard({ events }: { events: RadarEventRow[] }) {
+export function RadarEventsCard({ events, initialTrack = "all" }: { events: RadarEventRow[]; initialTrack?: TrackFilter }) {
+  const [activeTrack] = useActiveTrack(initialTrack);
   const [imported, setImported] = useState<Set<string>>(
     () => new Set(events.filter((e) => e.alreadyImported).map((e) => e.id))
   );
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  if (events.length === 0) return null;
+  const visibleEvents =
+    activeTrack === "all"
+      ? events
+      : events.filter((e) => matchesTrackFilter(e.recruitmentType ?? "秋招", activeTrack));
+
+  if (visibleEvents.length === 0) return null;
 
   async function handleImport(e: RadarEventRow) {
     setBusyId(e.id);
@@ -68,7 +77,7 @@ export function RadarEventsCard({ events }: { events: RadarEventRow[] }) {
         </p>
       </CardHeader>
       <CardContent className="space-y-2">
-        {events.map((e) => (
+        {visibleEvents.map((e) => (
           <div
             key={e.id}
             className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 text-sm last:border-0 last:pb-0"
@@ -78,6 +87,7 @@ export function RadarEventsCard({ events }: { events: RadarEventRow[] }) {
                 <Badge variant={TYPE_BADGE_VARIANT[e.type]} className="text-xs">
                   {TYPE_LABEL[e.type]}
                 </Badge>
+                {e.recruitmentType && <RecruitmentTypeBadge type={e.recruitmentType} />}
                 <span className="font-medium">{e.companyName}</span>
                 <span>· {e.title}</span>
               </div>

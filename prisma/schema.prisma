@@ -636,6 +636,7 @@ model JobLead {
   userId             String
   companyName        String
   title              String
+  recruitmentType    String?
   track              String?
   department         String?
   location           String?
@@ -656,6 +657,7 @@ model JobLead {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([userId, recruitmentType])
 }
 
 model Position {
@@ -695,6 +697,7 @@ model Position {
   resumeDrills       ResumeDrill[]
 
   @@index([userId])
+  @@index([userId, recruitmentType])
 }
 
 enum ApplicationStage {
@@ -730,6 +733,8 @@ model Application {
   portalId         String?
   resumeVersionId  String?
   title            String
+  /// Recruitment track: 秋招 / 实习 / 春招 / 社招 (legacy 校招 normalizes to 秋招).
+  recruitmentType  String?
   appliedDate      DateTime
   referrer         String?
   source           String?
@@ -791,6 +796,7 @@ model Application {
   contacts      Contact[]
 
   @@index([userId])
+  @@index([userId, recruitmentType])
   @@index([portalId])
 }
 

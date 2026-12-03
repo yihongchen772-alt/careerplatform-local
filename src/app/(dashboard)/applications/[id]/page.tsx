@@ -34,6 +34,8 @@ import { cn } from "@/lib/utils";
 import type { InterviewQa } from "@/lib/validation";
 import type { StagePostmortem } from "@/lib/actions/stage-postmortem";
 import { orderStageHistory } from "@/lib/stage-order";
+import { RecruitmentTypeBadge } from "@/components/layout/track-switcher";
+import { effectiveRecruitmentType } from "@/lib/recruitment-track";
 
 const SECTIONS = [
   { href: "#interview", label: "面试与准备" },
@@ -61,7 +63,7 @@ export default async function ApplicationDetailPage({
       where: { id, userId: user.id },
       include: {
         company: true,
-        position: { select: { location: true, jdText: true, jdUrl: true } },
+        position: { select: { location: true, jdText: true, jdUrl: true, recruitmentType: true } },
         resumeVersion: true,
         attachments: true,
         interviewQA: true,
@@ -130,6 +132,14 @@ export default async function ApplicationDetailPage({
     ? `${cityText(resolvedCities)}${application.citySource === "公司所在地" ? "（推测）" : application.citySource ? `（${application.citySource}）` : ""}`
     : "未标注";
 
+  const resolvedTrack = effectiveRecruitmentType(application.recruitmentType ?? application.position?.recruitmentType, {
+    title: application.title,
+    jdText: application.jdSnapshot ?? application.position?.jdText,
+    url: application.applyUrl ?? application.jdSnapshotUrl ?? application.position?.jdUrl,
+    source: application.source,
+    companyName: application.company.name,
+  });
+
   return (
     <div className="mx-auto max-w-[96rem] space-y-6">
       <div className="page-hero surface-card rounded-xl p-5 sm:p-7">
@@ -141,6 +151,7 @@ export default async function ApplicationDetailPage({
             <p className="hero-sub text-sm font-medium text-muted-foreground">{application.company.name}</p>
             <h1 className="mt-0.5 text-2xl font-semibold tracking-[-0.04em] sm:text-3xl">{application.title}</h1>
           </div>
+          <RecruitmentTypeBadge type={resolvedTrack} className="h-7 px-3 text-xs" />
           <Badge className={cn("h-7 border-0 px-3 text-xs", applicationStageStyle(application.currentStage).pill)}>
             <span className={cn("mr-1 size-1.5 rounded-full", applicationStageStyle(application.currentStage).dot)} />
             {STAGE_LABELS[application.currentStage]}
@@ -269,6 +280,7 @@ export default async function ApplicationDetailPage({
             applicationId={application.id}
             initial={{
               appliedDate: application.appliedDate,
+              recruitmentType: resolvedTrack,
               referrer: application.referrer,
               source: application.source,
               resumeVersionId: application.resumeVersionId,

@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/session";
+import { readActiveTrack } from "@/lib/recruitment-track-server";
 import { DashboardNav } from "@/components/dashboard/nav";
 import { AssistantWidget } from "@/components/assistant/assistant-widget";
 import { DashboardMain } from "@/components/layout/dashboard-main";
@@ -17,11 +18,11 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const user = await requireUser();
+  const [user, activeTrack] = await Promise.all([requireUser(), readActiveTrack()]);
 
   return (
     <div className="flex min-h-screen flex-1">
-      <DashboardNav userLabel={user.name ?? user.email ?? ""} />
+      <DashboardNav userLabel={user.name ?? user.email ?? ""} initialTrack={activeTrack} />
 
       {/* Ambient background glow — two huge, softly blurred color blobs fixed
           to the viewport corners, well under the content in z-order and low

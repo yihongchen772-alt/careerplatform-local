@@ -19,6 +19,7 @@ import {
   type BatchVariantOption,
 } from "@/components/leads/batch-profile-select";
 import type { BoardJob, JobDiscoveryKind } from "@/lib/career-ops";
+import type { TrackFilter } from "@/lib/recruitment-track";
 
 type DiscoverResponse = {
   jobs: BoardJob[];
@@ -30,27 +31,36 @@ type DiscoverResponse = {
 
 const QUICK_TOPICS = ["前端", "后端", "嵌入式", "AI算法", "产品经理", "硬件", "数据分析"];
 const JOB_KIND_OPTIONS: { id: JobDiscoveryKind; label: string }[] = [
-  { id: "all", label: "全部类型" },
-  { id: "campus", label: "校招" },
+  { id: "all", label: "全部轨道" },
+  { id: "campus", label: "秋招 / 校招" },
   { id: "intern", label: "实习" },
   { id: "social", label: "社招" },
 ];
 
+function trackToDiscoveryKind(track: TrackFilter): JobDiscoveryKind {
+  if (track === "autumn" || track === "spring") return "campus";
+  if (track === "intern") return "intern";
+  if (track === "social") return "social";
+  return "all";
+}
+
 export function DiscoverJobsPanel({
   defaultTrack,
   defaultCities,
+  initialTrack = "all",
   resumeVersions = [],
   profileVariants = [],
 }: {
   defaultTrack: string;
   defaultCities: string;
+  initialTrack?: TrackFilter;
   resumeVersions?: BatchResumeOption[];
   profileVariants?: BatchVariantOption[];
 }) {
   const router = useRouter();
   const [query, setQuery] = useState(defaultTrack || "");
   const [cities, setCities] = useState(defaultCities || "");
-  const [jobKind, setJobKind] = useState<JobDiscoveryKind>("all");
+  const [jobKind, setJobKind] = useState<JobDiscoveryKind>(() => trackToDiscoveryKind(initialTrack));
   const [includeBoards, setIncludeBoards] = useState(true);
   const [includeSheets, setIncludeSheets] = useState(true);
   const [includeWeb, setIncludeWeb] = useState(true);

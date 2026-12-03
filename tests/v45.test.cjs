@@ -13,6 +13,7 @@ function load(file, mocks = {}) {
 }
 const read = (file) => fs.readFileSync(path.resolve(__dirname, "..", file), "utf8");
 const sheet = load("src/lib/campus-sheet.ts");
+const recruitmentTrack = load("src/lib/recruitment-track.ts");
 const day = (d) => (d ? `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}` : null);
 
 // A made-up row in the shape these 校招信息表 have.
@@ -55,7 +56,7 @@ test("a re-sync only touches rows that changed", () => {
 });
 
 test("filters: my 届次 (or none written), past deadlines hidden, chips counted over the rest", () => {
-  const q = load("src/lib/campus-postings-query.ts", { "@/lib/campus-sheet": sheet });
+  const q = load("src/lib/campus-postings-query.ts", { "@/lib/campus-sheet": sheet, "@/lib/recruitment-track": recruitmentTrack });
   const filters = q.readPostingFilters({ chip: "closing", q: "芯片 上海", page: "2" });
   assert.equal(filters.chip, "closing");
   assert.equal(filters.page, 2);
@@ -100,7 +101,7 @@ test("the background check asks only the revision, and syncs a sheet only when i
 });
 
 test("rows the owner added are marked 新 for a few days after the first sync", () => {
-  const q = load("src/lib/campus-postings-query.ts", { "@/lib/campus-sheet": sheet });
+  const q = load("src/lib/campus-postings-query.ts", { "@/lib/campus-sheet": sheet, "@/lib/recruitment-track": recruitmentTrack });
   const now = new Date(2026, 10, 10, 12);
   assert.equal(q.freshSince(null, now), null);
   const first = new Date(2026, 10, 9);

@@ -12,6 +12,8 @@ import { buildAgentSystemPrompt } from "@/lib/agent/prompt";
 import { collectRefs } from "@/lib/agent/refs";
 import { syncOpenPortalPage } from "@/lib/actions/application-sync";
 import { STAGE_LABELS } from "@/lib/stage-labels";
+import { readActiveTrack } from "@/lib/recruitment-track-server";
+import { parseTrackFilter } from "@/lib/recruitment-track";
 import type { AssistantAction } from "@/lib/assistant-shared";
 
 const imageAttachmentSchema = z.object({
@@ -70,6 +72,7 @@ const bodySchema = z.object({
   routeContext: z.object({
     pathname: z.string().max(300),
   }).optional(),
+  activeTrack: z.string().max(20).optional(),
   mode: z.enum(["general", "career_ops", "mock_interview", "resume_tailor", "offer_coach"]).optional().default("general"),
   thinking: z.enum(["auto", "fast", "balanced", "deep"]).optional().default("auto"),
 });
@@ -217,7 +220,8 @@ export async function POST(request: Request) {
   if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? "请求格式不对" }, { status: 400 });
   const config = await getAgentConfig(user.id);
   if (!config) return Response.json({ error: "先去账号设置配置一个 AI Key 才能用小欧" }, { status: 400 });
-  const { history, page, routeContext, images, mode, thinking } = parsed.data;
+  const { history, page, routeContext, images, mode, thinking, activeTrack: rawActiveTrack } = parsed.data;
+  const activeTrack = rawActiveTrack ? parseTrackFilter(rawActiveTrack) : await readActiveTrack();
   const message = parsed.data.message || (images?.length ? "请帮我看看这些图片，提取关键信息并告诉我下一步建议。" : "");
   if (!message) return Response.json({ error: "说点什么或发张图吧" }, { status: 400 });
   const activeMode: AgentMode = mode ?? "general";
@@ -258,7 +262,7 @@ export async function POST(request: Request) {
         const recentHistory = history.slice(-historyLimit);
         const earlierSummary = summarizeDroppedHistory(droppedHistory);
         const [baseSystem, routeSection] = await Promise.all([
-          buildAgentSystemPrompt(user.id),
+          buildAgentSystemPrompt(user.id, { activeTrack }),
           page ? Promise.resolve("") : buildRouteContextSection(user.id, routeContext?.pathname),
         ]);
         const modeSection = buildModePrompt(activeMode);

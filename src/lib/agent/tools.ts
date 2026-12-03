@@ -19,6 +19,7 @@ import { assistantActionSchema, type AssistantAction } from "@/lib/assistant-sha
 import type { ToolCall, ToolSpec } from "@/lib/agent/llm";
 import type { ToolOutcome } from "@/lib/agent/run";
 import { orderStageHistory } from "@/lib/stage-order";
+import { effectiveRecruitmentType } from "@/lib/recruitment-track";
 
 // 小欧's tools. Reading anything is free; its own memory and plan it keeps by
 // itself (both are shown to the user and can be edited there); every change
@@ -33,23 +34,26 @@ const num = (description: string) => ({ type: "integer" as const, description })
 
 export const AGENT_TOOLS: ToolSpec[] = [
   { name: "search_records", description: "在本地数据库里按一个关键词（公司名/别名/岗位名/方向/城市/行业/面经）查候选岗位、线索、投递和待办；空字符串查最近的。不要把整句话当关键词。", parameters: { type: "object", properties: { query: str("一个关键词") }, required: ["query"] } },
-  { name: "filter_applications", description: "按条件筛选全部投递记录（支持按状态/进过面试/面到哪一轮/久未更新/城市/推测城市/未标城市/行业/公司筛选），返回匹配的完整列表及[投递ID][进度ID]。当用户问「我在上海投了哪些」「哪些进过面试/二面」「哪些超过两周没动静」「看某个行业的投递」时用这个。", parameters: { type: "object", properties: {
+  { name: "filter_applications", description: "按条件筛选全部投递记录（支持按招聘轨道 秋招/实习/春招/社招、状态、进过面试、面到哪一轮、久未更新、城市、推测城市、未标城市、行业、公司筛选），返回匹配的完整列表及[投递ID][进度ID]。当用户问「秋招投了哪些」「实习进展怎么样」「我在上海投了哪些」「哪些进过面试/二面」「哪些超过两周没动静」时用这个。", parameters: { type: "object", properties: {
     filter: { type: "string", enum: ["all", "active", "applied", "exam", "interview", "interviewed", "waiting", "offer", "stale", "rejected", "closed", "missing_city", "guessed_city"], description: "筛选类型" },
+    recruitmentType: { type: "string", enum: ["all", "秋招", "实习", "春招", "社招"], description: "可选：按招聘轨道筛选（秋招 / 实习 / 春招 / 社招），默认 all" },
     stage: str("可选：具体阶段或面到的轮次（如 AI_INTERVIEW / INTERVIEW_1 / INTERVIEW_2 / INTERVIEW_3 / HR_INTERVIEW / OFFER）"),
     city: str("可选：城市名（如 上海、杭州）"),
     industry: str("可选：行业关键词（如 机器人、半导体、汽车）"),
     company: str("可选：公司名或简称"),
   } } },
-  { name: "get_workspace_overview", description: "读取全软件指定模块的完整数据：offers（所有Offer与薪资/年包/通勤/加班对比）、interviews（各轮面试统计与最近面经复盘/AI复盘）、calendar（独立日历事项、自建待办、已排期笔面试与邮件待确认安排）、profile（求职偏好与网申资料经历）、contacts（HR/内推人/面试官名录）、journey（心路历程）、pool（完整候选岗位池）、materials（简历版本与资料库网申自动附带附件）、postings（已订阅校招信息表概览）、all（全部概览）。", parameters: { type: "object", properties: {
+  { name: "get_workspace_overview", description: "读取全软件指定模块的完整数据：offers（所有Offer与薪资/年包/通勤/加班对比）、interviews（各轮面试统计与最近面经复盘/AI复盘）、calendar（独立日历事项、自建待办、已排期笔面试与邮件待确认安排）、profile（求职偏好与网申资料经历）、contacts（HR/内推人/面试官名录）、journey（心路历程）、pool（完整候选岗位池）、materials（简历版本与资料库网申自动附带附件）、postings（已订阅校招信息表概览）、all（全部概览）。支持按 recruitmentType 分轨筛选。", parameters: { type: "object", properties: {
     section: { type: "string", enum: ["offers", "interviews", "calendar", "profile", "contacts", "journey", "pool", "materials", "postings", "all"], description: "要查看的模块" },
+    recruitmentType: { type: "string", enum: ["all", "秋招", "实习", "春招", "社招"], description: "可选：按招聘轨道过滤 offers / interviews / pool" },
   }, required: ["section"] } },
   { name: "search_emails", description: "检索本地已扫描的求职邮件详情（邮件主题、发件人、会议链接、笔试口令/验证码、需执行操作与截止时间、邮件正文要点及邮件自动同步的进度）。当用户问「某家上次笔试/面试邮件说了什么」「会议号/测评链接/口令在哪」「最近有哪些求职邮件」时用这个。", parameters: { type: "object", properties: {
     company: str("可选：公司名或简称"),
     query: str("可选：关键词（如 笔试、口令、会议、问卷、Offer）"),
     limit: num("可选：最多返回条数，默认 12"),
   } } },
-  { name: "get_funnel_analytics", description: "由程序精确计算全库求职漏斗与转化率（总投递→笔测+→进面→二面+→Offer、停滞数、平均推进天数），并支持按简历版本、行业、城市分组对比。当用户问「我的进面率/通过率怎么样」「哪版简历效果最好」「哪个行业/城市转化最高」「做复盘分析」时优先调用，不要自己手动数列表。", parameters: { type: "object", properties: {
-    groupBy: { type: "string", enum: ["all", "resume", "industry", "city", "overview"], description: "分组维度，默认 all" },
+  { name: "get_funnel_analytics", description: "由程序精确计算求职漏斗与转化率（总投递→笔测+→进面→二面+→Offer、停滞数、平均推进天数），支持按招聘轨道（秋招/实习/春招/社招）独立统计，也支持按招聘轨道、简历版本、行业、城市分组对比。当用户问「秋招/实习进面率怎么样」「哪版简历效果最好」「做复盘分析」时优先调用，绝不把秋招和实习混在一起手算。", parameters: { type: "object", properties: {
+    groupBy: { type: "string", enum: ["all", "track", "resume", "industry", "city", "overview"], description: "分组维度，默认 all" },
+    recruitmentType: { type: "string", enum: ["all", "秋招", "实习", "春招", "社招"], description: "可选：仅统计某一个招聘轨道（秋招 / 实习 / 春招 / 社招），默认 all（同时给出分轨对比）" },
   } } },
   { name: "get_application", description: "读一条投递的完整详情：每一轮的时间、会议/测评链接、面经复盘、AI复盘分析、结果、渠道、薪资备注，以及对应岗位的 JD。分析某家进展、准备面试前用。", parameters: { type: "object", properties: { applicationId: str("[投递ID]") }, required: ["applicationId"] } },
   { name: "get_position", description: "读候选池里一个岗位的完整 JD、地点、截止、薪资和 AI 匹配分析。比较岗位、判断值不值得投前用。", parameters: { type: "object", properties: { positionId: str("[岗位ID]") }, required: ["positionId"] } },
@@ -85,6 +89,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
     salaryMin: num("月薪下限（整数K）"), salaryMax: num("月薪上限（整数K）"), offerAnnualTotal: num("年总包（整数万元）"), commuteMinutes: num("单程通勤分钟数"),
     overtimeNote: str("加班强度备注"), growthNote: str("团队与成长备注"),
     positionStatus: { type: "string", enum: ["EVALUATING", "PLANNED", "DROPPED"] },
+    recruitmentType: { type: "string", enum: ["秋招", "实习", "春招", "社招"], description: "可选：招聘轨道（秋招/实习/春招/社招）" },
     mood: { type: "string", enum: ["happy", "ok", "down", "angry", "cry"] },
   }, required: ["type", "label"] } } }, required: ["actions"] } },
 ];
@@ -154,6 +159,7 @@ export async function executeTool(userId: string, call: ToolCall, proposed: Assi
     case "filter_applications": {
       const result = await filterApplicationsTool(userId, {
         filter: text(call.args.filter, 40) || undefined,
+        recruitmentType: text(call.args.recruitmentType, 20) || undefined,
         stage: text(call.args.stage, 40) || undefined,
         city: text(call.args.city, 40) || undefined,
         industry: text(call.args.industry, 40) || undefined,
@@ -162,7 +168,11 @@ export async function executeTool(userId: string, call: ToolCall, proposed: Assi
       return { ...result, label };
     }
     case "get_workspace_overview": {
-      const result = await getWorkspaceOverviewTool(userId, text(call.args.section, 40) || "all");
+      const result = await getWorkspaceOverviewTool(
+        userId,
+        text(call.args.section, 40) || "all",
+        text(call.args.recruitmentType, 20) || undefined
+      );
       return { ...result, label };
     }
     case "search_emails": {
@@ -176,6 +186,7 @@ export async function executeTool(userId: string, call: ToolCall, proposed: Assi
     case "get_funnel_analytics": {
       const result = await getFunnelAnalyticsTool(userId, {
         groupBy: text(call.args.groupBy, 20) || "all",
+        recruitmentType: text(call.args.recruitmentType, 20) || undefined,
       });
       return { ...result, label };
     }
@@ -240,13 +251,20 @@ export async function executeTool(userId: string, call: ToolCall, proposed: Assi
         where: { id: text(call.args.applicationId, 150), userId },
         include: {
           company: { select: { name: true } },
-          position: { select: { id: true, jdText: true, jdUrl: true, location: true, deadline: true } },
+          position: { select: { id: true, jdText: true, jdUrl: true, location: true, deadline: true, recruitmentType: true } },
           stageHistory: { orderBy: { enteredAt: "asc" }, select: { id: true, stage: true, stageLabel: true, enteredAt: true, note: true, nextDeadline: true, nextDeadlineEnd: true, nextHasTime: true, meetingInfo: true, interviewFormat: true, interviewer: true, completedAt: true, followedUpAt: true, terminatedAtStageLabel: true, postmortem: { select: { content: true } } } },
         },
       });
       if (!app) throw new UserFacingError("没找到这条投递（ID 要用快照或 search_records 里的）");
+      const recruitmentType = effectiveRecruitmentType(app.recruitmentType ?? app.position?.recruitmentType, {
+        title: app.title,
+        jdText: app.jdSnapshot ?? app.position?.jdText,
+        url: app.applyUrl ?? app.jdSnapshotUrl ?? app.position?.jdUrl,
+        source: app.source,
+        companyName: app.company.name,
+      });
       const data = {
-        company: app.company.name, title: app.title, stage: STAGE_LABELS[app.currentStage], appliedDate: ymd(app.appliedDate), source: app.source, referrer: app.referrer,
+        company: app.company.name, title: app.title, recruitmentType, stage: STAGE_LABELS[app.currentStage], appliedDate: ymd(app.appliedDate), source: app.source, referrer: app.referrer,
         salary: app.salaryMin || app.salaryMax ? `${app.salaryMin ?? "?"}-${app.salaryMax ?? "?"}K` : null, offerNote: app.offerNote, growthNote: app.growthNote, overtimeNote: app.overtimeNote, commuteMinutes: app.commuteMinutes,
         rounds: orderStageHistory(app.stageHistory, app.appliedDate).map((row) => ({
           进度ID: row.id,

@@ -1,15 +1,18 @@
 import type { Prisma } from "@prisma/client";
 import { cohortLabel } from "@/lib/campus-sheet";
 import type { AtsPlatformId } from "@/lib/ats-platform";
+import { parseTrackFilter, type TrackFilter } from "@/lib/recruitment-track";
 
 /**
  * The 订阅的招聘信息 list's filters, read from the page address so every
- * view can be linked and the back button works: q (search), chip (今日新增 /
- * 近3天 / 7天内截止), kind, industry, platform (ATS 平台 / 仅可一键填表),
- * unadded=1 (仅看未加入候选池), cohort=all (every 届次), closed=1
- * (include past deadlines), fresh=1 (added to the sheet since it was first synced), page.
+ * view can be linked and the back button works: track (全部 / 秋招 / 实习),
+ * q (search), chip (今日新增 / 近3天 / 7天内截止), kind, industry, platform
+ * (ATS 平台 / 仅可一键填表), unadded=1 (仅看未加入候选池), cohort=all
+ * (every 届次), closed=1 (include past deadlines), fresh=1 (added to the sheet
+ * since it was first synced), page.
  */
 export type PostingFilters = {
+  track: TrackFilter;
   q: string;
   chip: "" | "today" | "recent" | "closing";
   kind: string;
@@ -32,11 +35,16 @@ export const KIND_OPTIONS = ["秋招", "秋招提前批", "秋招补录", "春�
 
 const VALID_PLATFORMS = new Set<AtsPlatformId>(["autofill", "feishu", "moka", "beisen", "dayee", "majors", "global"]);
 
-export function readPostingFilters(params: Record<string, string | string[] | undefined>): PostingFilters {
+export function readPostingFilters(
+  params: Record<string, string | string[] | undefined>,
+  defaultTrack: TrackFilter = "all"
+): PostingFilters {
   const one = (key: string) => { const value = params[key]; return (Array.isArray(value) ? value[0] : value ?? "").trim().slice(0, 60); };
   const chip = one("chip");
   const rawPlatform = one("platform") as AtsPlatformId;
+  const rawTrack = one("track");
   return {
+    track: rawTrack ? parseTrackFilter(rawTrack) : defaultTrack,
     q: one("q"),
     chip: chip === "today" || chip === "recent" || chip === "closing" ? chip : "",
     kind: one("kind"),
@@ -97,6 +105,70 @@ export function platformWhere(platform: AtsPlatformId): Prisma.CampusPostingWher
   return or?.length ? { OR: or } : null;
 }
 
+/** Prisma filter separating 秋招 vs 实习 (plus 春招 / 社招) in CampusPosting. */
+export function trackWhere(track: TrackFilter): Prisma.CampusPostingWhereInput | null {
+  if (track === "all") return null;
+  if (track === "intern") {
+    return {
+      OR: [
+        { kind: { contains: "实习" } },
+        { kind: { contains: "intern" } },
+        {
+          AND: [
+            { kind: null },
+            {
+              OR: [
+                { roles: { contains: "实习" } },
+                { roles: { contains: "intern" } },
+                { note: { contains: "暑期实习" } },
+                { note: { contains: "日常实习" } },
+                { applyUrl: { contains: "/intern" } },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  }
+  if (track === "spring") {
+    return {
+      AND: [
+        { OR: [{ kind: { contains: "春招" } }, { kind: { contains: "春季" } }] },
+        { NOT: { kind: { contains: "实习" } } },
+      ],
+    };
+  }
+  if (track === "social") {
+    return {
+      AND: [
+        { kind: { contains: "社招" } },
+        { NOT: { kind: { contains: "实习" } } },
+      ],
+    };
+  }
+  // autumn (秋招 / 校招 / 提前批 / 补录 / 人才计划)
+  return {
+    OR: [
+      {
+        AND: [
+          { kind: { not: null } },
+          { NOT: { kind: { contains: "实习" } } },
+          { NOT: { kind: { contains: "intern" } } },
+          { NOT: { kind: { contains: "社招" } } },
+          { NOT: { kind: { contains: "春招" } } },
+        ],
+      },
+      {
+        AND: [
+          { kind: null },
+          { OR: [{ roles: null }, { AND: [{ NOT: { roles: { contains: "实习" } } }, { NOT: { roles: { contains: "intern" } } }] }] },
+          { OR: [{ applyUrl: null }, { NOT: { applyUrl: { contains: "/intern" } } }] },
+        ],
+      },
+    ],
+  };
+}
+
 /** Everything but the chip: what the chips' counts are taken over. */
 export function baseWhere(userId: string, filters: PostingFilters, graduationYear: number | null, now = new Date()): Prisma.CampusPostingWhereInput {
   const today = startOfDay(now);
@@ -105,6 +177,8 @@ export function baseWhere(userId: string, filters: PostingFilters, graduationYea
   // A row with no 届次 written is usually for everyone graduating this season.
   if (cohort && !filters.allCohorts) and.push({ OR: [{ cohort: null }, { cohort: { contains: cohort } }] });
   if (!filters.withClosed) and.push({ OR: [{ deadline: null }, { deadline: { gte: today } }] });
+  const tw = trackWhere(filters.track);
+  if (tw) and.push(tw);
   if (filters.kind) and.push({ kind: { contains: filters.kind } });
   if (filters.industry) and.push({ industry: { contains: filters.industry } });
   if (filters.hideAdded) and.push({ positionId: null });
@@ -130,6 +204,7 @@ export function chipWhere(chip: PostingFilters["chip"], now = new Date()): Prism
 export function postingsHref(filters: PostingFilters, change: Partial<PostingFilters>): string {
   const next = { ...filters, page: 1, ...change };
   const params = new URLSearchParams({ view: "postings" });
+  if (next.track !== "all") params.set("track", next.track);
   if (next.q) params.set("q", next.q);
   if (next.chip) params.set("chip", next.chip);
   if (next.kind) params.set("kind", next.kind);

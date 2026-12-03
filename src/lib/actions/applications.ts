@@ -15,6 +15,7 @@ import { toActionResult, UserFacingError, type ActionResult } from "@/lib/action
 import { resyncCurrentStage } from "@/lib/application-stage-history";
 import { terminationFields } from "@/lib/termination";
 import { cleanSchedule, sameSchedule, scheduleOf } from "@/lib/stage-schedule";
+import { normalizeRecruitmentType, resolveRecruitmentType, RECRUITMENT_TYPES, type RecruitmentType } from "@/lib/recruitment-track";
 
 export async function createApplication(
   input: z.infer<typeof applicationSchema>
@@ -26,7 +27,15 @@ export async function createApplication(
 
   await db.$transaction(async (tx) => {
     const portals = await tx.applicationPortal.findMany({ where: { companyId }, select: { id: true }, take: 2 });
-    const linked = data.positionId ? await tx.position.findFirst({ where: { id: data.positionId, userId: user.id }, select: { jdText: true, jdUrl: true } }) : null;
+    const linked = data.positionId ? await tx.position.findFirst({ where: { id: data.positionId, userId: user.id }, select: { jdText: true, jdUrl: true, recruitmentType: true } }) : null;
+    const recruitmentType = resolveRecruitmentType({
+      explicit: data.recruitmentType ?? linked?.recruitmentType,
+      title: data.title,
+      jdText: linked?.jdText,
+      url: data.applyUrl ?? linked?.jdUrl,
+      source: data.source,
+      companyName: data.companyName,
+    });
     const application = await tx.application.create({
       data: {
         jdSnapshot: linked?.jdText?.trim() || null,
@@ -36,6 +45,7 @@ export async function createApplication(
         companyId,
         portalId: portals.length === 1 ? portals[0].id : null,
         title: data.title,
+        recruitmentType,
         appliedDate: data.appliedDate,
         referrer: data.referrer,
         source: data.source,
@@ -159,11 +169,16 @@ export async function updateApplication(
   const data = applicationCoreUpdateSchema.parse(input);
   const nextCity = data.city !== undefined ? (data.city?.trim() || null) : undefined;
   const cityChanged = nextCity !== undefined && nextCity !== (application.city ?? null);
+  const nextRecruitmentType =
+    data.recruitmentType !== undefined
+      ? normalizeRecruitmentType(data.recruitmentType)
+      : undefined;
 
   await db.application.update({
     where: { id: applicationId },
     data: {
       appliedDate: data.appliedDate,
+      ...(nextRecruitmentType !== undefined ? { recruitmentType: nextRecruitmentType } : {}),
       referrer: data.referrer || null,
       source: data.source || null,
       resumeVersionId: data.resumeVersionId || null,
@@ -176,6 +191,7 @@ export async function updateApplication(
   revalidatePath(`/applications/${applicationId}`);
   revalidatePath("/applications");
   revalidatePath("/dashboard");
+  revalidatePath("/insights");
 }
 
 export async function updateApplicationOffer(
@@ -309,5 +325,30 @@ export async function reorderApplications(ids: string[]): Promise<ActionResult<n
     await db.$transaction(mine.map((id, index) => db.application.update({ where: { id }, data: { sortOrder: index } })));
     revalidatePath("/applications");
     return null;
+  });
+}
+
+/**
+ * Bulk-reassigns recruitment track (秋招 / 实习 / 春招 / 社招) for selected applications.
+ */
+export async function bulkUpdateRecruitmentType(
+  ids: string[],
+  recruitmentType: RecruitmentType
+): Promise<ActionResult<{ updated: number }>> {
+  return toActionResult(async () => {
+    const user = await requireUser();
+    const parsedIds = z.array(z.string().min(1).max(100)).min(1).max(1000).safeParse(ids);
+    const parsedTrack = z.enum(RECRUITMENT_TYPES).safeParse(recruitmentType);
+    if (!parsedIds.success || !parsedTrack.success) {
+      throw new UserFacingError("参数不对，请刷新后重试");
+    }
+    const result = await db.application.updateMany({
+      where: { userId: user.id, id: { in: [...new Set(parsedIds.data)] } },
+      data: { recruitmentType: parsedTrack.data },
+    });
+    revalidatePath("/applications");
+    revalidatePath("/dashboard");
+    revalidatePath("/insights");
+    return { updated: result.count };
   });
 }

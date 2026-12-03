@@ -1,6 +1,16 @@
+import { Suspense } from "react";
+import Link from "next/link";
 import { TrendingUp } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
+import { readActiveTrack } from "@/lib/recruitment-track-server";
+import {
+  countByTrack,
+  effectiveRecruitmentType,
+  matchesTrackFilter,
+  TRACK_FILTER_LABELS,
+} from "@/lib/recruitment-track";
+import { TrackSwitcher } from "@/components/layout/track-switcher";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { SkillGapCard } from "@/components/insights/skill-gap-card";
@@ -23,15 +33,20 @@ import { MODULE_CLUSTERS, ModuleTabs } from "@/components/layout/module-tabs";
 import { applicationCities, cityGroup, NO_CITY } from "@/lib/application-city";
 import { industryLabel, NO_INDUSTRY } from "@/lib/company-industry";
 
-export default async function InsightsPage() {
-  const user = await requireUser();
+export default async function InsightsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ track?: string | string[] }>;
+}) {
+  const [user, params] = await Promise.all([requireUser(), searchParams]);
+  const activeTrack = await readActiveTrack(params.track);
 
-  const [applications, resumeVersions, skillGaps, resumeComparisonSummary] = await Promise.all([
+  const [allApplicationsRaw, resumeVersions, skillGaps, resumeComparisonSummary] = await Promise.all([
     db.application.findMany({
       where: { userId: user.id },
       include: {
         resumeVersion: { select: { name: true } },
-        position: { select: { track: true, location: true } },
+        position: { select: { track: true, location: true, recruitmentType: true, jdText: true, jdUrl: true } },
         company: { select: { name: true, industry: true, sector: true } },
         stageHistory: { select: { stage: true } },
       },
@@ -49,16 +64,38 @@ export default async function InsightsPage() {
       select: { narrative: true },
     }),
   ]);
+  const allApplications = allApplicationsRaw.map((app) => ({
+    ...app,
+    effectiveTrack: effectiveRecruitmentType(app.recruitmentType ?? app.position?.recruitmentType, {
+      title: app.title,
+      jdText: app.jdSnapshot ?? app.position?.jdText,
+      url: app.applyUrl ?? app.jdSnapshotUrl ?? app.position?.jdUrl,
+      source: app.source,
+      companyName: app.company.name,
+    }),
+  }));
+  const trackCounts = countByTrack(allApplications, (app) => app.effectiveTrack);
+  const applications =
+    activeTrack === "all"
+      ? allApplications
+      : allApplications.filter((app) => matchesTrackFilter(app.effectiveTrack, activeTrack));
+  const trackLabel = activeTrack === "all" ? "" : TRACK_FILTER_LABELS[activeTrack];
+
   const defaultResumeVersionId = resumeVersions.find((r) => r.isDefault)?.id ?? null;
   const skillGapResults = Object.fromEntries(
     skillGaps.map((s) => [s.resumeVersionId, s.result as SkillGapAnalysis])
   );
 
-  const { bySource, byTrack, byIndustry, byCity } = computeConversion(
+  const { bySource, byTrack, byIndustry, byCity, byRecruitmentType } = computeConversion(
     applications.map((app) => {
       const industry = industryLabel(app.company);
       const city = cityGroup(applicationCities({ city: app.city, location: app.position?.location, title: app.title, companyName: app.company.name }));
-      return { ...app, industry: industry === NO_INDUSTRY ? null : industry, city: city === NO_CITY ? null : city };
+      return {
+        ...app,
+        industry: industry === NO_INDUSTRY ? null : industry,
+        city: city === NO_CITY ? null : city,
+        recruitmentType: app.effectiveTrack,
+      };
     })
   );
   const noIndustry = applications.filter((app) => industryLabel(app.company) === NO_INDUSTRY).length;
@@ -89,15 +126,35 @@ export default async function InsightsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHero title="投递转化率" icon={TrendingUp} description="看看哪个渠道、哪版简历、哪个方向更容易拿到面试，好决定精力往哪放" />
+      <PageHero title="投递转化率" icon={TrendingUp} description="分轨查看秋招与实习的漏斗、简历表现、行业/城市转化率，决定精力往哪放" />
       <ModuleTabs items={MODULE_CLUSTERS.applications} activeHref="/insights" />
+
+      {allApplications.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Suspense fallback={null}>
+            <TrackSwitcher value={activeTrack} counts={trackCounts} syncUrl ariaLabel="转化分析招聘轨道切换" />
+          </Suspense>
+          {trackLabel && (
+            <p className="text-xs text-muted-foreground">
+              当前仅统计「<span className="font-medium text-foreground">{trackLabel}</span>」轨道（桑基图、漏斗与简历转化已独立隔离）
+            </p>
+          )}
+        </div>
+      )}
 
       {!hasApplications ? (
         <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed py-16 text-center text-muted-foreground">
           <TrendingUp className="size-8 text-muted-foreground/50" />
           <span className="text-sm">
-            还没有足够的数据。加几条投递记录，这里就会有分析
+            {allApplications.length > 0 && trackLabel
+              ? `「${trackLabel}」轨道暂时还没有投递记录（全部共 ${allApplications.length} 条）`
+              : "还没有足够的数据。加几条投递记录，这里就会有分析"}
           </span>
+          {allApplications.length > 0 && trackLabel && (
+            <Link href="/insights?track=all" className="mt-1 text-xs font-medium text-primary hover:underline">
+              切回全部轨道查看
+            </Link>
+          )}
         </div>
       ) : (
         <>
@@ -106,8 +163,16 @@ export default async function InsightsPage() {
             heatmap={heatmap}
             topCompanies={topCompanies}
             userLabel={user.name ?? ""}
+            trackLabel={trackLabel}
           />
           <FunnelCard levels={levels} total={total} outcomes={outcomes} />
+          {activeTrack === "all" && byRecruitmentType.length >= 2 && (
+            <ConversionCard
+              title="按招聘轨道对比（秋招 vs 实习）"
+              rows={byRecruitmentType}
+              emptyHint="暂无分轨对比数据"
+            />
+          )}
           <ResumeComparisonCard
             rows={resumeComparison}
             initialNarrative={resumeComparisonSummary?.narrative ?? null}

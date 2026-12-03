@@ -27,6 +27,7 @@ import {
   recallValue,
 } from "@/lib/remembered-values";
 import { todayKey } from "@/lib/dates";
+import { RECRUITMENT_TYPES, normalizeRecruitmentType, type RecruitmentType } from "@/lib/recruitment-track";
 
 type ResumeOption = { id: string; name: string };
 
@@ -39,6 +40,7 @@ export function MarkAppliedDialog({
    * prefill, so it's left blank and the user fills in what actually
    * applies to the batch. */
   defaultSource,
+  defaultRecruitmentType,
   resumeVersions,
   defaultResumeVersionId,
   open,
@@ -47,6 +49,7 @@ export function MarkAppliedDialog({
   positionIds: string[];
   positionLabels: string[];
   defaultSource?: string | null;
+  defaultRecruitmentType?: string | null;
   resumeVersions: ResumeOption[];
   defaultResumeVersionId?: string | null;
   open: boolean;
@@ -58,6 +61,9 @@ export function MarkAppliedDialog({
   const [appliedDate, setAppliedDate] = useState(todayKey);
   const [referrer, setReferrer] = useState(() => recallValue(LAST_REFERRER_KEY));
   const [source, setSource] = useState(() => defaultSource || recallValue(LAST_SOURCE_KEY));
+  const [recruitmentType, setRecruitmentType] = useState<string>(
+    () => normalizeRecruitmentType(defaultRecruitmentType) ?? ""
+  );
   const [resumeVersionId, setResumeVersionId] = useState<string>(
     defaultResumeVersionId ?? ""
   );
@@ -71,6 +77,7 @@ export function MarkAppliedDialog({
         referrer: referrer || undefined,
         source: source || undefined,
         resumeVersionId: resumeVersionId || undefined,
+        recruitmentType: (recruitmentType || undefined) as RecruitmentType | undefined,
       });
       rememberValue(LAST_REFERRER_KEY, referrer);
       rememberValue(LAST_SOURCE_KEY, source);
@@ -103,14 +110,33 @@ export function MarkAppliedDialog({
           ))}
         </div>
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-1">
-            <Label className="text-xs text-muted-foreground">投递日期</Label>
-            <Input
-              type="date"
-              value={appliedDate}
-              onChange={(e) => setAppliedDate(e.target.value)}
-              required
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">投递日期</Label>
+              <Input
+                type="date"
+                value={appliedDate}
+                onChange={(e) => setAppliedDate(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">招聘轨道</Label>
+              <Select
+                value={recruitmentType || "__auto__"}
+                onValueChange={(value) => setRecruitmentType(!value || value === "__auto__" ? "" : value)}
+              >
+                <SelectTrigger className="w-full" aria-label="招聘轨道">
+                  <SelectValue>{(value: string) => (value === "__auto__" ? "沿用岗位轨道" : value)}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__auto__">沿用岗位轨道</SelectItem>
+                  {RECRUITMENT_TYPES.map((rt) => (
+                    <SelectItem key={rt} value={rt}>{rt}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">

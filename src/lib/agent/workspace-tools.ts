@@ -8,6 +8,12 @@ import { currentStageRow, isTerminalStage, stepView } from "@/lib/interview-sche
 import { pendingMailRows } from "@/lib/pending-mail";
 import { STAGE_LABELS } from "@/lib/stage-labels";
 import { expandQueryTerms, scoreTextMatch } from "@/lib/agent/semantic-search";
+import {
+  effectiveRecruitmentType,
+  matchesTrackFilter,
+  parseTrackFilter,
+  TRACK_FILTER_LABELS,
+} from "@/lib/recruitment-track";
 import type { ApplicationStage } from "@prisma/client";
 
 const MAX_ROWS = 40;
@@ -18,6 +24,7 @@ function ymd(date: Date | null | undefined) {
 
 export type FilterApplicationsArgs = {
   filter?: string;
+  recruitmentType?: string;
   stage?: string;
   city?: string;
   industry?: string;
@@ -25,16 +32,17 @@ export type FilterApplicationsArgs = {
 };
 
 /**
- * Queries the user's entire application table by filter, stage/interview round,
+ * Queries the user's entire application table by recruitment track, filter, stage/interview round,
  * city (including inferred cities), industry, or company name/alias.
  */
 export async function filterApplicationsTool(userId: string, args: FilterApplicationsArgs) {
   const now = Date.now();
+  const trackFilter = parseTrackFilter(args.recruitmentType);
   const rows = await db.application.findMany({
     where: { userId },
     include: {
       company: { include: { aliases: { select: { alias: true } } } },
-      position: { select: { location: true } },
+      position: { select: { location: true, recruitmentType: true, jdUrl: true } },
       stageHistory: {
         orderBy: { enteredAt: "asc" },
         select: { id: true, stage: true, stageLabel: true, enteredAt: true, nextDeadline: true, nextDeadlineEnd: true, nextHasTime: true, completedAt: true, followedUpAt: true, terminatedAtStageLabel: true },
@@ -48,8 +56,15 @@ export async function filterApplicationsTool(userId: string, args: FilterApplica
     const current = currentStageRow(app, app.stageHistory);
     const step = current && !isTerminalStage(app.currentStage) ? stepView(current, now) : null;
     const interviewReach = furthestInterview(app.currentStage, app.stageHistory);
+    const recruitmentType = effectiveRecruitmentType(app.recruitmentType ?? app.position?.recruitmentType, {
+      title: app.title,
+      url: app.applyUrl ?? app.jdSnapshotUrl ?? app.position?.jdUrl,
+      source: app.source,
+      companyName: app.company.name,
+    });
     return {
       app,
+      recruitmentType,
       cities,
       industry: industryLabel(app.company),
       current,
@@ -67,7 +82,8 @@ export async function filterApplicationsTool(userId: string, args: FilterApplica
   const companyKey = (args.company ?? "").trim().toLowerCase();
 
   const matched = enriched.filter((item) => {
-    const { app, cities, industry, waiting, interviewReach } = item;
+    const { app, recruitmentType, cities, industry, waiting, interviewReach } = item;
+    if (trackFilter !== "all" && !matchesTrackFilter(recruitmentType, trackFilter)) return false;
     if (filterKey === "missing_city") {
       if (cities.length > 0) return false;
     } else if (filterKey === "guessed_city") {
@@ -92,7 +108,7 @@ export async function filterApplicationsTool(userId: string, args: FilterApplica
   });
 
   const shown = matched.slice(0, MAX_ROWS);
-  const lines = shown.map(({ app, cities, industry, current, step, interviewReach, daysSinceUpdate }) => {
+  const lines = shown.map(({ app, recruitmentType, cities, industry, current, step, interviewReach, daysSinceUpdate }) => {
     const cityPart = cities.length ? `${cities.join("、")}${app.citySource === "公司所在地" ? "（推测）" : ""}` : "未标城市";
     const stagePart = `${STAGE_LABELS[app.currentStage]}${app.currentStageLabel ? `（${app.currentStageLabel}）` : ""}`;
     const reachPart = interviewReach && interviewReach !== app.currentStage ? `；曾面到：${STAGE_LABELS[interviewReach]}` : "";
@@ -100,10 +116,11 @@ export async function filterApplicationsTool(userId: string, args: FilterApplica
     const offerPart = app.salaryMin || app.salaryMax || app.offerAnnualTotal
       ? `；薪资：${app.salaryMin || app.salaryMax ? `${app.salaryMin ?? "?"}-${app.salaryMax ?? "?"}K` : ""}${app.offerAnnualTotal ? `（总包${app.offerAnnualTotal}万）` : ""}`
       : "";
-    return `- [投递ID:${app.id}]${current ? `[进度ID:${current.id}]` : ""} ${app.company.name} · ${app.title}；阶段：${stagePart}${reachPart}${stepPart}；城市：${cityPart}；行业：${industry}；投递：${ymd(app.appliedDate)}（${daysSinceUpdate}天未更新）${offerPart}`;
+    return `- [投递ID:${app.id}]${current ? `[进度ID:${current.id}]` : ""}[${recruitmentType}] ${app.company.name} · ${app.title}；阶段：${stagePart}${reachPart}${stepPart}；城市：${cityPart}；行业：${industry}；投递：${ymd(app.appliedDate)}（${daysSinceUpdate}天未更新）${offerPart}`;
   });
 
   const filterDesc = [
+    trackFilter !== "all" ? `${TRACK_FILTER_LABELS[trackFilter]}轨道` : "",
     filterKey !== "all" ? (FILTER_LABELS[filterKey as ApplicationFilter] ?? filterKey) : "",
     stageKey ? STAGE_LABELS[stageKey as ApplicationStage] ?? stageKey : "",
     cityKey ? `城市含「${cityKey}」` : "",
@@ -114,17 +131,18 @@ export async function filterApplicationsTool(userId: string, args: FilterApplica
   return {
     content: `筛选条件（${filterDesc}）共匹配 ${matched.length} 条投递${matched.length > shown.length ? `（显示前 ${shown.length} 条）` : ""}：\n${lines.join("\n") || "（没有匹配的投递记录）"}`,
     summary: `${filterDesc}：找到 ${matched.length} 条投递`,
-    href: "/applications",
+    href: trackFilter !== "all" ? `/applications?track=${trackFilter}` : "/applications",
   };
 }
 
-export async function getWorkspaceOverviewTool(userId: string, section: string) {
+export async function getWorkspaceOverviewTool(userId: string, section: string, recruitmentTypeArg?: string) {
   const kind = (section || "all").trim().toLowerCase();
+  const trackFilter = parseTrackFilter(recruitmentTypeArg);
   const now = Date.now();
   const blocks: string[] = [];
 
   if (kind === "offers" || kind === "all") {
-    const apps = await db.application.findMany({
+    const rawApps = await db.application.findMany({
       where: {
         userId,
         OR: [
@@ -135,10 +153,21 @@ export async function getWorkspaceOverviewTool(userId: string, section: string) 
           { offerNote: { not: null } },
         ],
       },
-      include: { company: true, position: { select: { location: true } } },
+      include: { company: true, position: { select: { location: true, recruitmentType: true, jdUrl: true } } },
       orderBy: [{ currentStageDate: "desc" }, { appliedDate: "desc" }],
     });
-    const lines = apps.map((app) => {
+    const apps = rawApps
+      .map((app) => ({
+        app,
+        rt: effectiveRecruitmentType(app.recruitmentType ?? app.position?.recruitmentType, {
+          title: app.title,
+          url: app.applyUrl ?? app.position?.jdUrl,
+          source: app.source,
+          companyName: app.company.name,
+        }),
+      }))
+      .filter(({ rt }) => matchesTrackFilter(rt, trackFilter));
+    const lines = apps.map(({ app, rt }) => {
       const cities = applicationCities({ city: app.city, location: app.position?.location, title: app.title, companyName: app.company.name });
       const parts = [
         `状态：${STAGE_LABELS[app.currentStage]}`,
@@ -150,9 +179,9 @@ export async function getWorkspaceOverviewTool(userId: string, section: string) 
         app.growthNote ? `成长与团队：${app.growthNote}` : null,
         app.offerNote ? `薪资备注：${app.offerNote}` : null,
       ].filter(Boolean);
-      return `- [投递ID:${app.id}] ${app.company.name} · ${app.title}；${parts.join("；")}`;
+      return `- [投递ID:${app.id}][${rt}] ${app.company.name} · ${app.title}；${parts.join("；")}`;
     });
-    blocks.push(`### Offer 与薪资对比（共 ${apps.length} 条，可用 update_offer 更新薪资/年包/通勤/加班/备注）\n${lines.join("\n") || "（暂无 Offer 或薪资记录）"}`);
+    blocks.push(`### Offer 与薪资对比${trackFilter !== "all" ? `（仅${TRACK_FILTER_LABELS[trackFilter]}）` : ""}（共 ${apps.length} 条，可用 update_offer 更新薪资/年包/通勤/加班/备注）\n${lines.join("\n") || "（暂无 Offer 或薪资记录）"}`);
   }
 
   if (kind === "interviews" || kind === "all") {
@@ -295,20 +324,27 @@ export async function getWorkspaceOverviewTool(userId: string, section: string) 
   }
 
   if (kind === "pool" || kind === "all") {
-    const positions = await db.position.findMany({
+    const rawPositions = await db.position.findMany({
       where: { userId },
       include: {
         company: { select: { name: true } },
         positionMatches: { orderBy: { updatedAt: "desc" }, take: 1, select: { matchScore: true, recommendation: true } },
       },
       orderBy: [{ status: "asc" }, { deadline: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }],
-      take: kind === "pool" ? 40 : 12,
+      take: kind === "pool" ? 60 : 20,
     });
-    const lines = positions.map((p) => {
+    const positions = rawPositions
+      .map((p) => ({
+        p,
+        rt: effectiveRecruitmentType(p.recruitmentType, { title: p.title, url: p.jdUrl, source: p.source, companyName: p.company.name }),
+      }))
+      .filter(({ rt }) => matchesTrackFilter(rt, trackFilter))
+      .slice(0, kind === "pool" ? 40 : 12);
+    const lines = positions.map(({ p, rt }) => {
       const m = p.positionMatches[0];
-      return `- [岗位ID:${p.id}] ${p.company.name} · ${p.title}；状态：${p.status}${p.location ? `；地点：${p.location}` : ""}${p.deadline ? `；截止：${ymd(p.deadline)}` : ""}${m ? `；匹配度：${m.matchScore}（${m.recommendation}）` : ""}`;
+      return `- [岗位ID:${p.id}][${rt}] ${p.company.name} · ${p.title}；状态：${p.status}${p.location ? `；地点：${p.location}` : ""}${p.deadline ? `；截止：${ymd(p.deadline)}` : ""}${m ? `；匹配度：${m.matchScore}（${m.recommendation}）` : ""}`;
     });
-    blocks.push(`### 候选岗位池（展示 ${lines.length} 条，可用 get_position 看 JD、prepare_application 做投递准备）\n${lines.join("\n") || "（暂无候选岗位）"}`);
+    blocks.push(`### 候选岗位池${trackFilter !== "all" ? `（仅${TRACK_FILTER_LABELS[trackFilter]}）` : ""}（展示 ${lines.length} 条，可用 get_position 看 JD、prepare_application 做投递准备）\n${lines.join("\n") || "（暂无候选岗位）"}`);
   }
 
   if (kind === "materials" || kind === "all") {
@@ -513,22 +549,38 @@ function pct(part: number, total: number): string {
  */
 export async function getFunnelAnalyticsTool(
   userId: string,
-  args: { groupBy?: string }
+  args: { groupBy?: string; recruitmentType?: string }
 ) {
   const groupBy = (args.groupBy ?? "all").trim().toLowerCase();
+  const trackFilter = parseTrackFilter(args.recruitmentType);
   const now = Date.now();
-  const rows = await db.application.findMany({
+  const rawRows = await db.application.findMany({
     where: { userId },
     include: {
       company: { select: { name: true, industry: true, sector: true } },
-      position: { select: { location: true } },
+      position: { select: { location: true, recruitmentType: true, jdUrl: true } },
       resumeVersion: { select: { id: true, name: true } },
       stageHistory: { select: { stage: true, enteredAt: true } },
     },
   });
 
-  if (!rows.length) {
-    return { content: "目前还没有投递记录，无法计算求职漏斗。", summary: "暂无投递数据" };
+  const rowsWithTrack = rawRows.map((app) => ({
+    app,
+    rt: effectiveRecruitmentType(app.recruitmentType ?? app.position?.recruitmentType, {
+      title: app.title,
+      url: app.applyUrl ?? app.jdSnapshotUrl ?? app.position?.jdUrl,
+      source: app.source,
+      companyName: app.company.name,
+    }),
+  }));
+  const scopedRows =
+    trackFilter === "all"
+      ? rowsWithTrack
+      : rowsWithTrack.filter(({ rt }) => matchesTrackFilter(rt, trackFilter));
+
+  if (!scopedRows.length) {
+    const scopeName = trackFilter === "all" ? "" : `「${TRACK_FILTER_LABELS[trackFilter]}」轨道`;
+    return { content: `目前${scopeName}还没有投递记录，无法计算求职漏斗。`, summary: "暂无投递数据" };
   }
 
   type Bucket = {
@@ -558,7 +610,8 @@ export async function getFunnelAnalyticsTool(
     advanceCount: 0,
   });
 
-  const overall = makeBucket("总体");
+  const overall = makeBucket(trackFilter === "all" ? "总体" : `${TRACK_FILTER_LABELS[trackFilter]}轨道`);
+  const byTrack = new Map<string, Bucket>();
   const byIndustry = new Map<string, Bucket>();
   const byCity = new Map<string, Bucket>();
   const byResume = new Map<string, Bucket>();
@@ -578,7 +631,7 @@ export async function getFunnelAnalyticsTool(
     }
   };
 
-  for (const app of rows) {
+  for (const { app, rt } of scopedRows) {
     const stages = [app.currentStage, ...app.stageHistory.map((s) => s.stage)];
     const maxRank = Math.max(...stages.map((s) => STAGE_RANK[s] ?? 1));
     const offer = stages.includes("OFFER") || stages.includes("ACCEPTED") || stages.includes("DECLINED");
@@ -598,6 +651,10 @@ export async function getFunnelAnalyticsTool(
       advanceDays,
     };
     record(overall, flags);
+
+    let tB = byTrack.get(rt);
+    if (!tB) { tB = makeBucket(rt); byTrack.set(rt, tB); }
+    record(tB, flags);
 
     const ind = industryLabel(app.company) || "未分类行业";
     let indB = byIndustry.get(ind);
@@ -624,7 +681,7 @@ export async function getFunnelAnalyticsTool(
 
   const sections: string[] = [];
   sections.push(
-    `### 总体求职漏斗（精确统计，共 ${overall.total} 条投递）\n` +
+    `### ${overall.name}求职漏斗（精确统计，共 ${overall.total} 条投递）\n` +
     `- 投递总数：${overall.total} | 进行中：${overall.active}（停滞≥14天：${overall.stale14}）| 淘汰/撤回：${overall.rejected}\n` +
     `- 到达笔试/测评及以上：${overall.examPlus}（${pct(overall.examPlus, overall.total)}）\n` +
     `- 到达面试（含 AI/群面/一面及以上）：${overall.interview1Plus}（总进面率 ${pct(overall.interview1Plus, overall.total)}）\n` +
@@ -638,13 +695,16 @@ export async function getFunnelAnalyticsTool(
     sections.push(`### ${title}\n${sorted.map(formatBucket).join("\n")}`);
   };
 
+  if (trackFilter === "all" && (groupBy === "all" || groupBy === "track" || byTrack.size > 1)) {
+    renderGroup("按招聘轨道对比（秋招 vs 实习，请分开分析勿混算）", byTrack, 6);
+  }
   if (groupBy === "all" || groupBy === "resume") renderGroup("按简历版本对比（看哪版简历进面率高）", byResume, 10);
   if (groupBy === "all" || groupBy === "industry") renderGroup("按行业对比", byIndustry, 10);
   if (groupBy === "all" || groupBy === "city") renderGroup("按城市对比", byCity, 10);
 
   return {
     content: sections.join("\n\n"),
-    summary: `漏斗统计：共 ${overall.total} 投，进面 ${overall.interview1Plus}（${pct(overall.interview1Plus, overall.total)}），Offer ${overall.offer}`,
-    href: "/applications",
+    summary: `${overall.name}漏斗：共 ${overall.total} 投，进面 ${overall.interview1Plus}（${pct(overall.interview1Plus, overall.total)}），Offer ${overall.offer}`,
+    href: trackFilter !== "all" ? `/insights?track=${trackFilter}` : "/insights",
   };
 }

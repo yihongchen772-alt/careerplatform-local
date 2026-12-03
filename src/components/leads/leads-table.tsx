@@ -17,11 +17,14 @@ import {
 import { ConfirmDeleteButton } from "@/components/ui/confirm-delete-button";
 import { promoteLeads, deleteLeads, rankStoredLeads } from "@/lib/actions/import-positions";
 import { daysUntil } from "@/lib/reminders";
+import { RecruitmentTypeBadge, TrackSwitcher, useActiveTrack } from "@/components/layout/track-switcher";
+import { countByTrack, matchesTrackFilter, type RecruitmentType, type TrackFilter } from "@/lib/recruitment-track";
 
 export type Lead = {
   id: string;
   companyName: string;
   title: string;
+  recruitmentType?: RecruitmentType;
   track: string | null;
   department: string | null;
   location: string | null;
@@ -44,11 +47,14 @@ export function LeadsTable({
   leads,
   resumeVersions,
   defaultResumeVersionId,
+  initialTrack = "all",
 }: {
   leads: Lead[];
   resumeVersions: { id: string; name: string }[];
   defaultResumeVersionId: string | null;
+  initialTrack?: TrackFilter;
 }) {
+  const [recruitmentTrack, setRecruitmentTrack] = useActiveTrack(initialTrack);
   const [q, setQ] = useState("");
   const [city, setCity] = useState(ALL);
   const [track, setTrack] = useState(ALL);
@@ -58,6 +64,11 @@ export function LeadsTable({
   const [busy, setBusy] = useState(false);
 
   const resumeId = defaultResumeVersionId ?? resumeVersions[0]?.id ?? null;
+
+  const trackCounts = useMemo(
+    () => countByTrack(leads, (l) => l.recruitmentType ?? "秋招"),
+    [leads]
+  );
 
   const cities = useMemo(
     () => [...new Set(leads.map((l) => l.location).filter(Boolean))].sort() as string[],
@@ -72,6 +83,7 @@ export function LeadsTable({
     const needle = q.trim().toLowerCase();
     const filtered = leads.filter((l) => {
       if (hidePromoted && l.promoted) return false;
+      if (!matchesTrackFilter(l.recruitmentType ?? "秋招", recruitmentTrack)) return false;
       if (city !== ALL && l.location !== city) return false;
       if (track !== ALL && l.track !== track) return false;
       if (!needle) return true;
@@ -90,7 +102,7 @@ export function LeadsTable({
       }
       return 0;
     });
-  }, [leads, q, city, track, hidePromoted, sort]);
+  }, [leads, recruitmentTrack, q, city, track, hidePromoted, sort]);
 
   const selectedVisible = visible.filter((l) => selected.has(l.id));
 
@@ -123,6 +135,17 @@ export function LeadsTable({
 
   return (
     <div className="space-y-4">
+      {leads.length > 0 && (
+        <TrackSwitcher
+          value={recruitmentTrack}
+          onChange={(next) => {
+            setRecruitmentTrack(next);
+            setSelected(new Set());
+          }}
+          counts={trackCounts}
+          ariaLabel="信息库线索招聘轨道筛选"
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Input
           value={q}
@@ -251,6 +274,7 @@ export function LeadsTable({
                     <span className="font-medium">
                       {l.companyName} · {l.title}
                     </span>
+                    {l.recruitmentType && <RecruitmentTypeBadge type={l.recruitmentType} />}
                     {l.fitScore != null && (
                       <Badge
                         variant={

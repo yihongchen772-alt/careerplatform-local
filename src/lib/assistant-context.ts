@@ -6,6 +6,13 @@ import { loadUpcomingSchedule } from "@/lib/schedule-loader";
 import { SCHEDULE_KIND_LABELS, currentStageRow, extractMeetingUrl, isTerminalStage, relativeText, stepView, whenText } from "@/lib/interview-schedule";
 import { applicationCities } from "@/lib/application-city";
 import { furthestInterview, interviewBreakdown } from "@/lib/application-filters";
+import {
+  effectiveRecruitmentType,
+  matchesTrackFilter,
+  TRACK_FILTER_LABELS,
+  type RecruitmentType,
+  type TrackFilter,
+} from "@/lib/recruitment-track";
 
 // What 小欧 knows about the user's search at the start of every turn: a
 // bounded snapshot of the pool, 投递, schedule, leads, to-dos and contacts,
@@ -34,7 +41,11 @@ function ymd(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export async function buildSnapshot(userId: string): Promise<string> {
+export async function buildSnapshot(
+  userId: string,
+  options?: { activeTrack?: TrackFilter }
+): Promise<string> {
+  const activeTrack: TrackFilter = options?.activeTrack ?? "all";
   const now = new Date();
   const [
     profile,
@@ -66,9 +77,12 @@ export async function buildSnapshot(userId: string): Promise<string> {
         select: {
           id: true,
           title: true,
+          recruitmentType: true,
           track: true,
           status: true,
           deadline: true,
+          jdUrl: true,
+          source: true,
           company: { select: { name: true } },
         },
         orderBy: { createdAt: "desc" },
@@ -77,7 +91,7 @@ export async function buildSnapshot(userId: string): Promise<string> {
         where: { userId },
         include: {
           company: true,
-          position: { select: { location: true } },
+          position: { select: { location: true, recruitmentType: true, jdUrl: true } },
           stageHistory: {
             orderBy: { enteredAt: "desc" },
             take: 12,
@@ -171,12 +185,54 @@ export async function buildSnapshot(userId: string): Promise<string> {
   // (still carrying real IDs, since actions need to reference a specific
   // record without an extra round trip) — search_records is how the model
   // reaches anything outside the highlights.
+  const positionTrackOf = (p: (typeof positions)[number]): RecruitmentType =>
+    effectiveRecruitmentType(p.recruitmentType, { title: p.title, url: p.jdUrl, source: p.source, companyName: p.company.name });
+  const applicationTrackOf = (a: (typeof applications)[number]): RecruitmentType =>
+    effectiveRecruitmentType(a.recruitmentType ?? a.position?.recruitmentType, {
+      title: a.title,
+      url: a.applyUrl ?? a.jdSnapshotUrl ?? a.position?.jdUrl,
+      source: a.source,
+      companyName: a.company.name,
+    });
+
+  // Track breakdown overview so XiaoOu never conflates 秋招 and 实习 metrics.
+  const trackBuckets = new Map<RecruitmentType, { total: number; active: number; interviewed: number; offers: number }>();
+  for (const a of applications) {
+    const t = applicationTrackOf(a);
+    const b = trackBuckets.get(t) ?? { total: 0, active: 0, interviewed: 0, offers: 0 };
+    b.total += 1;
+    if (!isTerminalStage(a.currentStage)) b.active += 1;
+    if (furthestInterview(a.currentStage, a.stageHistory)) b.interviewed += 1;
+    if (["OFFER", "ACCEPTED", "DECLINED"].includes(a.currentStage)) b.offers += 1;
+    trackBuckets.set(t, b);
+  }
+  const trackSummaryParts = (["秋招", "实习", "春招", "社招"] as const)
+    .filter((k) => trackBuckets.has(k))
+    .map((k) => {
+      const b = trackBuckets.get(k)!;
+      return `${k} ${b.total} 条（进行中 ${b.active}，进面 ${b.interviewed}，Offer ${b.offers}）`;
+    });
+  if (activeTrack !== "all" || trackSummaryParts.length > 0) {
+    const scopeHint =
+      activeTrack !== "all"
+        ? `当前工作台选中的招聘轨道：${TRACK_FILTER_LABELS[activeTrack]}（优先聚焦「${TRACK_FILTER_LABELS[activeTrack]}」轨道数据与建议，调用 filter_applications / get_funnel_analytics 时可带 recruitmentType="${TRACK_FILTER_LABELS[activeTrack]}"）`
+        : "当前工作台选中的招聘轨道：全部（同时展示秋招与实习，分析与统计时请务必按轨道分开口径，不要混算）";
+    sections.push(
+      `招聘轨道概览：\n- ${scopeHint}\n- 投递分轨统计：${trackSummaryParts.join(" ｜ ") || "暂无投递"}`
+    );
+  }
+
   const positionMatchByPositionId = new Map(positionMatches.map((m) => [m.positionId, m]));
   const positionStatusCounts = new Map<string, number>();
   for (const p of positions) positionStatusCounts.set(p.status, (positionStatusCounts.get(p.status) ?? 0) + 1);
   const highlightedPositions = positions
     .filter((p) => p.status !== "APPLIED")
     .sort((a, b) => {
+      if (activeTrack !== "all") {
+        const aMatch = matchesTrackFilter(positionTrackOf(a), activeTrack) ? 1 : 0;
+        const bMatch = matchesTrackFilter(positionTrackOf(b), activeTrack) ? 1 : 0;
+        if (aMatch !== bMatch) return bMatch - aMatch;
+      }
       const am = positionMatchByPositionId.get(a.id)?.matchScore ?? -1;
       const bm = positionMatchByPositionId.get(b.id)?.matchScore ?? -1;
       if (am !== bm) return bm - am;
@@ -194,13 +250,14 @@ export async function buildSnapshot(userId: string): Promise<string> {
           highlightedPositions
             .map((p) => {
               const match = positionMatchByPositionId.get(p.id);
+              const rt = positionTrackOf(p);
               const parts = [
                 p.track ? `方向：${p.track}` : null,
                 p.deadline ? `截止：${ymd(p.deadline)}` : null,
                 match ? `AI 匹配度：${match.matchScore}（${match.recommendation}）` : "（还没跑过 AI 匹配）",
                 `状态：${p.status}`,
               ].filter(Boolean);
-              return `- [岗位ID:${p.id}] ${p.company.name} · ${p.title}；${parts.join("；")}`;
+              return `- [岗位ID:${p.id}][${rt}] ${p.company.name} · ${p.title}；${parts.join("；")}`;
             })
             .join("\n"))
   );
@@ -220,6 +277,11 @@ export async function buildSnapshot(userId: string): Promise<string> {
   const highlightedApplications = applications
     .slice()
     .sort((a, b) => {
+      if (activeTrack !== "all") {
+        const aMatch = matchesTrackFilter(applicationTrackOf(a), activeTrack) ? 1 : 0;
+        const bMatch = matchesTrackFilter(applicationTrackOf(b), activeTrack) ? 1 : 0;
+        if (aMatch !== bMatch) return bMatch - aMatch;
+      }
       const ad = nextDeadlineByApplicationId.get(a.id)?.getTime() ?? Infinity;
       const bd = nextDeadlineByApplicationId.get(b.id)?.getTime() ?? Infinity;
       if (ad !== bd) return ad - bd;
@@ -236,6 +298,7 @@ export async function buildSnapshot(userId: string): Promise<string> {
             .map((a) => {
               const nextDeadline = nextDeadlineByApplicationId.get(a.id);
               const cities = applicationCities({ city: a.city, location: a.position?.location, title: a.title, companyName: a.company.name });
+              const rt = applicationTrackOf(a);
               const parts = [
                 `阶段：${STAGE_LABELS[a.currentStage]}`,
                 cities.length ? `城市：${cities.join("、")}${a.citySource === "公司所在地" ? "（推测）" : ""}` : "未标城市",
@@ -243,7 +306,7 @@ export async function buildSnapshot(userId: string): Promise<string> {
                 `投递日期：${ymd(a.appliedDate)}`,
                 nextDeadline ? `下一步：${ymd(nextDeadline)}` : null,
               ].filter(Boolean);
-              return `- [投递ID:${a.id}] ${a.company.name} · ${a.title}；${parts.join("；")}`;
+              return `- [投递ID:${a.id}][${rt}] ${a.company.name} · ${a.title}；${parts.join("；")}`;
             })
             .join("\n"))
   );
@@ -381,13 +444,13 @@ function formatScheduleSection(
 /** How each proposed change is filled in; the model reads this before proposing. */
 export const ACTION_GUIDE = `当用户说的话意味着数据该被记下来或改动时，用 propose_actions 提出建议，用户点一下才会执行。绝不要凭空替他决定——只有他确实表达了这个意思才提。可用的 type：
 - add_task：加一条待办。title 填事情，date 填截止日（YYYY-MM-DD），note 可选。如果用户说的是一个时间窗口（比如"笔试 8月26到30号之间随时可以做"），date 填窗口开始，dateEnd 填窗口结束
-- log_application：记一条新投递。companyName + title 必填，date 填投递日期（没说就用今天）
-- add_position：往候选岗位池里加一个还没投的岗位。companyName + title 必填，date 填截止日期，note 可写方向/地点，url 填岗位链接（find_jobs 找到的岗位一定带上）
+- log_application：记一条新投递。companyName + title 必填，date 填投递日期（没说就用今天），recruitmentType 可填 秋招 / 实习 / 春招 / 社招（留空自动识别）
+- add_position：往候选岗位池里加一个还没投的岗位。companyName + title 必填，date 填截止日期，recruitmentType 可填 秋招 / 实习 / 春招 / 社招，note 可写方向/地点，url 填岗位链接（find_jobs 找到的岗位一定带上）
 - update_stage：更新某条投递的阶段。targetId 填上面的[投递ID]，stage 从这些里选：${applicationStageValues.join(" / ")}，date 填下一步的时间（比如面试时间），note 可选。同样，如果下一步是笔试/测评这种给一段窗口而不是单一时间点的，date 填窗口开始，dateEnd 填窗口结束
 - promote_lead：把秋招信息库里的一条线索提进候选岗位池。targetId 填上面的[线索ID]
 - add_contact：记一个 HR / 内推人 / 面试官。contactName 填这个人的名字（必填），title 填角色（HR/内推人/面试官等），companyName 可选，note 填联系方式（微信/邮箱/电话）或其他备注，date 填下次该跟进的日期（用户说"过几天再联系他"这类才填，没提就不填）
 - mark_position_applied：把候选岗位池里的一个岗位标记为已投递。targetId 填上面"候选岗位池"里对上的 [岗位ID]，date 填投递日期（没说就用今天），note 填渠道（官网/内推/猎头...），contactName 填内推人（没有就不填）。**用户提到的公司+岗位如果能在候选岗位池里对上号，一定用这个而不是 log_application**——这样投递记录和候选池会正确关联、候选池状态也会同步更新；对不上号（候选池里没有这个岗位）才用 log_application 单独记一条
-- update_application：修改一条已有投递记录的日期/渠道/内推人/城市。targetId 填上面"投递记录"里对上的 [投递ID]，date/note（渠道）/contactName（内推人）/city 里用户提到哪个改哪个，没提到的字段留空——**留空的字段调用时会自动保留原值，不会被清空**
+- update_application：修改一条已有投递记录的日期/渠道/内推人/城市/招聘轨道。targetId 填上面"投递记录"里对上的 [投递ID]，date/note（渠道）/contactName（内推人）/city/recruitmentType（秋招/实习/春招/社招）里用户提到哪个改哪个，没提到的字段留空——**留空的字段调用时会自动保留原值，不会被清空**
 - delete_position：把候选岗位池里一个不打算投的岗位删掉。targetId 填 [岗位ID]，仅当用户明确说"不投了""删了"这类才提
 - withdraw_application：删掉一条投递记录，仅用于记错了且明确要求删除。主动撤回必须使用 update_stage 的 WITHDRAWN；岗位取消使用 CANCELLED；企业淘汰使用 REJECTED。targetId 填 [投递ID]，仅当用户明确说要删/记错了才提，不要因为用户说"这家跪了""被拒了"就提删除——被拒也是投递记录的一部分，应该用 update_stage 改成 REJECTED，不是删掉
 - complete_task：把一条自建待办标记完成。targetId 填上面"自建待办"里对上的 [待办ID]

@@ -16,6 +16,8 @@ import { ListPositionKeeper } from "@/components/leads/list-position-keeper";
 import { Suspense } from "react";
 import { readPostingFilters } from "@/lib/campus-postings-query";
 import { parseApplicationProfile } from "@/lib/application-profile";
+import { readActiveTrack } from "@/lib/recruitment-track-server";
+import { effectiveRecruitmentType, resolveRecruitmentType } from "@/lib/recruitment-track";
 
 // How far back a radar event is still worth surfacing here — this page is
 // for "what's worth looking at right now", not a permanent radar log (that
@@ -23,8 +25,8 @@ import { parseApplicationProfile } from "@/lib/application-profile";
 const RADAR_EVENT_WINDOW_DAYS = 14;
 
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const user = await requireUser();
-  const params = await searchParams;
+  const [user, params] = await Promise.all([requireUser(), searchParams]);
+  const activeTrack = await readActiveTrack(params.track);
   const [sources, ownLeads, batchResumes, profileRow] = await Promise.all([
     db.postingSource.count({ where: { userId: user.id } }),
     db.jobLead.count({ where: { userId: user.id } }),
@@ -74,6 +76,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <DiscoverJobsPanel
               defaultTrack={user.targetTrack ?? ""}
               defaultCities={user.preferredCities ?? ""}
+              initialTrack={activeTrack}
               resumeVersions={batchResumes}
               profileVariants={profileVariants}
             />
@@ -89,7 +92,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         <ModuleTabs items={MODULE_CLUSTERS.jobs} activeHref="/leads" />
         {tabs}
         <Suspense><ListPositionKeeper /></Suspense>
-        <Card><CardContent className="pt-6"><PostingsPanel userId={user.id} filters={readPostingFilters(params)} profileVariants={profileVariants} /></CardContent></Card>
+        <Card><CardContent className="pt-6"><PostingsPanel userId={user.id} filters={readPostingFilters(params, activeTrack)} profileVariants={profileVariants} /></CardContent></Card>
       </div>
     );
   }
@@ -142,12 +145,14 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       {tabs}
 
       <RadarEventsCard
+        initialTrack={activeTrack}
         events={radarEvents.map((e) => ({
           id: e.id,
           companyId: e.companyId,
           companyName: e.company.name,
           careerUrl: e.company.careerUrl,
           title: e.title,
+          recruitmentType: resolveRecruitmentType({ title: e.title, jdText: e.detail, url: e.company.careerUrl, companyName: e.company.name }),
           type: e.type,
           detail: e.detail,
           createdAt: e.createdAt.toISOString(),
@@ -158,10 +163,18 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       <Card>
         <CardContent className="pt-6">
           <LeadsTable
+            initialTrack={activeTrack}
             leads={leads.map((l) => ({
               id: l.id,
               companyName: l.companyName,
               title: l.title,
+              recruitmentType: effectiveRecruitmentType(l.recruitmentType, {
+                title: l.title,
+                jdText: l.note,
+                url: l.jdUrl,
+                source: [l.source, l.batch].filter(Boolean).join(" "),
+                companyName: l.companyName,
+              }),
               track: l.track,
               department: l.department,
               location: l.location,

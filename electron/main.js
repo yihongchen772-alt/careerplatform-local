@@ -8,6 +8,7 @@ const { setupUpdater } = require("./updater");
 const { createApplicationSyncSchedule } = require("./application-sync-schedule");
 const { startRenderBridge } = require("./render-bridge");
 const { hasPendingMigrations } = require("./migration-guard.cjs");
+const { ensureRecruitmentTrackSchema } = require("./recruitment-track-migrate.cjs");
 const { upcomingMenuItems, trayTooltip, profileSwitchMenuItems } = require("./tray-menu");
 const {
   DEFAULT_PROFILE_ID,
@@ -289,6 +290,11 @@ async function startNextServer() {
   }
   if (migrationsPending) {
     await runPrismaMigrate(appRoot, env);
+  }
+  try {
+    ensureRecruitmentTrackSchema(dbPath);
+  } catch (err) {
+    console.error("[migrate] recruitment track safety backfill warning:", err && err.message ? err.message : err);
   }
   if (previousVersion !== app.getVersion()) fs.writeFileSync(marker, app.getVersion());
 

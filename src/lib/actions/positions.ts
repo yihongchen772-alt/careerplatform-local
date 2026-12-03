@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/session";
 import { positionSchema } from "@/lib/validation";
 import { computeInterestScore } from "@/lib/scoring";
 import { resolveCompanyId } from "@/lib/company-resolver";
+import { resolveRecruitmentType, type LegacyRecruitmentType } from "@/lib/recruitment-track";
 import { z } from "zod";
 
 export async function createPosition(input: z.infer<typeof positionSchema>, captureKey?: string, opts: { rejectedCompanyName?: string } = {}) {
@@ -29,7 +30,15 @@ export async function createPosition(input: z.infer<typeof positionSchema>, capt
       captureKey,
       companyId,
       title: data.title,
-      recruitmentType: data.recruitmentType,
+      recruitmentType:
+        data.recruitmentType ??
+        resolveRecruitmentType({
+          title: data.title,
+          jdText: data.jdText,
+          url: data.jdUrl,
+          source: data.source,
+          companyName: data.companyName,
+        }),
       track: data.track,
       department: data.department,
       location: data.location,
@@ -117,7 +126,7 @@ export async function deletePosition(id: string) {
 
 export async function markPositionApplied(
   id: string,
-  input: { appliedDate: Date; referrer?: string; resumeVersionId?: string; applyUrl?: string | null }
+  input: { appliedDate: Date; referrer?: string; resumeVersionId?: string; applyUrl?: string | null; recruitmentType?: LegacyRecruitmentType | null }
 ) {
   const user = await requireUser();
   const position = await db.position.findFirst({
@@ -126,6 +135,14 @@ export async function markPositionApplied(
   });
   if (!position) throw new Error("未找到该岗位");
   const applyUrl = input.applyUrl && /^https?:\/\//i.test(input.applyUrl) ? input.applyUrl.slice(0, 2000) : null;
+  const recruitmentType = resolveRecruitmentType({
+    explicit: input.recruitmentType ?? position.recruitmentType,
+    title: position.title,
+    jdText: position.jdText,
+    url: applyUrl ?? position.jdUrl,
+    source: position.source,
+    companyName: position.company.name,
+  });
 
   await db.$transaction(async (tx) => {
     // Same rule as createApplication: a company with exactly one 进度页 gets
@@ -141,6 +158,7 @@ export async function markPositionApplied(
         portalId: portals.length === 1 ? portals[0].id : null,
         applyUrl,
         title: position.title,
+        recruitmentType,
         appliedDate: input.appliedDate,
         referrer: input.referrer,
         source: position.source,
@@ -174,7 +192,7 @@ export async function markPositionApplied(
 
 export async function markPositionsApplied(
   ids: string[],
-  input: { appliedDate: Date; referrer?: string; source?: string; resumeVersionId?: string }
+  input: { appliedDate: Date; referrer?: string; source?: string; resumeVersionId?: string; recruitmentType?: LegacyRecruitmentType | null }
 ) {
   const user = await requireUser();
   const positions = await db.position.findMany({
@@ -183,6 +201,13 @@ export async function markPositionsApplied(
 
   await db.$transaction(async (tx) => {
     for (const position of positions) {
+      const recruitmentType = resolveRecruitmentType({
+        explicit: input.recruitmentType ?? position.recruitmentType,
+        title: position.title,
+        jdText: position.jdText,
+        url: position.jdUrl,
+        source: input.source ?? position.source,
+      });
       const application = await tx.application.create({
         data: {
           userId: user.id,
@@ -191,6 +216,7 @@ export async function markPositionsApplied(
           jdSnapshotUrl: position.jdText?.trim() ? position.jdUrl : null,
           companyId: position.companyId,
           title: position.title,
+          recruitmentType,
           appliedDate: input.appliedDate,
           referrer: input.referrer,
           // Explicit input wins — the position's own 渠道 (set back when it

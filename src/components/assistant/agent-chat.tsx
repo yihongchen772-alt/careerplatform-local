@@ -21,6 +21,7 @@ import { MarkdownText } from "./markdown-text";
 import { cn } from "@/lib/utils";
 import { copyText } from "@/lib/copy-text";
 import { launchBatchApply } from "@/lib/batch-apply";
+import { readStoredTrack } from "@/components/layout/track-switcher";
 
 export type ChatImageAttachment = {
   dataUrl: string;
@@ -225,6 +226,7 @@ async function streamTurn(
   signal: AbortSignal,
   onEvent: (event: { type: string; step?: AgentStep; text?: string; mode?: string; thinking?: string }) => void
 ): Promise<TurnResult> {
+  const activeTrack = readStoredTrack();
   const response = await fetch("/api/agent", {
     method: "POST",
     signal,
@@ -234,6 +236,7 @@ async function streamTurn(
       history,
       mode,
       thinking,
+      activeTrack,
       ...(images?.length ? { images } : {}),
       ...(page ? { page } : {}),
       ...(routeContext ? { routeContext } : {}),

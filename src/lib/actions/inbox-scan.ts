@@ -24,6 +24,7 @@ import { completeMailDraft, extractMailAccessCode, extractMailActionItem, mailIs
 import { resolveMailApplication, type MatchableApplication } from "@/lib/mail-application-match";
 import { localStamp, mailBeforeStage } from "@/lib/dates";
 import { rescueMail } from "@/lib/mail-rescue";
+import { effectiveRecruitmentType, resolveRecruitmentType } from "@/lib/recruitment-track";
 
 const TERMINAL_STAGES: ApplicationStage[] = ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"];
 // What an email can tell us. Offers and rejections included; accepting,
@@ -127,10 +128,10 @@ ${listing}
 - newApplication：只有当这封邮件是公司确认「用户已投递成功 / 简历已收到 / 申请已提交」的通知时填写 {company, title}（company 公司名，title 邮件里写的岗位名称原样，没写岗位就空字符串）${applications.length ? "，且它不属于下面列出的任何一条投递" : ""}；职位推荐、宣讲会、招聘广告、提醒去投递、测评/面试/结果通知一律填 null。` : ""}${applications.length ? `
 
 用户正在进行的投递（applicationId 填前面的编号，例如 A3）：
-${applications.map((a, i) => `- A${i + 1}：${a.companyName} · ${a.title}（当前：${STAGE_LABELS[a.currentStage]}）`).join("\n")}
+${applications.map((a, i) => `- A${i + 1}：[${a.recruitmentType || "秋招"}] ${a.companyName} · ${a.title}（当前：${STAGE_LABELS[a.currentStage]}）`).join("\n")}
 
 另外返回：
-- applicationId：只有邮件明确来自上面某条投递的公司、且岗位对得上时才填写编号；该公司只有一条投递而邮件没写岗位时也可以填。邮件写的岗位和这条投递明显不是同一类岗位（比如邮件是软件测试工程师，投递是算法工程师）、公司对不上、同公司多条分不清时填 null，不要硬凑。
+- applicationId：只有邮件明确来自上面某条投递的公司、且岗位与招聘轨道（秋招 vs 实习）都对得上时才填写编号；该公司只有一条投递且轨道不冲突而邮件没写岗位时也可以填。如果同一家公司既有秋招又有实习，务必根据邮件中的「实习/暑期实习/日常实习」vs「秋招/校招/应届」区分，绝不把实习邮件配到秋招投递上，也不要把秋招邮件配到实习投递上。岗位明显不是同一类、公司对不上、同公司多条分不清时填 null，不要硬凑。
 - stage：这封邮件说明的当前进度，只能是 ${AUTO_STAGES.join("、")} 之一。测评 → ASSESSMENT；笔试/机试/OA → OA；AI 面试/AI 视频面试/机器人面试（录视频作答、机器评分） → AI_INTERVIEW；一面/初面/群面/业务面 → INTERVIEW_1；二面/复试 → INTERVIEW_2；三面/终面 → INTERVIEW_3；HR 面 → HR_INTERVIEW；Offer/录用意向/待签约 → OFFER；明确写了未通过/未录用/不合适/很遗憾 → REJECTED；明确说明岗位取消/招聘终止 → CANCELLED；简历筛选中 → SCREENING。投递成功确认、宣讲会、推广、只是提醒登录等不代表进度变化的填 null。
 - stageLabel：邮件里原样的阶段说法（例如"技术一面""综合测评""终面"），没有就填 null。` : ""}`;
 
@@ -214,7 +215,7 @@ async function runScan(
   // Single query for all applications (active + closed); derive activeApplications in memory.
   const allAppsRaw = await db.application.findMany({
     where: { userId },
-    select: { id: true, title: true, currentStage: true, currentStageDate: true, company: { select: { name: true, careerUrl: true, aliases: { select: { alias: true } } } } },
+    select: { id: true, title: true, recruitmentType: true, currentStage: true, currentStageDate: true, company: { select: { name: true, careerUrl: true, aliases: { select: { alias: true } } } } },
     orderBy: { currentStageDate: "desc" },
   });
   const terminalSet = new Set<string>(TERMINAL_STAGES);
@@ -224,6 +225,7 @@ async function runScan(
     .map((a) => ({
       id: a.id,
       title: a.title,
+      recruitmentType: effectiveRecruitmentType(a.recruitmentType, { title: a.title, companyName: a.company.name }),
       currentStage: a.currentStage,
       companyName: a.company.name,
       careerUrls: a.company.careerUrl ? [a.company.careerUrl] : [],
@@ -234,6 +236,7 @@ async function runScan(
   const everyApplication: MatchableApplication[] = allAppsRaw.map((a) => ({
     id: a.id,
     title: a.title,
+    recruitmentType: effectiveRecruitmentType(a.recruitmentType, { title: a.title, companyName: a.company.name }),
     companyName: a.company.name,
     careerUrls: a.company.careerUrl ? [a.company.careerUrl] : [],
     aliases: a.company.aliases.map((entry) => entry.alias),
@@ -243,12 +246,13 @@ async function runScan(
     ? (
         await db.position.findMany({
           where: { userId, status: { in: ["EVALUATING", "PLANNED"] }, applications: { none: {} } },
-          select: { id: true, title: true, company: { select: { name: true, careerUrl: true, aliases: { select: { alias: true } } } } },
+          select: { id: true, title: true, recruitmentType: true, company: { select: { name: true, careerUrl: true, aliases: { select: { alias: true } } } } },
           take: 200,
         })
       ).map((p) => ({
         id: p.id,
         title: p.title,
+        recruitmentType: effectiveRecruitmentType(p.recruitmentType, { title: p.title, companyName: p.company.name }),
         companyName: p.company.name,
         careerUrls: p.company.careerUrl ? [p.company.careerUrl] : [],
         aliases: p.company.aliases.map((entry) => entry.alias),
@@ -265,7 +269,7 @@ async function runScan(
   };
 
   const seenMessageIds = new Set<string>();
-  const known: KnownApplication[] = everyApplication.map((a) => ({ title: a.title, companyNames: [a.companyName, ...(a.aliases ?? [])] }));
+  const known: KnownApplication[] = everyApplication.map((a) => ({ title: a.title, companyNames: [a.companyName, ...(a.aliases ?? [])], recruitmentType: a.recruitmentType }));
 
   for (const account of accounts) {
     const stored = await db.mailAccount.findUnique({
@@ -413,17 +417,23 @@ async function runScan(
         const fresh = c.newApplication;
         const freshCompany = fresh?.company.trim() ?? "";
         const freshTitle = fresh?.title.trim() ?? "";
-        if (created && taskId && autoApply && !matched && freshCompany && freshTitle && !alreadyRecorded(freshCompany, freshTitle, known)) {
+        const freshTrack = resolveRecruitmentType({
+          title: freshTitle || c.jobTitle,
+          emailSubject: email.subject,
+          emailBody: `${c.summary} ${email.snippet}`,
+          companyName: freshCompany,
+        });
+        if (created && taskId && autoApply && !matched && freshCompany && freshTitle && !alreadyRecorded(freshCompany, freshTitle, known, freshTrack)) {
           try {
             const companyId = await resolveCompanyId(freshCompany);
             const id = taskId;
             const createdAppId = await db.$transaction(async (tx) => {
-              const applicationId = await createApplicationFromMail(tx, { userId, companyId, title: freshTitle, appliedAt: email.date, subject: email.subject });
+              const applicationId = await createApplicationFromMail(tx, { userId, companyId, title: freshTitle, appliedAt: email.date, subject: email.subject, body: `${c.summary} ${email.snippet}`, recruitmentType: freshTrack });
               await tx.personalTask.update({ where: { id }, data: { applicationId } });
               return applicationId;
             });
-            known.push({ title: freshTitle, companyNames: [freshCompany] });
-            const newActive: ActiveApplication = { id: createdAppId, title: freshTitle, currentStage: "APPLIED", companyName: freshCompany, careerUrls: [], aliases: [] };
+            known.push({ title: freshTitle, companyNames: [freshCompany], recruitmentType: freshTrack });
+            const newActive: ActiveApplication = { id: createdAppId, title: freshTitle, recruitmentType: freshTrack, currentStage: "APPLIED", companyName: freshCompany, careerUrls: [], aliases: [] };
             activeApplications.unshift(newActive);
             everyApplication.unshift(newActive);
             recorded += 1;

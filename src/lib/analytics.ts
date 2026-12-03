@@ -34,9 +34,10 @@ type AnalyticsApplication = {
   stageHistory: { stage: ApplicationStage }[];
   source: string | null;
   position: { track: string | null } | null;
-  /** 行业 / 城市 the page worked out for this 投递; null when unknown (left out of that grouping). */
+  /** 行业 / 城市 / 招聘轨道 the page worked out for this 投递; null when unknown (left out of that grouping). */
   industry?: string | null;
   city?: string | null;
+  recruitmentType?: string | null;
 };
 
 // A rejected application still counts as having reached an interview if it
@@ -106,6 +107,7 @@ export function computeConversion(apps: AnalyticsApplication[]) {
     byTrack: groupBy(apps, (a) => trackLabel(a.position?.track)),
     byIndustry: groupBy(apps, (a) => a.industry),
     byCity: groupBy(apps, (a) => a.city),
+    byRecruitmentType: groupBy(apps, (a) => a.recruitmentType),
   };
 }
 

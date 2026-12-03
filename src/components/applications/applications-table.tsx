@@ -37,8 +37,10 @@ import { downloadCsv, toCsv } from "@/lib/csv";
 import { todayKey } from "@/lib/dates";
 import { toast } from "sonner";
 import { ConfirmDeleteButton } from "@/components/ui/confirm-delete-button";
-import { deleteApplication, reorderApplications } from "@/lib/actions/applications";
+import { bulkUpdateRecruitmentType, deleteApplication, reorderApplications } from "@/lib/actions/applications";
 import { bulkDeleteApplications, bulkSetCity, bulkUpdateStage, undoBulkCity, undoBulkStage } from "@/lib/actions/schedule";
+import { RecruitmentTypeBadge } from "@/components/layout/track-switcher";
+import { RECRUITMENT_TYPES, type RecruitmentType } from "@/lib/recruitment-track";
 import { applicationStageStyle } from "@/lib/application-stage-style";
 import { QuickStageMenu } from "@/components/applications/quick-stage-menu";
 import { Highlight } from "@/components/applications/highlight";
@@ -58,6 +60,8 @@ import type { ApplicationStage } from "@prisma/client";
 export type ApplicationRow = {
   id: string;
   title: string;
+  recruitmentType?: RecruitmentType;
+  stageHistoryStages?: { stage: ApplicationStage }[];
   appliedDate: string;
   currentStage: ApplicationStage;
   currentStageLabel?: string | null;
@@ -357,10 +361,26 @@ export function ApplicationsTable({
     }
   }
 
+  async function bulkTrack(nextTrack: RecruitmentType) {
+    const ids = visibleSelected.map((app) => app.id);
+    if (!ids.length || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const result = await bulkUpdateRecruitmentType(ids, nextTrack);
+      if (!result.ok) return void toast.error(result.message);
+      setSelected(new Set());
+      router.refresh();
+      toast.success(`已把 ${result.data.updated} 条投递移至「${nextTrack}」轨道`);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   function handleExport() {
     const csv = toCsv(filtered, [
       { header: "公司", value: (a) => a.company.name },
       { header: "岗位", value: (a) => a.title },
+      { header: "招聘轨道", value: (a) => a.recruitmentType ?? "秋招" },
       { header: "城市", value: (a) => a.cities.join("、") },
       { header: "投递日期", value: (a) => new Date(a.appliedDate).toLocaleDateString("zh-CN") },
       { header: "当前状态", value: (a) => a.currentStageLabel ? `${STAGE_LABELS[a.currentStage]} · ${a.currentStageLabel}` : STAGE_LABELS[a.currentStage] },
@@ -394,7 +414,10 @@ export function ApplicationsTable({
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/8 text-sm font-semibold text-primary">{app.company.name.slice(0, 1)}</span>
                     <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold"><Highlight text={app.company.name} ranges={hits?.get(app.id)?.company} />{hits?.get(app.id)?.alias && <span className="ml-1 text-xs font-normal text-muted-foreground">（{hits.get(app.id)!.alias}）</span>}</p>
+                    <p className="flex items-center gap-1.5 truncate text-sm font-semibold">
+                      <span className="truncate"><Highlight text={app.company.name} ranges={hits?.get(app.id)?.company} />{hits?.get(app.id)?.alias && <span className="ml-1 text-xs font-normal text-muted-foreground">（{hits.get(app.id)!.alias}）</span>}</span>
+                      {app.recruitmentType && <RecruitmentTypeBadge type={app.recruitmentType} />}
+                    </p>
                     <p className="truncate text-xs text-muted-foreground">
                       <Highlight text={app.title} ranges={hits?.get(app.id)?.title} />
                       {cityNote(app) && <span className="ml-1.5">· {cityNote(app)}</span>}
@@ -499,7 +522,10 @@ export function ApplicationsTable({
                   <Link href={`/applications/${app.id}`} className="flex min-w-0 items-center gap-3 py-1.5 hover:text-primary">
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/8 text-sm font-semibold text-primary">{app.company.name.slice(0, 1)}</span>
                     <span className="min-w-0">
-                      <span className="block truncate font-semibold"><Highlight text={app.company.name} ranges={hits?.get(app.id)?.company} />{hits?.get(app.id)?.alias && <span className="ml-1 text-xs font-normal text-muted-foreground">（{hits.get(app.id)!.alias}）</span>}</span>
+                      <span className="flex items-center gap-1.5 font-semibold">
+                        <span className="truncate"><Highlight text={app.company.name} ranges={hits?.get(app.id)?.company} />{hits?.get(app.id)?.alias && <span className="ml-1 text-xs font-normal text-muted-foreground">（{hits.get(app.id)!.alias}）</span>}</span>
+                        {app.recruitmentType && <RecruitmentTypeBadge type={app.recruitmentType} />}
+                      </span>
                       <span className="block truncate text-xs text-muted-foreground"><Highlight text={app.title} ranges={hits?.get(app.id)?.title} />{cityNote(app) && <span className="ml-1.5 text-muted-foreground/80">· {cityNote(app)}</span>}</span>
                     </span>
                   </Link>
@@ -610,6 +636,22 @@ export function ApplicationsTable({
               <DropdownMenuGroup>
                 <DropdownMenuLabel>结束流程</DropdownMenuLabel>
                 {BULK_OUTCOMES.map((item) => <DropdownMenuItem key={item.stage} variant={item.stage === "REJECTED" ? "destructive" : "default"} onClick={() => bulkStage(item.stage)}>{item.label}</DropdownMenuItem>)}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button type="button" size="sm" variant="outline" disabled={bulkBusy} className="gap-1" />}>
+              调整轨道
+              <ChevronDown className="size-3" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-36">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>设为招聘轨道</DropdownMenuLabel>
+                {RECRUITMENT_TYPES.map((rt) => (
+                  <DropdownMenuItem key={rt} onClick={() => void bulkTrack(rt)}>
+                    {rt}
+                  </DropdownMenuItem>
+                ))}
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>

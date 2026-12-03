@@ -19,6 +19,7 @@ import { createPosition, positionCompanyName, updatePosition } from "@/lib/actio
 import { findDuplicatePositions } from "@/lib/actions/job-capture";
 import { parseJd } from "@/lib/actions/jd-parse";
 import { NativeSelect } from "@/components/ui/native-select";
+import { RECRUITMENT_TYPES, normalizeRecruitmentType, type LegacyRecruitmentType } from "@/lib/recruitment-track";
 
 type FormState = {
   recruitmentType: string;
@@ -80,7 +81,7 @@ export type PositionFormInitial = {
 function toForm(initial: PositionFormInitial): FormState {
   const b = initial.scoreBreakdown ?? {};
   return {
-    recruitmentType: initial.recruitmentType || "",
+    recruitmentType: normalizeRecruitmentType(initial.recruitmentType) || "",
     companyName: initial.companyName,
     title: initial.title,
     track: initial.track ?? "",
@@ -209,7 +210,7 @@ export function PositionFormDialog({
     setLoading(true);
     try {
       const payload = {
-        recruitmentType: (form.recruitmentType || null) as "校招" | "实习" | "社招" | null,
+        recruitmentType: (form.recruitmentType || null) as LegacyRecruitmentType | null,
         companyName: form.companyName,
         title: form.title,
         track: form.track || undefined,
@@ -355,7 +356,7 @@ export function PositionFormDialog({
                 onChange={(e) => set("salaryMax", e.target.value)}
               />
             </Field>
-            <Field label="招聘类型"><NativeSelect aria-label="招聘类型" className="h-9" value={form.recruitmentType} onChange={(e) => set("recruitmentType", e.target.value)}><option value="">未提供</option><option>校招</option><option>实习</option><option>社招</option></NativeSelect></Field>
+            <Field label="招聘轨道"><NativeSelect aria-label="招聘轨道" className="h-9" value={form.recruitmentType} onChange={(e) => set("recruitmentType", e.target.value)}><option value="">自动识别</option>{RECRUITMENT_TYPES.map((rt) => <option key={rt} value={rt}>{rt}</option>)}</NativeSelect></Field>
             <Field label="渠道">
               <Input
                 value={form.source}

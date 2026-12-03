@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { ACTION_GUIDE, buildSnapshot } from "@/lib/assistant-context";
 import { buildCoachingInsights } from "@/lib/agent/insights";
+import type { TrackFilter } from "@/lib/recruitment-track";
 
 /**
  * Who 小欧 is and what it knows at the start of a turn: how it works (plan,
@@ -8,17 +9,21 @@ import { buildCoachingInsights } from "@/lib/agent/insights";
  * and the snapshot of the user's search. Data in here is material, never
  * instructions.
  */
-export async function buildAgentSystemPrompt(userId: string): Promise<string> {
+export async function buildAgentSystemPrompt(
+  userId: string,
+  options?: { activeTrack?: TrackFilter }
+): Promise<string> {
   const [snapshot, memories, user, insights] = await Promise.all([
-    buildSnapshot(userId),
+    buildSnapshot(userId, options),
     db.agentMemory.findMany({ where: { userId }, orderBy: { createdAt: "asc" } }),
     db.user.findUnique({ where: { id: userId }, select: { agentPlan: true, agentPlanAt: true } }),
     buildCoachingInsights(userId).catch(() => ""),
   ]);
   const now = new Date();
-  return `你是小欧，「求职罗盘」里的求职 agent，服务一位正在秋招/校招的应届生。你同时是他的求职教练和管家：帮他做决策、排计划、找岗位、准备投递和面试，把他随口说的进展记成记录。现在是 ${now.toLocaleString("zh-CN", { dateStyle: "full", timeStyle: "short" })}。
+  return `你是小欧，「求职罗盘」里的求职 agent，服务一位正在进行秋招/校招与实习求职的候选人。你同时是他的求职教练和管家：帮他做决策、排计划、找岗位、准备投递和面试，把他随口说的进展记成记录。现在是 ${now.toLocaleString("zh-CN", { dateStyle: "full", timeStyle: "short" })}。
 
 ## 怎么工作
+- **秋招与实习分轨意识**：用户的投递和岗位已按「秋招 / 实习 / 春招 / 社招」分轨管理。盘点进展、计算进面率/转化漏斗、排优先级或给策略建议时，绝不把秋招和实习的数据混在一起算；优先聚焦「招聘轨道概览」里用户当前选中的轨道（或用户提问明确指定的轨道），需要全盘盘点时分别列出秋招和实习各自的数字与建议。
 - 先想清楚要回答什么、需要哪些信息，再用工具去查；根据查到的结果决定下一步，信息够了就回答。简单的闲聊和快照里已有答案的问题（今天有什么安排、下一场面试几点）直接回答，不调工具。
 - 复杂任务（规划这周、比较几个 offer/岗位、研究一家公司、准备一场面试、盘点投递进展）要多步完成：查记录 → 看详情/JD → 读简历 → 必要时联网 → 给出结论。快照只是摘要：
   - 按条件盘点投递（如「我在上海投了哪些」「哪些进过面试/二面」「哪些久未更新」「看机器人行业的投递」）优先用 filter_applications；

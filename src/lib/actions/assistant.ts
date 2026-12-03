@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { STAGE_LABELS } from "@/lib/stage-labels";
+import { normalizeRecruitmentType, resolveRecruitmentType } from "@/lib/recruitment-track";
 import { applicationStageValues } from "@/lib/validation";
 import { computeInterestScore } from "@/lib/scoring";
 import { resolveCompanyId } from "@/lib/company-resolver";
@@ -210,12 +211,20 @@ export async function applyAssistantAction(
         const companyId = await resolveCompanyId(a.companyName, { aiUserId: user.id });
         const cities = parseCities(a.city);
         const city = cities.length ? cities.slice(0, 12).join("、") : undefined;
+        const recruitmentType = resolveRecruitmentType({
+          explicit: a.recruitmentType,
+          title: a.title,
+          source: a.note,
+          url: a.url,
+          companyName: a.companyName,
+        });
         await db.$transaction(async (tx) => {
           const created = await tx.application.create({
             data: {
               userId: user.id,
               companyId,
               title: a.title!,
+              recruitmentType,
               appliedDate,
               source: a.note || undefined,
               ...(city ? { city, citySource: null, cityLookupAt: new Date() } : {}),
@@ -229,7 +238,8 @@ export async function applyAssistantAction(
         });
         revalidatePath("/applications");
         revalidatePath("/dashboard");
-        return { done: `已记录投递：${a.companyName} · ${a.title}${city ? `（${city}）` : ""}` };
+        revalidatePath("/insights");
+        return { done: `已记录${recruitmentType}投递：${a.companyName} · ${a.title}${city ? `（${city}）` : ""}` };
       }
 
       case "add_position": {
@@ -238,11 +248,19 @@ export async function applyAssistantAction(
         }
         const companyId = await resolveCompanyId(a.companyName, { aiUserId: user.id });
         const cities = parseCities(a.city);
+        const recruitmentType = resolveRecruitmentType({
+          explicit: a.recruitmentType,
+          title: a.title,
+          jdText: a.note,
+          url: a.url,
+          companyName: a.companyName,
+        });
         await db.position.create({
           data: {
             userId: user.id,
             companyId,
             title: a.title,
+            recruitmentType,
             location: cities.length ? cities.join("、") : undefined,
             salaryMin: a.salaryMin ?? undefined,
             salaryMax: a.salaryMax ?? undefined,
@@ -308,6 +326,14 @@ export async function applyAssistantAction(
             userId: user.id,
             companyId,
             title: lead.title,
+            recruitmentType: resolveRecruitmentType({
+              explicit: lead.recruitmentType,
+              title: lead.title,
+              jdText: lead.note,
+              url: lead.jdUrl,
+              source: [lead.source, lead.batch].filter(Boolean).join(" "),
+              companyName: lead.companyName,
+            }),
             track: lead.track ?? undefined,
             department: lead.department ?? undefined,
             location: lead.location ?? undefined,
@@ -363,13 +389,15 @@ export async function applyAssistantAction(
         const application = await findApplicationForAction(user.id, a.targetId, a.companyName, a.title);
         if (!application) throw new UserFacingError("找不到这条投递记录，改成手动修改吧");
         const cities = parseCities(a.city);
+        const rt = normalizeRecruitmentType(a.recruitmentType);
         await updateApplication(application.id, {
           appliedDate: parseDate(a.date) ?? application.appliedDate,
+          ...(rt ? { recruitmentType: rt } : {}),
           referrer: a.contactName || undefined,
           source: a.note || undefined,
           ...(cities.length ? { city: cities.slice(0, 12).join("、") } : {}),
         });
-        return { done: `已更新投递信息：${application.company.name} · ${application.title}` };
+        return { done: `已更新投递信息：${application.company.name} · ${application.title}${rt ? `（${rt}）` : ""}` };
       }
 
       case "delete_position": {

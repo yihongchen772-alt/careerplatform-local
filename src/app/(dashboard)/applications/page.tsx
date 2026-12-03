@@ -20,13 +20,18 @@ import { industryLabel } from "@/lib/company-industry";
 import { currentTimeMs } from "@/lib/dates";
 import { PageHero } from "@/components/layout/page-hero";
 import { MODULE_CLUSTERS, ModuleTabs } from "@/components/layout/module-tabs";
-import { FunnelCard } from "@/components/insights/funnel-card";
-import { computeFunnel, computeOutcomes } from "@/lib/funnel";
 import { furthestInterview } from "@/lib/application-filters";
+import { readActiveTrack } from "@/lib/recruitment-track-server";
+import { effectiveRecruitmentType } from "@/lib/recruitment-track";
 import { Send } from "lucide-react";
 
-export default async function ApplicationsPage() {
-  const user = await requireUser();
+export default async function ApplicationsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ track?: string | string[] }>;
+}) {
+  const [user, params] = await Promise.all([requireUser(), searchParams]);
+  const initialTrack = await readActiveTrack(params.track);
   const scanHealth = await getScanHealth(user.id);
 
   const now = currentTimeMs();
@@ -36,8 +41,8 @@ export default async function ApplicationsPage() {
       include: {
         // Aliases too, so the search finds 字节跳动 by "ByteDance" or "头条".
         company: { include: { aliases: { select: { alias: true } } } },
-        // Where the job is, for grouping and filtering by city.
-        position: { select: { location: true } },
+        // Where the job is & its recruitment track, for grouping and filtering.
+        position: { select: { location: true, recruitmentType: true, jdText: true, jdUrl: true } },
         // Only the entry matching the application's current stage is still
         // relevant to "what's next" — earlier stages' deadlines are history.
         // Deliberately NOT `orderBy: enteredAt desc, take: 1`: the very
@@ -77,10 +82,6 @@ export default async function ApplicationsPage() {
   const unassigned = applications.filter((app) => !app.portalId && !["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"].includes(app.currentStage) && portalCompanies.has(app.companyId));
   const autoSyncEnabled = settings.backgroundReminders && (settings.applicationSyncIntervalHours ?? 0) > 0;
 
-  // The 总览's 阶段覆盖, shown again in the 投递情况总表.
-  const funnelApps = applications.map((app) => ({ currentStage: app.currentStage, stageHistory: app.stageHistory.map((row) => ({ stage: row.stage })) }));
-  const funnel = <FunnelCard levels={computeFunnel(funnelApps).levels} total={applications.length} outcomes={computeOutcomes(funnelApps)} />;
-
   // 投递 with no city from any source: how many the lookup hasn't tried yet.
   const cityless = applications.filter((app) => !applicationCities({ city: app.city, location: app.position?.location, title: app.title, companyName: app.company.name }).length);
   const guessedCities = applications.filter((app) => app.city !== null && app.citySource === "公司所在地").length;
@@ -94,8 +95,8 @@ export default async function ApplicationsPage() {
       <PageHero
         title="投递记录"
         icon={Send}
-        description="从发出申请到收到 Offer，每一次进展都在这里。"
-        actions={<><PortalSyncButton configuredCount={portals.length} /><ImportApplicationsDialog /><AddApplicationDialog resumeVersions={resumeVersions} defaultResumeVersionId={defaultResumeVersionId} /></>}
+        description="从发出申请到收到 Offer，秋招与实习分轨清晰追踪。"
+        actions={<><PortalSyncButton configuredCount={portals.length} /><ImportApplicationsDialog /><AddApplicationDialog resumeVersions={resumeVersions} defaultResumeVersionId={defaultResumeVersionId} defaultTrack={initialTrack} /></>}
       />
 
       <ModuleTabs items={MODULE_CLUSTERS.applications} activeHref="/applications" />
@@ -110,7 +111,7 @@ export default async function ApplicationsPage() {
 
       <ApplicationsView
         now={now}
-        funnel={funnel}
+        initialTrack={initialTrack}
         cityLookup={cityLookup}
         applications={applications.map(({ stageHistory, position, ...a }) => {
           // The step's time or deadline that matters now: live, else the
@@ -120,8 +121,17 @@ export default async function ApplicationsPage() {
           const current = currentStageRow(a, stageHistory);
           // 等结果 / 截止已过 for the current round.
           const step = current && !isTerminalStage(a.currentStage) ? stepView(current, now) : null;
+          const recruitmentType = effectiveRecruitmentType(a.recruitmentType ?? position?.recruitmentType, {
+            title: a.title,
+            jdText: a.jdSnapshot ?? position?.jdText,
+            url: a.applyUrl ?? a.jdSnapshotUrl ?? position?.jdUrl,
+            source: a.source,
+            companyName: a.company.name,
+          });
           return {
             ...a,
+            recruitmentType,
+            stageHistoryStages: stageHistory.map((row) => ({ stage: row.stage })),
             cities: applicationCities({ city: a.city, location: position?.location, title: a.title, companyName: a.company.name }),
             industry: industryLabel(a.company),
             appliedDate: a.appliedDate.toISOString(),
