@@ -222,6 +222,7 @@ contextBridge.exposeInMainWorld("desktopProfiles", {
   rename: (profileId, name) => ipcRenderer.invoke("profiles:rename", profileId, name),
   delete: (profileId) => ipcRenderer.invoke("profiles:delete", profileId),
   syncAiKeys: (profileId) => ipcRenderer.invoke("profiles:sync-ai-keys", profileId),
+  syncAutofillRules: (payload) => ipcRenderer.invoke("profiles:sync-autofill-rules", payload),
   onSwitching: (callback) => {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on("profiles:switching", listener);

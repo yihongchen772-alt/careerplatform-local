@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Copy, Plus, Sparkles, Trash2, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -35,6 +35,30 @@ import { mergeFactRows } from "@/lib/application-memory";
 
 type ResumeOption = { id: string; name: string };
 
+/** JSON with object keys sorted, so the same 资料 compares equal whatever the key order. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, val: unknown) =>
+    val && typeof val === "object" && !Array.isArray(val)
+      ? Object.fromEntries(
+          Object.keys(val as Record<string, unknown>)
+            .sort()
+            .map((k) => [k, (val as Record<string, unknown>)[k]])
+        )
+      : val
+  );
+}
+
+let unsavedApplicationProfileEdits = false;
+
+/**
+ * True while the 网申资料 card on screen holds edits that are not saved yet.
+ * The 填表资料体检 quick-fill writes the same 资料, so it waits until they are
+ * saved or discarded instead of one silently overwriting the other.
+ */
+export function hasUnsavedApplicationProfileEdits(): boolean {
+  return unsavedApplicationProfileEdits;
+}
+
 const emptyEducation: EducationRow = { school: "", major: "", department: "", degree: "", gpa: "", start: "", end: "" };
 const emptyExperience: ExperienceRow = { company: "", role: "", department: "", start: "", end: "", description: "" };
 const emptyProject: ProjectRow = { name: "", role: "", start: "", end: "", description: "", responsibilities: "", link: "", teamSize: "" };
@@ -58,6 +82,40 @@ export function ApplicationProfileCard({
   resumeVersions: ResumeOption[];
 }) {
   const [profile, setProfile] = useState<ApplicationProfile>(initial);
+  const initialJson = stableJson(initial);
+  const [seenInitialJson, setSeenInitialJson] = useState(initialJson);
+  // The saved version this card last loaded or saved; edits are whatever differs from it.
+  const [baseJson, setBaseJson] = useState(initialJson);
+  const [remoteChanged, setRemoteChanged] = useState(false);
+  const profileJson = useMemo(() => stableJson(profile), [profile]);
+  const dirty = profileJson !== baseJson;
+  if (initialJson !== seenInitialJson) {
+    setSeenInitialJson(initialJson);
+    if (!dirty || profileJson === initialJson) {
+      // Nothing unsaved here: show the newest saved 资料 (e.g. after a 体检 quick-fill).
+      if (profileJson !== initialJson) setProfile(initial);
+      setBaseJson(initialJson);
+      setRemoteChanged(false);
+    } else if (initialJson !== baseJson) {
+      // Saved elsewhere while this card has unsaved edits: keep them, but say so.
+      setRemoteChanged(true);
+    }
+  }
+
+  useEffect(() => {
+    unsavedApplicationProfileEdits = dirty;
+    return () => {
+      unsavedApplicationProfileEdits = false;
+    };
+  }, [dirty]);
+
+  function discardEdits() {
+    setProfile(initial);
+    setBaseJson(initialJson);
+    setSeenInitialJson(initialJson);
+    setRemoteChanged(false);
+    toast.info("已放弃未保存的修改，显示的是最新保存的网申资料");
+  }
   const [resumeId, setResumeId] = useState(resumeVersions[0]?.id ?? "");
   const [saving, setSaving] = useState(false);
   const [extracting, setExtracting] = useState(false);
@@ -140,6 +198,8 @@ export function ApplicationProfileCard({
       const res = await updateApplicationProfile(profile);
       if (!res.ok) return void toast.error(res.message);
       setProfile(res.data);
+      setBaseJson(stableJson(res.data));
+      setRemoteChanged(false);
       toast.success("网申资料已保存");
     } finally {
       setSaving(false);
@@ -190,7 +250,7 @@ export function ApplicationProfileCard({
   }
 
   return (
-    <Card className="md:col-span-2">
+    <Card id="application-profile" className="scroll-mt-6 md:col-span-2">
       <CardHeader>
         <CardTitle>网申资料</CardTitle>
         <p className="text-sm text-muted-foreground">
@@ -544,9 +604,25 @@ export function ApplicationProfileCard({
           </div>
         </section>
 
-        <Button type="button" disabled={saving} onClick={handleSave}>
-          {saving ? "保存中…" : "保存网申资料"}
-        </Button>
+        {remoteChanged && dirty && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+            网申资料在别处已更新（如「填表资料体检」快补或网申浏览器自动学习），这里还有未保存的修改。直接保存会以这里的内容为准；
+            想先看最新资料可点「放弃修改」。
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" disabled={saving} onClick={handleSave}>
+            {saving ? "保存中…" : "保存网申资料"}
+          </Button>
+          {dirty && (
+            <>
+              <Button type="button" variant="ghost" disabled={saving} onClick={discardEdits}>
+                放弃修改
+              </Button>
+              <span className="text-xs text-muted-foreground">有未保存的修改</span>
+            </>
+          )}
+        </div>
       </CardContent>
     </Card>
   );

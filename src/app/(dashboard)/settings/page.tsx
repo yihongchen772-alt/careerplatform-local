@@ -22,6 +22,7 @@ import { getDataFreshness } from "@/lib/actions/backup";
 import { UpdateCard } from "@/components/settings/update-card";
 import { ApplicationProfileCard } from "@/components/settings/application-profile-card";
 import { AutofillMemoryCard } from "@/components/settings/autofill-memory-card";
+import { AutofillMemoryHub, type MemoryHubPayload } from "@/components/settings/autofill-memory-hub";
 import { ApplicationMemoryCard } from "@/components/settings/application-memory-card";
 import { PendingApplicationChangesCard } from "@/components/settings/pending-application-changes-card";
 import { SettingsHashRedirect } from "@/components/settings/settings-hash-redirect";
@@ -31,6 +32,7 @@ import { LearnedBacklogBanner } from "@/components/settings/learned-backlog-bann
 import { FillStatsCard } from "@/components/settings/fill-stats-card";
 import { toMemoryView, type MemoryView } from "@/lib/application-memory";
 import { parseApplicationProfile } from "@/lib/application-profile";
+import { buildMemoryHubPayload, memoryHubAnswerWhere } from "@/lib/autofill-readiness";
 import { SETTINGS_TABS, type SettingsTab } from "@/lib/settings-tabs";
 import { db } from "@/lib/db";
 import { PageHero } from "@/components/layout/page-hero";
@@ -103,7 +105,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <p className="text-sm text-muted-foreground">{current.description}</p>
           {tab === "profile" && <ProfileSection user={user} />}
           {tab === "autofill" && <AutofillSection user={user} />}
-          {tab === "memory" && <MemorySection userId={user.id} />}
+          {tab === "memory" && <MemorySection user={user} />}
           {tab === "ai" && <AiSection user={user} />}
           {tab === "mail" && <MailSection user={user} />}
           {tab === "appearance" && <AppearanceForm />}
@@ -151,6 +153,45 @@ async function loadMemories(userId: string) {
   };
 }
 
+async function loadMemoryHubInitial(
+  user: User,
+  pendingChangesCount?: number
+): Promise<MemoryHubPayload> {
+  const [answers, attachments, resumes, pendingCount] = await Promise.all([
+    // Same rows as the hub API: confirmed memories plus imported ones awaiting confirmation (no AI draft cache).
+    db.autofillAnswer.findMany({
+      where: memoryHubAnswerWhere(user.id),
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        questionLabel: true,
+        answer: true,
+        kind: true,
+        confirmed: true,
+        contextKey: true,
+        contextDigest: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    }),
+    db.attachment.findMany({
+      where: { userId: user.id, applicationId: null },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, name: true, url: true, category: true, applicationId: true },
+    }),
+    db.resumeVersion.findMany({
+      where: { userId: user.id },
+      orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+      select: { id: true, name: true, fileUrl: true, isDefault: true },
+    }),
+    pendingChangesCount !== undefined
+      ? Promise.resolve(pendingChangesCount)
+      : db.pendingApplicationChange.count({ where: { userId: user.id, status: "pending" } }),
+  ]);
+
+  return buildMemoryHubPayload({ user, answers, attachments, resumes, pendingChangesCount: pendingCount });
+}
+
 async function AutofillSection({ user: loaded }: { user: User }) {
   // Old 待核对 captures that fill a blank are learned first (with 撤销).
   const backlog = await db.$transaction((tx) => learnFromBacklog(tx, loaded.id)).catch((error) => { console.error("[backlog]", error); return []; }).then(() => loadBacklogNotices(loaded.id));
@@ -160,6 +201,7 @@ async function AutofillSection({ user: loaded }: { user: User }) {
     loadMemories(user.id),
     loadVisiblePending(db, user.id),
   ]);
+  const initialHubData = await loadMemoryHubInitial(user, pendingChanges.length);
   // 待核对 groups by 网申: name the ones tied to a 候选岗位 after it.
   const jobIds = [...new Set(pendingChanges.map((row) => row.contextKey).filter((key): key is string => !!key?.startsWith("job:v1:")).map((key) => key.slice(7)))];
   const positions = jobIds.length ? await db.position.findMany({ where: { id: { in: jobIds }, userId: user.id }, select: { id: true, title: true, company: { select: { name: true } } } }) : [];
@@ -167,6 +209,7 @@ async function AutofillSection({ user: loaded }: { user: User }) {
   return (
     <>
       <LearnedBacklogBanner notices={backlog} />
+      <AutofillMemoryHub initialData={initialHubData} mode="full" />
       <PendingApplicationChangesCard initial={pendingChanges.map(toPendingApplicationChangeView)} sources={sources} currentMemories={memoryViews} currentAnswers={answers} currentFacts={{ 姓名: user.name, 手机: user.phone, 邮箱: user.contactEmail, 学校: user.school, 性别: user.gender, 出生日期: user.birthDate }} profileValues={{ ...parseApplicationProfile(user.applicationProfile).extras, preferredCities: user.preferredCities ?? "" }} />
       <ApplicationProfileCard initial={parseApplicationProfile(user.applicationProfile)} resumeVersions={resumeVersions} />
       <FillStatsCard />
@@ -174,12 +217,16 @@ async function AutofillSection({ user: loaded }: { user: User }) {
   );
 }
 
-async function MemorySection({ userId }: { userId: string }) {
-  const [{ memoryViews, answers }, extensionPairing] = await Promise.all([loadMemories(userId), getExtensionPairing()]);
+async function MemorySection({ user }: { user: User }) {
+  const [{ memoryViews, answers }, extensionPairing, initialHubData] = await Promise.all([
+    loadMemories(user.id),
+    getExtensionPairing(),
+    loadMemoryHubInitial(user),
+  ]);
   return (
     <>
       <ApplicationMemoryCard initial={memoryViews} />
-      <AutofillMemoryCard initial={answers} />
+      <AutofillMemoryCard initial={answers} initialHubData={initialHubData} />
       <ExtensionCard initial={extensionPairing} />
     </>
   );

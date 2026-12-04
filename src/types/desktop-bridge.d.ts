@@ -341,6 +341,37 @@ export type DesktopBridge = {
   onInspectorAction?(callback: (action: DesktopBridgeInspectorAction) => void): () => void;
 };
 
+export type DesktopProfileAutofillSyncPayload = {
+  targetProfileIds: string[];
+  includeGenericMappings?: boolean;
+};
+
+export type DesktopProfileAutofillSyncEntry = {
+  id: string;
+  name: string;
+  addedMappings: number;
+  skippedMappings: number;
+  /** New rules left out because the target already holds 1000 mappings. */
+  cappedMappings?: number;
+  initialized?: boolean;
+  /** Each target is synced in its own transaction; a failed one changed nothing. */
+  status?: "synced" | "unchanged" | "uninitialized" | "failed";
+  /** Plain-Chinese outcome for this target. */
+  message?: string;
+};
+
+export type DesktopProfileAutofillSyncResult = {
+  ok: boolean;
+  sourceProfileId?: string;
+  totalSourceMappings?: number;
+  syncedProfiles: DesktopProfileAutofillSyncEntry[];
+  message?: string;
+};
+
+export type DesktopProfilesAutofillSyncBridge = {
+  syncAutofillRules?: (payload: DesktopProfileAutofillSyncPayload) => Promise<DesktopProfileAutofillSyncResult>;
+};
+
 declare global {
   interface Window {
     desktopBridge?: DesktopBridge;

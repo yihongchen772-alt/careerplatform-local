@@ -24,6 +24,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { setToasterPosition } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
+import {
+  boundsKey,
+  computeBrowserViewBounds,
+  pickBrowserToastSlot,
+  toastSlotKey,
+  toolbarWidthNeeded,
+  type ToolbarContent,
+  type ToolbarDensity,
+} from "@/lib/browser-bounds";
 import { parseJd } from "@/lib/actions/jd-parse";
 import { startTailoringFromPage } from "@/lib/actions/resume-tailor";
 import { guessResumeUsed } from "@/lib/actions/resume-used";
@@ -174,6 +183,10 @@ export function EmbeddedBrowser({
   applications: (ApplicationOption & { title?: string; stage?: string })[];
 }) {
   const router = useRouter();
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Tabs, toolbar and the bars under it: the page must never come up over these.
+  const chromeRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
@@ -477,6 +490,7 @@ export function EmbeddedBrowser({
   }, []);
   const mod = useModKey();
   const [passwordsOpen, setPasswordsOpen] = useState(false);
+  const [keyMenuOpen, setKeyMenuOpen] = useState(false);
   const savedLogins = useSavedLogins(bridge);
   const activeLogin = tabsState.activeId === null ? null : savedLogins.states[tabsState.activeId] ?? null;
   const activeTab = tabsState.tabs.find((t) => t.id === tabsState.activeId) ?? null;
@@ -552,7 +566,7 @@ export function EmbeddedBrowser({
   // Overlays from elsewhere in the App (⌘K search, the 小欧 chat panel, any
   // dialog) would also end up hidden behind the page.
   const [appOverlay, setAppOverlay] = useState(false);
-  const overlayOpen = captureOpen || portalOpen || markOpen || pendingListOpen || shotOpen || moreOpen || fillMenuOpen || omniboxOpen || appOverlay;
+  const overlayOpen = captureOpen || portalOpen || markOpen || pendingListOpen || shotOpen || moreOpen || fillMenuOpen || omniboxOpen || keyMenuOpen || passwordsOpen || appOverlay;
   const linkedVariant = profileVariants.find((v) => v.resumeVersionId && v.resumeVersionId === resumeVersionId);
   // Every company whose site is known: applied-to ones, 企业名录 careers pages
   // and candidate-pool job pages — so an address alone can name the employer.
@@ -944,7 +958,9 @@ export function EmbeddedBrowser({
     let frame = 0;
     const check = () => {
       frame = 0;
-      const open = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')).some((el) => {
+      // Select popups too: one left open under the page is invisible, and its
+      // dismiss layer keeps the tabs and toolbar from taking a click.
+      const open = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="select-content"]')).some((el) => {
         const rect = el.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== "hidden";
       });
@@ -953,14 +969,58 @@ export function EmbeddedBrowser({
     const observer = new MutationObserver(() => { if (!frame) frame = requestAnimationFrame(check); });
     observer.observe(document.body, { childList: true, subtree: true });
     check();
-    // Toasts go to the top, where the browser's own controls are, not behind the page.
-    setToasterPosition("top-center");
     return () => {
       observer.disconnect();
       if (frame) cancelAnimationFrame(frame);
-      setToasterPosition(null);
     };
   }, []);
+
+  // Toasts can't go behind the page (it's drawn over the App) and mustn't sit on
+  // the tabs and address bar either (they used to, top-center, for 8–12 s at a
+  // time, and hovering one to reach the address bar kept it there). They go to
+  // the App's sidebar beside the browser, else the side panel, else a slim
+  // click-through line over the right end of the tab row.
+  useEffect(() => {
+    const root = rootRef.current;
+    // Rendered only once the desktop bridge is there (not in the first, hydrating render).
+    if (!bridge || !root) return;
+    let lastKey = "";
+    const sync = () => {
+      const rect = (el: Element | null | undefined) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 ? r : null;
+      };
+      const sidePanel = Array.from(root.querySelectorAll("[data-browser-side-panel]"))
+        .map((el) => rect(el))
+        .filter((r): r is DOMRect => !!r)
+        .sort((a, b) => b.width - a.width)[0] ?? null;
+      const slot = pickBrowserToastSlot({
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        root: rect(root),
+        sidebar: rect(document.querySelector("aside.app-sidebar")),
+        sidePanel,
+        header: rect(chromeRef.current),
+      });
+      const key = toastSlotKey(slot);
+      if (key === lastKey) return;
+      lastKey = key;
+      setToasterPosition(slot);
+    };
+    const observer = new ResizeObserver(sync);
+    observer.observe(root);
+    if (panelRef.current) observer.observe(panelRef.current);
+    if (chromeRef.current) observer.observe(chromeRef.current);
+    // The App sidebar collapsing/expanding and full-window mode move things without resizing the page box.
+    const timer = window.setInterval(sync, 600);
+    window.addEventListener("resize", sync);
+    return () => {
+      observer.disconnect();
+      window.clearInterval(timer);
+      window.removeEventListener("resize", sync);
+      setToasterPosition(null);
+    };
+  }, [bridge]);
 
   useEffect(() => {
     if (!bridge || !submittedRecognition || submittedRecognition.result || submittedRecognition.tabId !== tabsState.activeId) return;
@@ -1040,33 +1100,51 @@ export function EmbeddedBrowser({
     if (!bridge || !panelRef.current) return;
     const el = panelRef.current;
     if (overlayOpen) {
-      let cancelled = false;
-      const last = frozenRef.current;
-      const fresh = last && last.tabId === activeIdRef.current && last.url === currentUrlRef.current && Date.now() - last.at < 3000;
-      if (fresh || !currentUrlRef.current) bridge.setBounds(null);
-      else void captureFrame().finally(() => { if (!cancelled) bridge.setBounds(null); });
-      return () => { cancelled = true; };
+      // The page goes aside at once (the cleanup below already did, coming
+      // from an open page) and the still taken as the pointer came up to the
+      // controls stands in for it. A capture now would find the page gone.
+      void bridge.setBounds(null);
+      return;
     }
-    const report = () => {
-      const rect = el.getBoundingClientRect();
-      const x = Math.max(0, rect.left);
-      const y = Math.max(0, rect.top);
-      const width = Math.min(rect.right, window.innerWidth) - x;
-      const height = Math.min(rect.bottom, window.innerHeight) - y;
-      bridge.setBounds(width > 0 && height > 0 ? { x, y, width, height } : null);
+    let lastKey = "";
+    const report = (force = false) => {
+      const bounds = computeBrowserViewBounds(
+        el.getBoundingClientRect(),
+        chromeRef.current?.getBoundingClientRect(),
+        { width: window.innerWidth, height: window.innerHeight }
+      );
+      const key = boundsKey(bounds);
+      if (!force && key === lastKey) return;
+      lastKey = key;
+      void bridge.setBounds(bounds);
     };
-    report();
-    const observer = new ResizeObserver(report);
+    const onLayout = () => report();
+    report(true);
+    // A bar showing up above the page (领航, 查找, an infobar) moves the page
+    // box without resizing it in 自定义高度, and the native page used to stay
+    // where it was — on top of that bar. Watch the controls' box too, and look
+    // a few times a second for anything else that moves the page box.
+    const observer = new ResizeObserver(onLayout);
     observer.observe(el);
-    window.addEventListener("resize", report);
-    window.addEventListener("scroll", report, true);
+    if (chromeRef.current) observer.observe(chromeRef.current);
+    if (rootRef.current) observer.observe(rootRef.current);
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      ticks += 1;
+      // Now and then say it again even unchanged, in case the main process dropped it.
+      report(ticks % 10 === 0);
+    }, 400);
+    window.addEventListener("resize", onLayout);
+    window.addEventListener("scroll", onLayout, true);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", report);
-      window.removeEventListener("scroll", report, true);
-      bridge.setBounds(null);
+      window.clearInterval(timer);
+      window.removeEventListener("resize", onLayout);
+      window.removeEventListener("scroll", onLayout, true);
+      void bridge.setBounds(null);
     };
-  }, [bridge, overlayOpen, captureFrame]);
+  }, [bridge, overlayOpen]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -1601,6 +1679,32 @@ export function EmbeddedBrowser({
     }
   }
 
+  // What the toolbar has to hold decides how much of it can be words: status
+  // pills, 领航 and then 一键填写 drop their labels before anything is pushed
+  // past the right edge (小欧, 填写助手 and ⋮ used to be, at ordinary widths).
+  const toolbarContent: ToolbarContent = {
+    password: tabsState.activeId !== null && !!activeLogin,
+    pending: pendingChangeCount > 0,
+    confirm: tabsState.tabs.some(isConfirmCandidate),
+    nextReady: tabsState.tabs.some((t) => isConfirmCandidate(t) && t.fillState?.status === "ready"),
+    autopilot: !!bridge?.autopilotStart,
+    busy: autofilling,
+    fillLabelChars: fillModules.length === ALL_FILL_MODULES.length ? 4 : 6,
+  };
+  const toolbarNeedsFull = toolbarWidthNeeded("full", toolbarContent);
+  const toolbarNeedsCompact = toolbarWidthNeeded("compact", toolbarContent);
+  const [toolbarDensity, setToolbarDensity] = useState<ToolbarDensity>("full");
+  useEffect(() => {
+    const el = toolbarRef.current;
+    if (!bridge || !el) return;
+    const observer = new ResizeObserver(() => {
+      const width = el.clientWidth;
+      setToolbarDensity(width >= toolbarNeedsFull ? "full" : width >= toolbarNeedsCompact ? "compact" : "tight");
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [bridge, toolbarNeedsFull, toolbarNeedsCompact]);
+
   if (!bridge) {
     let queuedLinks: { url: string; company?: string; title?: string }[] = [];
     if (typeof window !== "undefined") {
@@ -1752,13 +1856,14 @@ export function EmbeddedBrowser({
 
   return (
     <div
+      ref={rootRef}
       className={cn(
         "browser-chrome flex flex-col overflow-hidden bg-muted dark:bg-background",
         expanded ? "fixed inset-0 z-[45]" : "rounded-xl border shadow-[0_1px_3px_rgb(0_0_0/0.06),0_8px_24px_-12px_rgb(0_0_0/0.18)]",
         !expanded && autoHeight && "h-[calc(100dvh-1.75rem)] min-h-[26rem]"
       )}
     >
-      <div className="flex shrink-0 flex-col" onPointerEnter={refreshFrame}>
+      <div ref={chromeRef} className="flex shrink-0 flex-col" onPointerEnter={refreshFrame}>
         <TabStrip
           tabs={tabsState.tabs}
           activeId={tabsState.activeId}
@@ -1772,14 +1877,14 @@ export function EmbeddedBrowser({
         />
 
         {/* toolbar */}
-        <div className="browser-toolbar flex h-11 shrink-0 items-center gap-1 border-b bg-card px-2">
+        <div ref={toolbarRef} data-density={toolbarDensity} className="browser-toolbar flex h-11 shrink-0 items-center gap-1 border-b bg-card px-2">
           <ToolbarIcon label="收起 / 展开主侧栏" className="hidden md:inline-flex" onClick={() => window.dispatchEvent(new Event("cp:sidebar-toggle"))}><PanelLeft /></ToolbarIcon>
           <ToolbarIcon label="后退" shortcut={`${mod}[`} disabled={!activeTab?.canGoBack} onClick={() => bridge.back()}><ArrowLeft /></ToolbarIcon>
           <ToolbarIcon label="前进" shortcut={`${mod}]`} disabled={!activeTab?.canGoForward} onClick={() => bridge.forward()}><ArrowRight /></ToolbarIcon>
           <ToolbarIcon label={activeTab?.loading ? "停止加载" : "重新加载"} shortcut={activeTab?.loading ? undefined : `${mod}R`} disabled={!currentUrl} onClick={() => (activeTab?.loading ? bridge.stop() : bridge.reload())}>
             {activeTab?.loading ? <X /> : <RotateCw />}
           </ToolbarIcon>
-          <div className="mx-1 min-w-0 flex-1">
+          <div className="mx-1 min-w-[7.5rem] flex-1">
             <Omnibox
               url={currentUrl}
               links={quickLinks}
@@ -1795,70 +1900,79 @@ export function EmbeddedBrowser({
             />
           </div>
           {activeLogin && tabsState.activeId !== null && (
-            <PasswordKeyButton bridge={bridge} tabId={tabsState.activeId} state={activeLogin} onManage={() => setPasswordsOpen(true)} />
+            <PasswordKeyButton bridge={bridge} tabId={tabsState.activeId} state={activeLogin} onManage={() => setPasswordsOpen(true)} onOpenChange={setKeyMenuOpen} />
           )}
 
-          {pendingChangeCount > 0 && (
-            <button
-              type="button"
-              onClick={() => (assistantOpen && assistantTab === "pending" ? closePanel() : openPanel("pending"))}
-              title="你在网页上手填或修改的内容，点击直接在侧边栏核对确认"
-              className={cn(
-                "flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors",
-                assistantOpen && assistantTab === "pending"
-                  ? "bg-amber-500/25 text-amber-800 dark:text-amber-300"
-                  : "bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400"
+          {(pendingChangeCount > 0 || confirmCandidates.length > 0) && (
+            // Status pills give way first: when even icon + count can't fit, they're cut, not ⋮.
+            <div className={cn("flex min-w-0 items-center gap-1", toolbarDensity === "tight" && "overflow-hidden")}>
+              {pendingChangeCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => (assistantOpen && assistantTab === "pending" ? closePanel() : openPanel("pending"))}
+                  aria-label={`待核对 ${pendingChangeCount}`}
+                  title="你在网页上手填或修改的内容，点击直接在侧边栏核对确认"
+                  className={cn(
+                    "flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors",
+                    assistantOpen && assistantTab === "pending"
+                      ? "bg-amber-500/25 text-amber-800 dark:text-amber-300"
+                      : "bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400"
+                  )}
+                >
+                  <NotebookPen className="size-3.5" />{toolbarDensity === "full" ? `待核对 ${pendingChangeCount}` : pendingChangeCount}
+                </button>
               )}
-            >
-              <NotebookPen className="size-3.5" />待核对 {pendingChangeCount}
-            </button>
-          )}
 
-          {confirmCandidates.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setPendingListOpen(true)}
-              title="查看所有打开岗位的自动填写进度与待核对提交清单"
-              className={cn(
-                "flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors",
-                readyConfirmCount > 0
-                  ? "bg-emerald-500/14 text-emerald-700 hover:bg-emerald-500/22 dark:text-emerald-300"
-                  : "bg-muted text-foreground hover:bg-muted/80"
+              {confirmCandidates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPendingListOpen(true)}
+                  aria-label={`待确认清单 ${readyConfirmCount > 0 ? `${readyConfirmCount}/${confirmCandidates.length}` : confirmCandidates.length}`}
+                  title="查看所有打开岗位的自动填写进度与待核对提交清单"
+                  className={cn(
+                    "flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors",
+                    readyConfirmCount > 0
+                      ? "bg-emerald-500/14 text-emerald-700 hover:bg-emerald-500/22 dark:text-emerald-300"
+                      : "bg-muted text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  {tabsState.batchRunning ? <Loader2 className="size-3.5 animate-spin text-primary" /> : <ClipboardCheck className="size-3.5" />}
+                  {toolbarDensity === "full" && "待确认清单 "}{readyConfirmCount > 0 ? `${readyConfirmCount}/${confirmCandidates.length}` : confirmCandidates.length}
+                </button>
               )}
-            >
-              {tabsState.batchRunning ? <Loader2 className="size-3.5 animate-spin text-primary" /> : <ClipboardCheck className="size-3.5" />}
-              待确认清单 {readyConfirmCount > 0 ? `${readyConfirmCount}/${confirmCandidates.length}` : confirmCandidates.length}
-            </button>
-          )}
 
-          {readyConfirmCount > 0 && (
-            <button
-              type="button"
-              onClick={() => void handleNextReadyTab()}
-              title={`跳到下一个待核对提交的岗位 (${mod}⇧])`}
-              className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-emerald-700"
-            >
-              <ArrowUpRight className="size-3.5" />
-              下一个待核对
-              <span className="rounded-full bg-white/20 px-1.5 text-[10px] leading-4">{readyConfirmCount}</span>
-            </button>
+              {readyConfirmCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleNextReadyTab()}
+                  aria-label={`下一个待核对（还有 ${readyConfirmCount} 个）`}
+                  title={`跳到下一个待核对提交的岗位 (${mod}⇧])`}
+                  className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-emerald-700"
+                >
+                  <ArrowUpRight className="size-3.5" />
+                  {toolbarDensity === "full" && "下一个待核对"}
+                  <span className="rounded-full bg-white/20 px-1.5 text-[10px] leading-4">{readyConfirmCount}</span>
+                </button>
+              )}
+            </div>
           )}
 
           {busy ? (
-            <Button size="sm" variant="outline" className="shrink-0" onClick={() => void bridge.cancelAutofill(tabsState.activeId ?? undefined)} title="暂停填写，已填入的内容保留；之后可以继续填写">
-              <Loader2 className="animate-spin" />填写中 · 暂停
+            <Button size="sm" variant="outline" className="shrink-0" onClick={() => void bridge.cancelAutofill(tabsState.activeId ?? undefined)} aria-label="填写中 · 暂停" title="暂停填写，已填入的内容保留；之后可以继续填写">
+              <Loader2 className="animate-spin" />{toolbarDensity === "tight" ? "暂停" : "填写中 · 暂停"}
             </Button>
           ) : (
             <div className="flex shrink-0 items-center">
               <Button
                 size="sm"
-                className="rounded-r-none pr-2.5"
+                className={cn("rounded-r-none", toolbarDensity === "tight" ? "px-2" : "pr-2.5")}
                 disabled={!currentUrl || !fillModules.length}
                 onClick={() => handleAutofill()}
-                title={`仅补空白字段，已填内容保留\n简历：${resumeName} · 范围：${scopeLabel}`}
+                aria-label={fillLabel}
+                title={`${fillLabel}：仅补空白字段，已填内容保留\n简历：${resumeName} · 范围：${scopeLabel}`}
               >
                 <Sparkles />
-                {fillLabel}
+                {toolbarDensity !== "tight" && fillLabel}
               </Button>
               <DropdownMenu open={fillMenuOpen} onOpenChange={setFillMenuOpen}>
                 <DropdownMenuTrigger render={<Button size="sm" className="rounded-l-none border-l border-l-current/25 px-1.5" aria-label="填写选项" title="简历、填写范围和自动化选项" />}>
@@ -1923,13 +2037,14 @@ export function EmbeddedBrowser({
             <Button
               size="sm"
               variant={autopilotOpen || (tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running) ? "secondary" : "outline"}
-              className="shrink-0 gap-1"
+              className={cn("shrink-0 gap-1", toolbarDensity !== "full" && "px-2")}
               disabled={!currentUrl}
               onClick={() => setAutopilotOpen((open) => !open)}
+              aria-label={tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running ? "领航中" : "领航"}
               title="网申领航：自动推进多步网申表单，遇验证码/登录/协议与最终提交前强制暂停交给你"
             >
               <Compass className={cn("size-3.5", tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running && "animate-spin text-primary")} />
-              {tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running ? "领航中" : "领航"}
+              {toolbarDensity === "full" && (tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running ? "领航中" : "领航")}
             </Button>
           )}
 
@@ -2457,7 +2572,7 @@ export function EmbeddedBrowser({
         </div>
 
         {agentMounted && (
-          <div className={cn("assistant-panel flex w-[min(400px,40vw)] min-w-[320px] shrink-0 flex-col border-l bg-card", !agentOpen && "hidden")} onPointerEnter={refreshFrame}>
+          <div data-browser-side-panel="" className={cn("assistant-panel flex w-[min(400px,40vw)] min-w-[320px] shrink-0 flex-col border-l bg-card", !agentOpen && "hidden")} onPointerEnter={refreshFrame}>
             <AgentChat
               askText={agentAsk}
               onAskConsumed={() => setAgentAsk(null)}
@@ -2483,7 +2598,7 @@ export function EmbeddedBrowser({
         )}
 
         {assistantOpen && (
-          <div className="flex shrink-0" onPointerEnter={refreshFrame}>
+          <div data-browser-side-panel="" className="flex shrink-0" onPointerEnter={refreshFrame}>
             <ApplicationAssistant
               key={activeTab?.id ?? "none"}
               bridge={bridge}

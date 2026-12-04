@@ -664,6 +664,304 @@ function syncAiKeysForProfile(rootUserData, targetProfileId, { sourceProfileId, 
   }
 }
 
+const SAFE_CROSS_TENANT_MAPPING_REF_RE =
+  /^(?:name|gender|birthDate|currentCity|country|nationality|englishName|exchange|targetRole|selfIntro|politics|hometown|ethnicity|english|expectedSalary|availableFrom|internshipDuration|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|employmentStatus|workYears|noticePeriod|preferredCities)$/;
+
+const PORTABLE_MAPPING_REF_RE =
+  /^(?:name|phone|email|gender|birthDate|currentCity|preferredCities|country|nationality|englishName|exchange|targetRole|recruitmentType|acceptConvert|selfIntro|politics|hometown|ethnicity|english|wechat|qq|expectedSalary|availableFrom|internshipDuration|address|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|idType|idNumber|passportNumber|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|relativeInCompany|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|emergencyName|emergencyRelation|emergencyPhone|employmentStatus|workYears|currentSalary|noticePeriod|leaveReason|managementScale|nonCompete|summary:(?:education|experience|project|award|campus|skill|language)|row:(?:education|experience|project|award|campus|skill|language):\d+:(?:school|major|department|degree|gpa|start|end|company|role|name|description|responsibilities|link|teamSize|issuer|level|category|date|language|score|range|summary))$/;
+
+const SYNC_MAX_STORED_MAPPINGS = 1000;
+const SYNC_CONTEXT_KEY_MAX = 16384;
+const SYNC_FIELD_KEY_MAX = 2000;
+/** Page addresses carrying login / identity parameters stay in their own profile (same rule as the rules-pack export). */
+const SYNC_SECRET_PARAM_RE =
+  /[?&#/;](?:access_?token|refresh_?token|id_?token|token|ticket|session(?:_?id)?|sid|jsessionid|auth(?:_?code)?|authorization|code|state|sign(?:ature)?|password|passwd|pwd|phone|mobile|tel|e?mail|openid|unionid|uid|user_?id|candidate_?id|resume_?id|apply_?id|application_?id|api_?key|key)=/i;
+
+/**
+ * Returns the contextKey byte-for-byte when it is a shape the field matcher
+ * understands, else null. Keys are never rewritten: the matcher compares them
+ * exactly, so a stripped query or `#` route would point at a page that is never
+ * visited (tenant `?company=`, Moka `#/apply`, `?jobId=` pages).
+ */
+function sanitizeSyncContextKey(rawKey) {
+  if (typeof rawKey !== "string") return null;
+  const key = rawKey;
+  if (!key.trim() || key !== key.trim() || key.length > SYNC_CONTEXT_KEY_MAX) return null;
+  if (key.startsWith("job:v1:")) return null;
+  if (key.startsWith("host:")) return /^host:[^\s/?#]+$/.test(key) ? key : null;
+  if (key.startsWith("ats:v1:")) return /^ats:v1:[a-z0-9_-]+$/i.test(key) ? key : null;
+  const prefixMatch = /^(page:v2:|tenant:v2:)/.exec(key);
+  if (!prefixMatch) return null;
+  try {
+    const parsed = new URL(key.slice(prefixMatch[1].length));
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseRawAutofillMappings(rawValue) {
+  if (!rawValue) return [];
+  let parsed = rawValue;
+  if (typeof rawValue === "string") {
+    try {
+      parsed = JSON.parse(rawValue);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (item) =>
+      item &&
+      typeof item === "object" &&
+      !Array.isArray(item) &&
+      typeof item.contextKey === "string" &&
+      typeof item.fieldKey === "string" &&
+      typeof item.ref === "string"
+  );
+}
+
+/** Error whose message is plain Chinese meant for the user (no SQLite internals). */
+function syncUserError(message, cause) {
+  const err = new Error(message);
+  err.userMessage = message;
+  if (cause) err.cause = cause;
+  return err;
+}
+
+/** Plain-Chinese reason for a target profile that could not be synced. Never raw SQLite text. */
+function describeSyncFailure(err) {
+  const text = `${err?.code || ""} ${err?.errstr || ""} ${err?.message || ""}`;
+  if (/SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked|\bbusy\b/i.test(text)) {
+    return "该档案的数据库正被占用，未写入任何规则，请稍后重试";
+  }
+  if (/SQLITE_CORRUPT|SQLITE_NOTADB|not a database|malformed/i.test(text)) {
+    return "该档案的数据库文件损坏或无法识别，已跳过（未改动任何数据）";
+  }
+  if (/SQLITE_READONLY|readonly|read-only|EACCES|EPERM|permission/i.test(text)) {
+    return "没有写入该档案数据库的权限，已跳过（未改动任何数据）";
+  }
+  if (/SQLITE_FULL|ENOSPC|disk is full/i.test(text)) {
+    return "磁盘空间不足，未写入任何规则";
+  }
+  return "写入该档案时出错，已跳过（未改动任何数据）";
+}
+
+function readSourceAutofillMappings(dataDir, { includeGenericMappings = true } = {}) {
+  const dbPath = path.join(dataDir, "local.db");
+  if (!fs.existsSync(dbPath)) return [];
+  let db = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true, timeout: 3000 });
+    const tables = new Set(
+      db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name)
+    );
+    if (!tables.has("User")) return [];
+    const userCols = new Set(db.prepare('PRAGMA table_info("User")').all().map((c) => c.name));
+    if (!userCols.has("autofillMappings")) return [];
+
+    const row =
+      db.prepare('SELECT "autofillMappings" FROM "User" WHERE "id" = ? LIMIT 1').get(LOCAL_USER_ID) ||
+      db.prepare('SELECT "autofillMappings" FROM "User" LIMIT 1').get();
+    const rawList = parseRawAutofillMappings(row?.autofillMappings);
+    const refRegex = includeGenericMappings ? PORTABLE_MAPPING_REF_RE : SAFE_CROSS_TENANT_MAPPING_REF_RE;
+    const byKey = new Map();
+
+    for (const item of rawList) {
+      if (!refRegex.test(item.ref)) continue;
+      // Keys are copied whole — the matcher compares contextKey and fieldKey exactly.
+      const contextKey = sanitizeSyncContextKey(item.contextKey);
+      if (!contextKey || SYNC_SECRET_PARAM_RE.test(contextKey)) continue;
+      const fieldKey = item.fieldKey;
+      if (!fieldKey.trim() || fieldKey.length > SYNC_FIELD_KEY_MAX) continue;
+      const key = `${contextKey}::${fieldKey}`;
+      const entry = { contextKey, fieldKey, ref: item.ref };
+      if (typeof item.atsFamily === "string" && item.atsFamily.trim()) {
+        entry.atsFamily = item.atsFamily.trim().slice(0, 60);
+      }
+      // Later entries are the newer corrections: they win on a duplicate key.
+      byKey.set(key, entry);
+    }
+    return [...byKey.values()];
+  } catch (err) {
+    throw syncUserError("读取当前档案的映射规则失败（数据库被占用或无法识别），没有改动任何档案，请稍后重试", err);
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
+  }
+}
+
+/** The stored mappings array exactly as saved (every entry kept), or null when it cannot be read. */
+function parseStoredMappingsArray(rawValue) {
+  if (rawValue === null || rawValue === undefined || rawValue === "") return [];
+  let parsed = rawValue;
+  if (typeof rawValue === "string") {
+    try {
+      parsed = JSON.parse(rawValue);
+    } catch {
+      return null;
+    }
+  }
+  if (parsed === null) return [];
+  return Array.isArray(parsed) ? parsed : null;
+}
+
+/**
+ * Syncs ONLY non-PII universal `User.autofillMappings` (fieldKey -> canonical profile slot)
+ * from the active (or specified) profile's SQLite DB into selected target profiles' SQLite DBs.
+ * Non-destructive: never overwrites or drops existing mappings and NEVER touches target personal
+ * info (User.name/phone/contactEmail/applicationProfile/AutofillAnswer/etc.). Each target is
+ * written in its own transaction; a target that fails is reported and the others still sync.
+ */
+function syncAutofillRules(
+  rootUserData,
+  { sourceProfileId, targetProfileIds = [], includeGenericMappings = true } = {}
+) {
+  const state = readProfilesState(rootUserData);
+  const resolvedSourceId =
+    sourceProfileId && isValidProfileId(sourceProfileId) && state.profiles.some((p) => p.id === sourceProfileId)
+      ? sourceProfileId
+      : state.activeProfileId;
+
+  const sourceDir = resolveProfileDataDir(rootUserData, resolvedSourceId);
+  const sourceMappings = readSourceAutofillMappings(sourceDir, { includeGenericMappings });
+
+  const requestedIds = Array.isArray(targetProfileIds)
+    ? [...new Set(targetProfileIds.map((id) => String(id || "").trim()).filter(Boolean))]
+    : [];
+
+  const profileById = new Map(state.profiles.map((p) => [p.id, p]));
+  const syncedProfiles = [];
+
+  for (const targetId of requestedIds) {
+    if (targetId === resolvedSourceId || !isValidProfileId(targetId)) continue;
+    const profileMeta = profileById.get(targetId);
+    if (!profileMeta) continue;
+
+    const base = { id: profileMeta.id, name: profileMeta.name, addedMappings: 0, skippedMappings: 0, cappedMappings: 0 };
+    const uninitialized = {
+      ...base,
+      initialized: false,
+      status: "uninitialized",
+      message: "该档案还没有初始化（切换进去打开一次后再同步）",
+    };
+    const targetDbPath = path.join(resolveProfileDataDir(rootUserData, targetId), "local.db");
+    if (!fs.existsSync(targetDbPath)) {
+      syncedProfiles.push(uninitialized);
+      continue;
+    }
+
+    let targetDb = null;
+    let inTransaction = false;
+    try {
+      targetDb = new DatabaseSync(targetDbPath, { timeout: 5000 });
+      const tables = new Set(
+        targetDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name)
+      );
+      const userCols = tables.has("User")
+        ? new Set(targetDb.prepare('PRAGMA table_info("User")').all().map((c) => c.name))
+        : new Set();
+      if (!userCols.has("autofillMappings")) {
+        syncedProfiles.push(uninitialized);
+        continue;
+      }
+
+      // Read and write under one write lock so nothing slips in between.
+      targetDb.exec("BEGIN IMMEDIATE");
+      inTransaction = true;
+      const targetUser =
+        targetDb.prepare('SELECT "id", "autofillMappings" FROM "User" WHERE "id" = ? LIMIT 1').get(LOCAL_USER_ID) ||
+        targetDb.prepare('SELECT "id", "autofillMappings" FROM "User" LIMIT 1').get();
+      if (!targetUser) {
+        targetDb.exec("ROLLBACK");
+        inTransaction = false;
+        syncedProfiles.push(uninitialized);
+        continue;
+      }
+
+      const stored = parseStoredMappingsArray(targetUser.autofillMappings);
+      if (!stored) {
+        targetDb.exec("ROLLBACK");
+        inTransaction = false;
+        syncedProfiles.push({
+          ...base,
+          initialized: true,
+          status: "failed",
+          message: "该档案已保存的映射规则无法识别，已跳过（未改动任何数据）",
+        });
+        continue;
+      }
+
+      const existingKeys = new Set(
+        parseRawAutofillMappings(stored).map((m) => `${m.contextKey}::${m.fieldKey}`)
+      );
+      // The cap only ever turns away incoming rules — the target's own ones all stay.
+      let room = Math.max(0, SYNC_MAX_STORED_MAPPINGS - stored.length);
+      const added = [];
+      let skippedMappings = 0;
+      let cappedMappings = 0;
+
+      for (const incoming of sourceMappings) {
+        const key = `${incoming.contextKey}::${incoming.fieldKey}`;
+        if (existingKeys.has(key)) {
+          skippedMappings += 1;
+          continue;
+        }
+        if (room <= 0) {
+          cappedMappings += 1;
+          continue;
+        }
+        room -= 1;
+        existingKeys.add(key);
+        added.push(incoming);
+      }
+
+      if (added.length > 0) {
+        targetDb
+          .prepare('UPDATE "User" SET "autofillMappings" = ? WHERE "id" = ?')
+          .run(JSON.stringify([...stored, ...added]), targetUser.id);
+        targetDb.exec("COMMIT");
+      } else {
+        targetDb.exec("ROLLBACK");
+      }
+      inTransaction = false;
+
+      syncedProfiles.push({
+        ...base,
+        addedMappings: added.length,
+        skippedMappings,
+        cappedMappings,
+        initialized: true,
+        status: added.length > 0 ? "synced" : "unchanged",
+        message:
+          added.length > 0
+            ? `新增 ${added.length} 条，跳过已有 ${skippedMappings} 条${cappedMappings > 0 ? `，${cappedMappings} 条因已达 1000 条上限未写入` : ""}`
+            : cappedMappings > 0
+              ? "该档案的映射规则已达 1000 条上限，未写入新规则"
+              : "已包含全部规则，无需同步",
+      });
+    } catch (err) {
+      if (inTransaction) {
+        try { targetDb?.exec("ROLLBACK"); } catch { /* ignore */ }
+      }
+      syncedProfiles.push({
+        ...base,
+        status: "failed",
+        message: describeSyncFailure(err),
+      });
+    } finally {
+      try { targetDb?.close(); } catch { /* ignore */ }
+    }
+  }
+
+  return {
+    ok: true,
+    sourceProfileId: resolvedSourceId,
+    totalSourceMappings: sourceMappings.length,
+    syncedProfiles,
+  };
+}
+
 module.exports = {
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
@@ -688,4 +986,5 @@ module.exports = {
   setActiveProfile,
   deleteProfile,
   syncAiKeysForProfile,
+  syncAutofillRules,
 };

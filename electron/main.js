@@ -21,6 +21,7 @@ const {
   setActiveProfile,
   deleteProfile,
   syncAiKeysForProfile,
+  syncAutofillRules,
   ensureProfileSecret,
 } = require("./profiles.cjs");
 
@@ -913,6 +914,54 @@ ipcMain.handle("profiles:sync-ai-keys", (event, targetProfileId) => {
     };
   } catch (err) {
     return { ok: false, synced: 0, skipped: 0, message: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle("profiles:sync-autofill-rules", (event, rawPayload) => {
+  assertTrustedMainFrame(event);
+  try {
+    const targetProfileIds = Array.isArray(rawPayload?.targetProfileIds)
+      ? rawPayload.targetProfileIds.map((id) => String(id || "").trim()).filter(Boolean)
+      : [];
+    if (targetProfileIds.length === 0) {
+      return { ok: false, syncedProfiles: [], message: "请至少选择一个目标求职人档案" };
+    }
+    const includeGenericMappings = rawPayload?.includeGenericMappings !== false;
+    const outcome = syncAutofillRules(rootUserDataDir(), {
+      targetProfileIds,
+      includeGenericMappings,
+    });
+    // Only profiles that really received rules are counted as synced.
+    const synced = outcome.syncedProfiles.filter((p) => p.status === "synced");
+    const failed = outcome.syncedProfiles.filter((p) => p.status === "failed");
+    const uninitialized = outcome.syncedProfiles.filter((p) => p.status === "uninitialized");
+    const totalAdded = synced.reduce((sum, p) => sum + p.addedMappings, 0);
+    const totalSkipped = outcome.syncedProfiles.reduce((sum, p) => sum + p.skippedMappings, 0);
+    const totalCapped = outcome.syncedProfiles.reduce((sum, p) => sum + (p.cappedMappings || 0), 0);
+    const parts = [];
+    if (outcome.totalSourceMappings === 0) {
+      parts.push("当前档案暂无可同步的通用字段映射规则");
+    } else if (synced.length > 0) {
+      parts.push(
+        `已向 ${synced.length} 个档案同步 ${totalAdded} 条通用映射规则（跳过 ${totalSkipped} 条已有规则，不含任何个人隐私）`
+      );
+    } else if (failed.length === 0 && uninitialized.length === outcome.syncedProfiles.length) {
+      parts.push("所选档案都还没有初始化，切换进去打开一次后再同步");
+    } else if (failed.length === 0 && totalCapped === 0) {
+      parts.push("所选档案已包含全部可同步的映射规则，无需重复同步");
+    }
+    if (totalCapped > 0) parts.push(`${totalCapped} 条因目标档案已存满 1000 条映射规则未写入`);
+    if (failed.length > 0) {
+      parts.push(`${failed.length} 个档案未能同步：${failed.map((p) => `「${p.name}」${p.message}`).join("；")}`);
+    }
+    return { ...outcome, message: parts.join("；") };
+  } catch (err) {
+    console.error("[profiles:sync-autofill-rules]", err);
+    return {
+      ok: false,
+      syncedProfiles: [],
+      message: err?.userMessage || "同步失败：读取档案数据时出错，没有改动任何档案，请稍后重试",
+    };
   }
 });
 

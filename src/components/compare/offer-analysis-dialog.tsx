@@ -7,6 +7,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { analyzeOffer, type OfferAnalysis } from "@/lib/actions/offer-negotiation";
+import {
+  OfferNegotiationButton,
+  type NegotiationOfferOption,
+} from "@/components/compare/offer-negotiation-drawer";
+import type { PipelineLeverageItem } from "@/lib/offer-negotiation";
 
 const CONFIDENCE = {
   high: { label: "可信度较高", variant: "default" as const },
@@ -17,9 +22,17 @@ const CONFIDENCE = {
 export function OfferAnalysisDialog({
   applicationId,
   offerLabel,
+  negotiationOffer,
+  pipelineItems = [],
+  candidateName = null,
+  hasAiConfig = false,
 }: {
   applicationId: string;
   offerLabel: string;
+  negotiationOffer?: NegotiationOfferOption | null;
+  pipelineItems?: PipelineLeverageItem[];
+  candidateName?: string | null;
+  hasAiConfig?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -62,20 +75,47 @@ export function OfferAnalysisDialog({
                 填完整，分析才准。市场行情来自公开网页，查不到的会如实说查不到，不会拿同类公司
                 的印象凑数。
               </p>
-              <Button type="button" onClick={run} disabled={loading}>
-                <Handshake />
-                {loading ? "联网分析中，约需二十几秒..." : "开始分析"}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" onClick={run} disabled={loading}>
+                  <Handshake />
+                  {loading ? "联网分析中，约需二十几秒..." : "开始分析"}
+                </Button>
+                {negotiationOffer && (
+                  <OfferNegotiationButton
+                    label="直接生成谈薪 / 延期话术"
+                    variant="outline"
+                    size="default"
+                    initialOffer={negotiationOffer}
+                    pipelineItems={pipelineItems}
+                    candidateName={candidateName}
+                    hasAiConfig={hasAiConfig}
+                  />
+                )}
+              </div>
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant={CONFIDENCE[result.confidence].variant}>
-                  {CONFIDENCE[result.confidence].label}
-                </Badge>
-                <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={run}>
-                  {loading ? "重新分析中..." : "重新分析"}
-                </Button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={CONFIDENCE[result.confidence].variant}>
+                    {CONFIDENCE[result.confidence].label}
+                  </Badge>
+                  <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={run}>
+                    {loading ? "重新分析中..." : "重新分析"}
+                  </Button>
+                </div>
+                {negotiationOffer && (
+                  <OfferNegotiationButton
+                    label="据此生成谈薪话术"
+                    variant="outline"
+                    size="sm"
+                    initialScenario="argue_salary"
+                    initialOffer={negotiationOffer}
+                    pipelineItems={pipelineItems}
+                    candidateName={candidateName}
+                    hasAiConfig={hasAiConfig}
+                  />
+                )}
               </div>
 
               <div className="space-y-1">

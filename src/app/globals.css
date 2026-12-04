@@ -1906,6 +1906,31 @@ html[data-density="comfortable"] [data-slot="card"] {
   box-shadow: 0 0 0 1px var(--soft-line), 0 16px 38px -14px rgba(0, 0, 0, 0.18) !important;
 }
 
+/* 网申浏览器 with nothing beside the page: toasts sit slim over the right end
+   of the tab row, and clicks go through them to the tabs / toolbar under them
+   — only the toast's own buttons take a click. */
+.cp-toaster-compact [data-sonner-toast] {
+  pointer-events: none;
+}
+.cp-toaster-compact [data-sonner-toast] :is(button, a) {
+  pointer-events: auto;
+}
+.cp-toaster-compact [data-sonner-toast][data-styled="true"] {
+  padding: 6px 10px;
+  font-size: 12px;
+  gap: 6px;
+}
+.cp-toaster-compact [data-sonner-toast] :is([data-title], [data-description]) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.35;
+}
+.cp-toaster-compact [data-sonner-toast] [data-description] {
+  -webkit-line-clamp: 1;
+}
+
 /* 小欧's window */
 :is([data-style="soft"], [data-style="glass"]) .assistant-panel {
   border: none;

@@ -45,7 +45,19 @@ export function useSavedLogins(bridge: DesktopBridge | undefined) {
 }
 
 /** The key icon: this site's kept accounts, one click to fill; 密码管理. */
-export function PasswordKeyButton({ bridge, tabId, state, onManage }: { bridge: DesktopBridge; tabId: number; state: LoginState; onManage: () => void }) {
+export function PasswordKeyButton({
+  bridge,
+  tabId,
+  state,
+  onManage,
+  onOpenChange,
+}: {
+  bridge: DesktopBridge;
+  tabId: number;
+  state: LoginState;
+  onManage: () => void;
+  onOpenChange?: (open: boolean) => void;
+}) {
   const filled = !!state.filled;
   async function fill(id: string) {
     const result = await bridge.loginFill?.(tabId, id);
@@ -54,14 +66,14 @@ export function PasswordKeyButton({ bridge, tabId, state, onManage }: { bridge: 
     else toast.error(result.message ?? "没有填进去");
   }
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
         render={
           <button
             type="button"
             aria-label="保存的密码"
             title={filled ? `已填入保存的账号 ${state.filled}` : state.accounts.length ? `${state.site} 有 ${state.accounts.length} 个保存的账号` : "保存的密码"}
-            className={cn("grid size-8 shrink-0 place-items-center rounded-full transition-colors hover:bg-muted", filled ? "text-primary" : "text-muted-foreground")}
+            className={cn("grid size-7 shrink-0 place-items-center rounded-full transition-colors hover:bg-muted xl:size-8", filled ? "text-primary" : "text-muted-foreground")}
           />
         }
       >

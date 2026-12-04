@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, Briefcase, CheckCircle2, ClipboardCopy, Crosshair, FileText, FolderKanban, GraduationCap, ListChecks, NotebookPen, Paperclip, Plus, ScanSearch, Settings2, Sparkles, SquareDashedMousePointer, Trash2, Undo2, Upload, UserPlus, X } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, ArrowUpRight, Brain, Briefcase, CheckCircle2, ClipboardCopy, Crosshair, FileText, FolderKanban, GraduationCap, ListChecks, NotebookPen, Paperclip, Plus, ScanSearch, Settings2, Sparkles, SquareDashedMousePointer, Trash2, Undo2, Upload, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { InlinePendingReview } from "@/components/browser/inline-pending-review";
@@ -180,6 +181,16 @@ export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl
 
       {tab === "settings" && (
         <div className="space-y-5">
+          <Link
+            href="/settings?tab=autofill#memory-hub"
+            className="flex items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/[0.04] px-3 py-2 text-xs transition-colors hover:bg-primary/10"
+          >
+            <span className="flex items-center gap-1.5 font-medium text-foreground">
+              <Brain className="size-3.5 text-primary" />
+              打开记忆大脑与资料体检
+            </span>
+            <ArrowUpRight className="size-3.5 shrink-0 text-primary" />
+          </Link>
           <PageGapAndAttachmentWorkbench
             bridge={bridge}
             hasPage={hasPage}

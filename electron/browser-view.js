@@ -936,18 +936,66 @@ function sendTabsState() {
   send("browser:tabs", { tabs: live.map(tabState), activeId, batchRunning });
 }
 
+const MIN_VIEW_BOUNDS_SIZE = 24;
+
+function isValidBounds(rect) {
+  if (!rect || typeof rect !== "object") return false;
+  const { x, y, width, height } = rect;
+  return (
+    Number.isFinite(x) &&
+    Number.isFinite(y) &&
+    Number.isFinite(width) &&
+    Number.isFinite(height) &&
+    x >= 0 &&
+    y >= 0 &&
+    width >= MIN_VIEW_BOUNDS_SIZE &&
+    height >= MIN_VIEW_BOUNDS_SIZE
+  );
+}
+
+function normalizeSafeBounds(rect, zoom = 1) {
+  if (!rect || typeof rect !== "object") return null;
+  const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const rawX = Number(rect.x);
+  const rawY = Number(rect.y);
+  const rawW = Number(rect.width);
+  const rawH = Number(rect.height);
+  if (
+    !Number.isFinite(rawX) ||
+    !Number.isFinite(rawY) ||
+    !Number.isFinite(rawW) ||
+    !Number.isFinite(rawH) ||
+    rawY < 0 ||
+    rawW < MIN_VIEW_BOUNDS_SIZE ||
+    rawH < MIN_VIEW_BOUNDS_SIZE
+  ) {
+    return null;
+  }
+  const scaled = {
+    x: Math.max(0, Math.floor(rawX * scale)),
+    y: Math.ceil(rawY * scale),
+    width: Math.floor(rawW * scale),
+    height: Math.floor(rawH * scale),
+  };
+  return isValidBounds(scaled) ? scaled : null;
+}
+
 function attach(t) {
   if (!currentWindow || currentWindow.isDestroyed()) return;
+  if (!isValidBounds(lastBounds)) {
+    detach();
+    return;
+  }
   if (attachedView && (attachedView !== t.view || !hasPage(t))) {
     currentWindow.contentView.removeChildView(attachedView);
     attachedView = null;
   }
   if (!hasPage(t)) return;
-  if (lastBounds && attachedView !== t.view) {
+  if (attachedView !== t.view) {
     currentWindow.contentView.addChildView(t.view);
     attachedView = t.view;
   }
-  if (lastBounds) t.view.setBounds(lastBounds);
+  t.view.setBounds(lastBounds);
 }
 
 function detach() {
@@ -1243,6 +1291,8 @@ function createTab(url, { activate = true, deferLoad = false, pinned = false } =
       { label: "复制当前页面地址", click: () => clipboard.writeText(wc.getURL()) },
         { label: "在系统浏览器中打开", enabled: /^https?:\/\//i.test(wc.getURL()), click: () => openSafeExternalUrl(wc.getURL()) }
     );
+    // Focus stays with the page: after 粘贴 / 全选 the next keystrokes belong in
+    // the field that was right-clicked, not in the App around it.
     Menu.buildFromTemplate(template).popup({ window: currentWindow });
   });
   wc.on("did-create-window", (child) => {
@@ -2091,7 +2141,14 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         onToggleDevtools: () => toggleDevtoolsTab(tab.id),
       }
     );
-    Menu.buildFromTemplate(template).popup({ window: currentWindow });
+    Menu.buildFromTemplate(template).popup({
+      window: currentWindow,
+      callback: () => {
+        if (currentWindow && !currentWindow.isDestroyed()) {
+          try { currentWindow.webContents.focus(); } catch {}
+        }
+      },
+    });
   });
 
   handle("browser:get-last-session", () => {
@@ -2609,12 +2666,13 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     // The page measures in CSS pixels; the window places views in its own.
     // They differ by the app's zoom (⌘+/⌘−, or fitting a narrow window).
     const zoom = e.sender.getZoomFactor() || 1;
-    lastBounds = {
-      x: Math.round(rect.x * zoom),
-      y: Math.round(rect.y * zoom),
-      width: Math.round(rect.width * zoom),
-      height: Math.round(rect.height * zoom),
-    };
+    const safeBounds = normalizeSafeBounds(rect, zoom);
+    if (!safeBounds) {
+      lastBounds = null;
+      detach();
+      return;
+    }
+    lastBounds = safeBounds;
     const tab = activeTab() || createTab("about:blank");
     attach(tab);
   });
@@ -2834,7 +2892,16 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
   handle("browser:preview-frame", async () => {
     const tab = activeTab();
     if (!tab || !attachedView || attachedView !== tab.view || tab.view.webContents.isDestroyed()) return null;
-    const image = await tab.view.webContents.capturePage().catch(() => null);
+    let timer = null;
+    const image = await Promise.race([
+      tab.view.webContents.capturePage().catch(() => null),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), 800);
+        timer.unref?.();
+      }),
+    ]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
     if (!image || image.isEmpty()) return null;
     return `data:image/jpeg;base64,${image.toJPEG(82).toString("base64")}`;
   });
@@ -4119,5 +4186,7 @@ module.exports = {
     findNextReadyTab,
     sanitizeSessionEntries,
     buildTabMenuTemplate,
+    isValidBounds,
+    normalizeSafeBounds,
   },
 };
