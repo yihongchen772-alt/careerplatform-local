@@ -1222,7 +1222,9 @@ export function evaluateAutofillReadiness(
       .slice(0, 3)
       .map((i) => i.title.replace(/（[^）]+）/g, ""))
       .join("、");
-    hitRateTip = `补齐这 ${topFixable.length} 项高频必填（${names}${topFixable.length > 3 ? "等" : ""}），大厂自动填表一次命中率预计可从 ${estimatedHitRate}% 提升至 ${potentialHitRate}%`;
+    // The 缺口 chip counts every gap; say how these few relate to it instead of a second total.
+    const lead = gaps.length > topFixable.length ? `${gaps.length} 项缺口里先补齐` : "补齐这";
+    hitRateTip = `${lead} ${topFixable.length} 项高频必填（${names}${topFixable.length > 3 ? "等" : ""}），大厂自动填表一次命中率预计可从 ${estimatedHitRate}% 提升至 ${potentialHitRate}%`;
   } else {
     hitRateTip = `核心高频必填已全部就绪（预计命中率 ${estimatedHitRate}%），补齐 ${gaps.length} 项加分项可进一步提升至 ${potentialHitRate}%`;
   }

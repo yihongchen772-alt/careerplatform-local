@@ -20,6 +20,7 @@ import type { ToolCall, ToolSpec } from "@/lib/agent/llm";
 import type { ToolOutcome } from "@/lib/agent/run";
 import { orderStageHistory } from "@/lib/stage-order";
 import { effectiveRecruitmentType } from "@/lib/recruitment-track";
+import { formatSalaryRangeK, salaryKindForStage } from "@/lib/salary-format";
 
 // 小欧's tools. Reading anything is free; its own memory and plan it keeps by
 // itself (both are shown to the user and can be edited there); every change
@@ -265,7 +266,7 @@ export async function executeTool(userId: string, call: ToolCall, proposed: Assi
       });
       const data = {
         company: app.company.name, title: app.title, recruitmentType, stage: STAGE_LABELS[app.currentStage], appliedDate: ymd(app.appliedDate), source: app.source, referrer: app.referrer,
-        salary: app.salaryMin || app.salaryMax ? `${app.salaryMin ?? "?"}-${app.salaryMax ?? "?"}K` : null, offerNote: app.offerNote, growthNote: app.growthNote, overtimeNote: app.overtimeNote, commuteMinutes: app.commuteMinutes,
+        salary: formatSalaryRangeK(app.salaryMin, app.salaryMax, salaryKindForStage(app.currentStage)), offerNote: app.offerNote, growthNote: app.growthNote, overtimeNote: app.overtimeNote, commuteMinutes: app.commuteMinutes,
         rounds: orderStageHistory(app.stageHistory, app.appliedDate).map((row) => ({
           进度ID: row.id,
           stage: row.stageLabel || STAGE_LABELS[row.stage],
@@ -296,7 +297,7 @@ export async function executeTool(userId: string, call: ToolCall, proposed: Assi
       const match = position.positionMatches[0];
       const data = {
         company: position.company.name, title: position.title, track: position.track, department: position.department, location: position.location, recruitmentType: position.recruitmentType,
-        salary: position.salaryMin || position.salaryMax ? `${position.salaryMin ?? "?"}-${position.salaryMax ?? "?"}K` : null, deadline: ymd(position.deadline), status: position.status,
+        salary: formatSalaryRangeK(position.salaryMin, position.salaryMax, "posting"), deadline: ymd(position.deadline), status: position.status,
         jdUrl: position.jdUrl, careerUrl: position.company.careerUrl, jd: position.jdText?.slice(0, 7000) ?? "（没存 JD 正文，可用 read_webpage 读 jdUrl）",
         match: match ? { score: match.matchScore, recommendation: match.recommendation, detail: JSON.stringify(match.result).slice(0, 2500) } : "（还没做过 AI 匹配）",
       };

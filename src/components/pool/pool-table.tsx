@@ -59,6 +59,7 @@ import type { ConversionRow } from "@/lib/analytics";
 import { computeOpportunityScore, TIER_META, type OpportunityScore } from "@/lib/opportunity-score";
 import { RecruitmentTypeBadge, TrackSwitcher, useActiveTrack } from "@/components/layout/track-switcher";
 import { countByTrack, effectiveRecruitmentType, matchesTrackFilter, type TrackFilter } from "@/lib/recruitment-track";
+import { formatSalaryRangeK } from "@/lib/salary-format";
 
 export type PoolPosition = {
   id: string;
@@ -511,10 +512,8 @@ export function PoolTable({
                 {p.track && <span>{p.track}</span>}
                 {p.department && <span>{p.department}</span>}
                 {p.location && <span>{p.location}</span>}
-                {(p.salaryMin || p.salaryMax) && (
-                  <span>
-                    {p.salaryMin ?? "?"}-{p.salaryMax ?? "?"}K
-                  </span>
+                {formatSalaryRangeK(p.salaryMin, p.salaryMax, "posting") && (
+                  <span>{formatSalaryRangeK(p.salaryMin, p.salaryMax, "posting")}</span>
                 )}
                 {deadline && (
                   <span
@@ -663,9 +662,7 @@ export function PoolTable({
                 </TableCell>
                 {anySalary && (
                   <TableCell>
-                  {p.salaryMin || p.salaryMax
-                    ? `${p.salaryMin ?? "?"}-${p.salaryMax ?? "?"}K`
-                    : "-"}
+                  {formatSalaryRangeK(p.salaryMin, p.salaryMax, "posting") ?? "-"}
                   </TableCell>
                 )}
                 <TableCell>

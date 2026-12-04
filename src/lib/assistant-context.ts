@@ -13,6 +13,7 @@ import {
   type RecruitmentType,
   type TrackFilter,
 } from "@/lib/recruitment-track";
+import { formatSalaryRangeK } from "@/lib/salary-format";
 
 // What 小欧 knows about the user's search at the start of every turn: a
 // bounded snapshot of the pool, 投递, schedule, leads, to-dos and contacts,
@@ -324,7 +325,9 @@ export async function buildSnapshot(
                 `${l.companyName} · ${l.title}`,
                 l.track ? `方向：${l.track}` : null,
                 l.location ? `地点：${l.location}` : null,
-                l.salaryMin || l.salaryMax ? `薪资：${l.salaryMin ?? "?"}-${l.salaryMax ?? "?"}K` : null,
+                formatSalaryRangeK(l.salaryMin, l.salaryMax, "posting")
+                  ? `薪资：${formatSalaryRangeK(l.salaryMin, l.salaryMax, "posting")}`
+                  : null,
                 l.deadline ? `截止：${ymd(l.deadline)}` : null,
                 l.fitScore != null ? `简历匹配分：${l.fitScore}` : null,
               ].filter(Boolean);

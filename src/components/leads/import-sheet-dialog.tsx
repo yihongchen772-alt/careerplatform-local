@@ -25,6 +25,7 @@ import {
   type ImportedPosition,
   type PositionFit,
 } from "@/lib/actions/import-positions";
+import { formatSalaryRangeK } from "@/lib/salary-format";
 
 export function ImportSheetDialog({
   resumeVersions,
@@ -417,9 +418,7 @@ export function ImportSheetDialog({
                             r.track,
                             r.department,
                             r.location,
-                            r.salaryMin || r.salaryMax
-                              ? `${r.salaryMin ?? "?"}-${r.salaryMax ?? "?"}K`
-                              : null,
+                            formatSalaryRangeK(r.salaryMin, r.salaryMax, "posting"),
                             r.deadline ? `截止 ${r.deadline}` : null,
                             r.source,
                             r.note,

@@ -15,6 +15,7 @@ import {
   UserFacingError,
   type ActionResult,
 } from "@/lib/action-result";
+import { formatSalaryRangeK } from "@/lib/salary-format";
 
 const matchRecommendations = [
   "强烈建议投",
@@ -81,8 +82,8 @@ async function run(positionId: string): Promise<MatchResult> {
     `岗位：${position.title}`,
     position.track ? `方向：${position.track}` : null,
     position.location ? `地点：${position.location}` : null,
-    position.salaryMin || position.salaryMax
-      ? `薪资：${position.salaryMin ?? "?"}-${position.salaryMax ?? "?"}K`
+    formatSalaryRangeK(position.salaryMin, position.salaryMax, "posting")
+      ? `薪资：${formatSalaryRangeK(position.salaryMin, position.salaryMax, "posting")}`
       : null,
     position.jdText ? `\nJD 正文：\n${position.jdText.slice(0, 8000)}` : null,
   ]

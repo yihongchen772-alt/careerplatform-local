@@ -91,8 +91,14 @@ export function recommendSetupForPage(input: {
     return null;
   }
 
-  const jdHaystack = [input.jdTitle, input.jdText, input.pageText?.slice(0, 2000)].filter(Boolean).join("\n");
-  if (!jdHaystack.trim() || (input.resumeVersions.length < 2 && input.profileVariants.length === 0)) return null;
+  // Only a page with an identified job (a bound 候选岗位 or a detected JD) gets a keyword
+  // recommendation: a portal homepage or a login page has no 岗位 to match a 简历 against.
+  const jdTitle = input.jdTitle?.trim() ?? "";
+  const jdText = input.jdText?.trim() ?? "";
+  if (!jdTitle && !jdText) return null;
+  if (input.resumeVersions.length < 2 && input.profileVariants.length === 0) return null;
+  // With the JD itself known, the rest of the page (menus, other listings) is only noise.
+  const jdHaystack = [jdTitle, jdText || input.pageText?.slice(0, 2000)].filter(Boolean).join("\n");
 
   let bestResume: { id: string; name: string; score: number; labels: string[] } | null = null;
   let currentResumeScore = 0;
@@ -129,10 +135,14 @@ export function recommendSetupForPage(input: {
 
   if (!switchResume && !switchVariant) return null;
   const labels = [...new Set([...(switchResume ? bestResume!.labels : []), ...(switchVariant ? bestVariant!.labels : [])])].slice(0, 2);
+  const otherSetup = switchResume && switchVariant ? "另一份简历和资料方案" : switchResume ? "另一份简历" : "另一套资料方案";
   return {
     ...(switchResume ? { resumeVersionId: bestResume!.id, resumeName: bestResume!.name } : {}),
     ...(switchVariant ? { variantId: bestVariant!.id, variantName: bestVariant!.name } : {}),
-    reason: labels.length ? `当前岗位更偏向「${labels.join(" / ")}」方向` : "名称与当前岗位 JD 关键词更匹配",
+    // Read as「{reason}，建议改用简历「…」」 in the infobar.
+    reason: labels.length
+      ? `这个岗位看重「${labels.join(" / ")}」，${otherSetup}写得更对口`
+      : `${otherSetup}和这个岗位 JD 的关键词更对口`,
   };
 }
 

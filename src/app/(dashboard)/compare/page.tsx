@@ -24,22 +24,13 @@ import {
 import { PageHero } from "@/components/layout/page-hero";
 import { AskXiaoOuButton } from "@/components/assistant/ask-xiaoou-button";
 import { MODULE_CLUSTERS, ModuleTabs } from "@/components/layout/module-tabs";
-import { resolveCandidateName, type PipelineLeverageItem } from "@/lib/offer-negotiation";
-
-function formatSalarySummary(app: {
-  salaryMin: number | null;
-  salaryMax: number | null;
-  offerAnnualTotal: number | null;
-}): string | null {
-  const parts: string[] = [];
-  if (app.salaryMin || app.salaryMax) {
-    parts.push(`${app.salaryMin ?? "?"}-${app.salaryMax ?? "?"}K`);
-  }
-  if (app.offerAnnualTotal) {
-    parts.push(`年包约 ${app.offerAnnualTotal} 万`);
-  }
-  return parts.length > 0 ? parts.join(" / ") : null;
-}
+import {
+  formatOfferSalarySummary,
+  formatSalaryRangeK,
+  offerPayFacts,
+  resolveCandidateName,
+  type PipelineLeverageItem,
+} from "@/lib/offer-negotiation";
 
 export default async function ComparePage({
   searchParams,
@@ -122,7 +113,8 @@ export default async function ComparePage({
     industry: app.company.industry,
     sector: app.company.sector,
     companySize: app.company.size,
-    salarySummary: formatSalarySummary(app),
+    salarySummary: formatOfferSalarySummary(app),
+    ...offerPayFacts(app),
   }));
 
   const maxSalary = Math.max(
@@ -159,7 +151,8 @@ export default async function ComparePage({
       title: app.title,
       city: app.city ?? app.position?.location ?? null,
       recruitmentType: app.effectiveTrack,
-      salarySummary: formatSalarySummary(app),
+      salarySummary: formatOfferSalarySummary(app),
+      ...offerPayFacts(app),
       decideBy: offerStage?.nextDeadline
         ? offerStage.nextDeadline.toISOString().slice(0, 10)
         : null,
@@ -263,7 +256,8 @@ export default async function ComparePage({
                 title: app.title,
                 city: app.city ?? app.position?.location ?? null,
                 recruitmentType: app.effectiveTrack,
-                salarySummary: formatSalarySummary(app),
+                salarySummary: formatOfferSalarySummary(app),
+                ...offerPayFacts(app),
                 decideBy: offerStage?.nextDeadline
                   ? offerStage.nextDeadline.toISOString().slice(0, 10)
                   : null,
@@ -289,9 +283,7 @@ export default async function ComparePage({
                     <div className="flex items-center gap-2">
                       <span className="text-muted-foreground">薪资</span>
                       <span className="font-medium">
-                        {app.salaryMin || app.salaryMax
-                          ? `${app.salaryMin ?? "?"}-${app.salaryMax ?? "?"}K`
-                          : "未填写"}
+                        {formatSalaryRangeK(app.salaryMin, app.salaryMax) ?? "未填写"}
                       </span>
                       {isTopSalary && <Badge>最高</Badge>}
                     </div>

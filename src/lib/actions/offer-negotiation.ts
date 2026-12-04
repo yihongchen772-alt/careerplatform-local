@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/session";
 import { getSearchKey, generateGroundedText } from "@/lib/ai-file-search";
 import { callTextAi } from "@/lib/ai-providers";
 import { toActionResult, UserFacingError, type ActionResult } from "@/lib/action-result";
+import { formatSalaryRangeK } from "@/lib/salary-format";
 
 const analysisSchema = z.object({
   verdict: z.string(),
@@ -47,8 +48,8 @@ export async function analyzeOffer(applicationId: string): Promise<ActionResult<
 
     const offerFacts =
       [
-        application.salaryMin || application.salaryMax
-          ? `月薪 ${application.salaryMin ?? "?"}-${application.salaryMax ?? "?"}K`
+        formatSalaryRangeK(application.salaryMin, application.salaryMax)
+          ? `月薪 ${formatSalaryRangeK(application.salaryMin, application.salaryMax)}`
           : null,
         application.offerAnnualTotal ? `年包约 ${application.offerAnnualTotal} 万` : null,
         application.commuteMinutes != null ? `单程通勤 ${application.commuteMinutes} 分钟` : null,

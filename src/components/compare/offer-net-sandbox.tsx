@@ -107,6 +107,21 @@ function buildSalarySummary(input: OfferNetInput, result: OfferNetResult): strin
   return `${formatSalaryK(input.monthlyBase)}×${input.months} / 税前年包约 ${formatWan(result.grossAnnualFaceValue)}`;
 }
 
+/**
+ * Pay used only to tell whether another offer really pays more (never quoted to HR):
+ * the face-value package in 万 for full-time offers, the monthly gross in K for internships.
+ */
+function buildPayFacts(input: OfferNetInput, result: OfferNetResult) {
+  const roundTo2 = (value: number) => Math.round(value * 100) / 100;
+  if (result.mode === "intern" && result.internSummary) {
+    const monthlyK = result.internSummary.monthlyGross > 0 ? roundTo2(result.internSummary.monthlyGross / 1000) : null;
+    return { annualPackageWan: null, monthlyMinK: monthlyK, monthlyMaxK: monthlyK };
+  }
+  const annualWan = result.grossAnnualFaceValue > 0 ? roundTo2(result.grossAnnualFaceValue / 10000) : null;
+  const monthlyK = input.monthlyBase > 0 ? roundTo2(input.monthlyBase / 1000) : null;
+  return { annualPackageWan: annualWan, monthlyMinK: monthlyK, monthlyMaxK: monthlyK };
+}
+
 /** Non-zero entries hidden in the collapsed 进阶薪酬 section (so assumptions are never invisible). */
 function countAdvancedEntries(input: OfferNetInput): number {
   return [
@@ -340,6 +355,7 @@ export function OfferNetSandbox({
         city: input.city,
         recruitmentType: input.recruitmentType ?? (input.mode === "intern" ? "实习" : "秋招"),
         salarySummary: buildSalarySummary(input, result),
+        ...buildPayFacts(input, result),
         decideBy: input.decideBy ?? null,
       })),
     [comparison.entries, seeds]
@@ -536,6 +552,7 @@ export function OfferNetSandbox({
               city: input.city,
               recruitmentType: input.recruitmentType ?? (isIntern ? ("实习" as const) : ("秋招" as const)),
               salarySummary: buildSalarySummary(input, result),
+              ...buildPayFacts(input, result),
               decideBy: input.decideBy ?? null,
             };
 

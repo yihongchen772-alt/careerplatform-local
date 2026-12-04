@@ -15,6 +15,7 @@ import {
   TRACK_FILTER_LABELS,
 } from "@/lib/recruitment-track";
 import type { ApplicationStage } from "@prisma/client";
+import { formatSalaryRangeK, salaryKindForStage } from "@/lib/salary-format";
 
 const MAX_ROWS = 40;
 
@@ -114,7 +115,7 @@ export async function filterApplicationsTool(userId: string, args: FilterApplica
     const reachPart = interviewReach && interviewReach !== app.currentStage ? `；曾面到：${STAGE_LABELS[interviewReach]}` : "";
     const stepPart = step && step.phase !== "open" ? `；${step.text}` : "";
     const offerPart = app.salaryMin || app.salaryMax || app.offerAnnualTotal
-      ? `；薪资：${app.salaryMin || app.salaryMax ? `${app.salaryMin ?? "?"}-${app.salaryMax ?? "?"}K` : ""}${app.offerAnnualTotal ? `（总包${app.offerAnnualTotal}万）` : ""}`
+      ? `；薪资：${formatSalaryRangeK(app.salaryMin, app.salaryMax, salaryKindForStage(app.currentStage)) ?? ""}${app.offerAnnualTotal ? `（总包${app.offerAnnualTotal}万）` : ""}`
       : "";
     return `- [投递ID:${app.id}]${current ? `[进度ID:${current.id}]` : ""}[${recruitmentType}] ${app.company.name} · ${app.title}；阶段：${stagePart}${reachPart}${stepPart}；城市：${cityPart}；行业：${industry}；投递：${ymd(app.appliedDate)}（${daysSinceUpdate}天未更新）${offerPart}`;
   });
@@ -172,7 +173,9 @@ export async function getWorkspaceOverviewTool(userId: string, section: string, 
       const parts = [
         `状态：${STAGE_LABELS[app.currentStage]}`,
         cities.length ? `城市：${cities.join("、")}` : null,
-        app.salaryMin || app.salaryMax ? `月薪：${app.salaryMin ?? "?"}-${app.salaryMax ?? "?"}K` : null,
+        formatSalaryRangeK(app.salaryMin, app.salaryMax, salaryKindForStage(app.currentStage))
+          ? `月薪：${formatSalaryRangeK(app.salaryMin, app.salaryMax, salaryKindForStage(app.currentStage))}`
+          : null,
         app.offerAnnualTotal ? `年总包：${app.offerAnnualTotal}万` : null,
         app.commuteMinutes != null ? `单程通勤：${app.commuteMinutes}分钟` : null,
         app.overtimeNote ? `加班强度：${app.overtimeNote}` : null,

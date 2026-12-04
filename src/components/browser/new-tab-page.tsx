@@ -8,22 +8,25 @@ import type { DesktopBridgeHistoryEntry } from "@/types/desktop-bridge";
 
 type DraftEntry = { id: string; name: string; url: string; updatedAt?: string; answered?: number };
 
-function useSavedDrafts(): DraftEntry[] {
-  const [drafts, setDrafts] = useState<DraftEntry[]>([]);
+/** `settled` turns true once the first answer (or failure) is in, so the page knows its final layout. */
+function useSavedDrafts(): { items: DraftEntry[]; settled: boolean } {
+  const [drafts, setDrafts] = useState<DraftEntry[] | null>(null);
   useEffect(() => {
     let cancelled = false;
     // Forms answered in the last three weeks and not sent yet; older ones stay in 填写助手.
     fetch("/api/desktop-browser/application-draft?days=21")
       .then((res) => (res.ok ? res.json() : null))
       .then((rows: DraftEntry[] | null) => {
-        if (!cancelled && Array.isArray(rows)) setDrafts(rows.slice(0, 3));
+        if (!cancelled) setDrafts(Array.isArray(rows) ? rows.slice(0, 3) : []);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setDrafts([]);
+      });
     return () => {
       cancelled = true;
     };
   }, []);
-  return drafts;
+  return { items: drafts ?? [], settled: drafts !== null };
 }
 
 /**
@@ -53,18 +56,25 @@ type ExamLink = { key: string; label: string; relative: string; meetingUrl: stri
  * 笔试 / 测评 still to do whose link opens in a web page — the ones this
  * browser is for. Video meetings open their own apps, so they stay on 接下来.
  */
-function useExamLinks(): ExamLink[] {
-  const [links, setLinks] = useState<ExamLink[]>([]);
+function useExamLinks(): { items: ExamLink[]; settled: boolean } {
+  const [links, setLinks] = useState<ExamLink[] | null>(null);
   useEffect(() => {
     let cancelled = false;
     const refresh = () => {
       fetch("/api/upcoming?days=14")
         .then((response) => (response.ok ? response.json() : null))
         .then((data: { items?: { key: string; kind: string; label: string; relative: string; meetingUrl: string | null }[] } | null) => {
-          if (cancelled || !data?.items) return;
+          if (cancelled) return;
+          if (!data?.items) {
+            // A failed refresh keeps what is shown; a failed first load shows nothing.
+            setLinks((previous) => previous ?? []);
+            return;
+          }
           setLinks(data.items.filter((item) => item.kind === "exam" && item.meetingUrl).slice(0, 4).map((item) => ({ key: item.key, label: item.label, relative: item.relative, meetingUrl: item.meetingUrl! })));
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!cancelled) setLinks((previous) => previous ?? []);
+        });
     };
     refresh();
     const onVisible = () => {
@@ -78,8 +88,11 @@ function useExamLinks(): ExamLink[] {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
-  return links;
+  return { items: links ?? [], settled: links !== null };
 }
+
+/** Longest wait for the cards above the shortcut tiles before the tiles are shown anyway. */
+const CARDS_WAIT_MS = 700;
 
 type Tile = { key: string; title: string; url: string; kind: string; icon: typeof Radar };
 
@@ -112,8 +125,18 @@ export function NewTabPage({
   ];
   const tiles = (tileKind === "全部" ? allTiles.slice(0, 10) : allTiles.filter((t) => t.kind === tileKind).slice(0, 15));
   const recent = dedupeHistory(history).slice(0, 5);
-  const exams = useExamLinks();
-  const drafts = useSavedDrafts();
+  const { items: exams, settled: examsSettled } = useExamLinks();
+  const { items: drafts, settled: draftsSettled } = useSavedDrafts();
+  // The 笔试 / 草稿 cards load after the page appears and sit above the tiles. Showing the tiles
+  // before they land would push a tile out from under the cursor mid-click, so the tiles and
+  // recent visits keep their space hidden until the cards are in (or CARDS_WAIT_MS passes).
+  const [waitedEnough, setWaitedEnough] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWaitedEnough(true), CARDS_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const layoutReady = (examsSettled && draftsSettled) || waitedEnough;
+  const hiddenUntilReady = cn("transition-opacity duration-150", !layoutReady && "pointer-events-none opacity-0");
 
   return (
     <div className="absolute inset-0 overflow-y-auto bg-card">
@@ -163,7 +186,7 @@ export function NewTabPage({
           </div>
         )}
         {allTiles.length > 0 && (
-          <div className="mt-7 flex w-full max-w-2xl flex-col items-center">
+          <div aria-hidden={!layoutReady || undefined} className={cn("mt-7 flex w-full max-w-2xl flex-col items-center", hiddenUntilReady)}>
             <div className="mb-3 flex flex-wrap items-center justify-center gap-1 rounded-full bg-muted/65 p-1">
               {(["全部", "进度页", "候选岗位", "企业官网"] as const).map((k) => {
                 const count = k === "全部" ? allTiles.length : allTiles.filter((t) => t.kind === k).length;
@@ -205,7 +228,7 @@ export function NewTabPage({
           </div>
         )}
         {recent.length > 0 && (
-          <div className="mt-8 w-full max-w-xl">
+          <div aria-hidden={!layoutReady || undefined} className={cn("mt-8 w-full max-w-xl", hiddenUntilReady)}>
             <p className="mb-1.5 flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground"><Clock className="size-3.5" />最近访问</p>
             <ul>
               {recent.map((entry) => (

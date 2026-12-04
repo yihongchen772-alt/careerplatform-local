@@ -722,13 +722,14 @@ test("v2.7.0 fix: pay claims only with a real competing Offer; OA / 测评 never
     assert.equal(PAY_CLAIM_RE.test(text), false, `pay claim from interviews only in ${where}`);
   }
 
-  // A real competing OFFER may still carry the (anonymized, figure-free) pay claim.
+  // A real competing OFFER that is known to pay more may carry the (anonymized, figure-free)
+  // pay claim (v2.7.1: an offer whose pay is unknown or lower never does).
   const withOffer = [
-    { companyName: "示例戊科技", title: "后端", stage: "OFFER", recruitmentType: "秋招", industry: "互联网" },
+    { companyName: "示例戊科技", title: "后端", stage: "OFFER", recruitmentType: "秋招", industry: "互联网", annualPackageWan: 36 },
   ];
-  const confidentWechat = generateAll(neg, withOffer).find(
-    (r) => r.scenario === "argue_salary" && r.channel === "wechat" && r.tone === "confident"
-  );
+  const confidentWechat = generateAll(neg, withOffer, {
+    targetOffer: { ...NEG_TARGET, annualPackageWan: 29.6 },
+  }).find((r) => r.scenario === "argue_salary" && r.channel === "wechat" && r.tone === "confident");
   assert.equal(confidentWechat.res.leverageSummary.hasCompetingOffer, true);
   assert.ok(confidentWechat.res.body.includes("高出一截"));
   assert.equal(confidentWechat.res.body.includes("示例戊科技"), false);

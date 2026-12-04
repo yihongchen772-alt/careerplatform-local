@@ -8,7 +8,9 @@ import { effectiveRecruitmentType } from "@/lib/recruitment-track";
 import {
   CANDIDATE_NAME_PLACEHOLDER,
   buildNegotiationAiPrompt,
+  formatOfferSalarySummary,
   generateNegotiationScriptFallback,
+  offerPayFacts,
   resolveCandidateName,
   sanitizeCompetingCompanyNames,
   summarizePipelineLeverage,
@@ -16,6 +18,14 @@ import {
   type NegotiationScriptResult,
   type PipelineLeverageItem,
 } from "@/lib/offer-negotiation";
+
+// Pay numbers only decide whether a competing offer really pays more; they are never quoted.
+// An odd value (0, negative, absurdly large) counts as unknown instead of failing the request.
+const payFactsShape = {
+  annualPackageWan: z.number().positive().max(100000).nullish().catch(null),
+  monthlyMinK: z.number().positive().max(10000).nullish().catch(null),
+  monthlyMaxK: z.number().positive().max(10000).nullish().catch(null),
+};
 
 const targetOfferSchema = z.object({
   applicationId: z.string().optional(),
@@ -26,6 +36,7 @@ const targetOfferSchema = z.object({
   salarySummary: z.string().trim().max(120).nullish(),
   decideBy: z.string().trim().max(40).nullish(),
   daysUntilDeadline: z.number().int().min(-365).max(365).nullish(),
+  ...payFactsShape,
 });
 
 const pipelineItemSchema = z.object({
@@ -38,6 +49,7 @@ const pipelineItemSchema = z.object({
   sector: z.string().trim().max(80).nullish(),
   companySize: z.string().trim().max(80).nullish(),
   salarySummary: z.string().trim().max(120).nullish(),
+  ...payFactsShape,
 });
 
 const requestSchema = z.object({
@@ -67,21 +79,6 @@ const aiOutputSchema = z.object({
     .min(1)
     .max(5),
 });
-
-function formatSalarySummary(app: {
-  salaryMin: number | null;
-  salaryMax: number | null;
-  offerAnnualTotal: number | null;
-}): string | null {
-  const parts: string[] = [];
-  if (app.salaryMin || app.salaryMax) {
-    parts.push(`${app.salaryMin ?? "?"}-${app.salaryMax ?? "?"}K`);
-  }
-  if (app.offerAnnualTotal) {
-    parts.push(`年包约 ${app.offerAnnualTotal} 万`);
-  }
-  return parts.length > 0 ? parts.join(" / ") : null;
-}
 
 async function resolveUserAiConfig(userId: string) {
   const preferred = await getUserAiConfig(userId);
@@ -154,7 +151,8 @@ export async function POST(request: Request) {
         industry: app.company.industry,
         sector: app.company.sector,
         companySize: app.company.size,
-        salarySummary: formatSalarySummary(app),
+        salarySummary: formatOfferSalarySummary(app),
+        ...offerPayFacts(app),
       }));
     }
 

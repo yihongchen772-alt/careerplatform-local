@@ -7,7 +7,12 @@ import {
   type NegotiationOfferOption,
 } from "@/components/compare/offer-negotiation-drawer";
 import { RecruitmentTypeBadge } from "@/components/layout/track-switcher";
-import type { PipelineLeverageItem } from "@/lib/offer-negotiation";
+import {
+  formatOfferSalarySummary,
+  formatSalaryRangeK,
+  offerPayFacts,
+  type PipelineLeverageItem,
+} from "@/lib/offer-negotiation";
 import type { RecruitmentType } from "@/lib/recruitment-track";
 import type { ApplicationStage } from "@prisma/client";
 
@@ -31,20 +36,14 @@ export type OfferRow = {
 };
 
 function rowToOfferOption(o: OfferRow): NegotiationOfferOption {
-  const salaryParts: string[] = [];
-  if (o.salaryMin || o.salaryMax) {
-    salaryParts.push(`${o.salaryMin ?? "?"}-${o.salaryMax ?? "?"}K`);
-  }
-  if (o.offerAnnualTotal) {
-    salaryParts.push(`年包约 ${o.offerAnnualTotal} 万`);
-  }
   return {
     applicationId: o.id,
     companyName: o.companyName,
     title: o.title,
     city: o.location,
     recruitmentType: o.recruitmentType ?? "秋招",
-    salarySummary: salaryParts.length > 0 ? salaryParts.join(" / ") : null,
+    salarySummary: formatOfferSalarySummary(o),
+    ...offerPayFacts(o),
     decideBy: o.decideByIso ?? null,
   };
 }
@@ -78,8 +77,7 @@ export function OfferCompareTable({
 
   const offerOptions = offers.map(rowToOfferOption);
 
-  const monthly = (o: OfferRow) =>
-    o.salaryMin || o.salaryMax ? `${o.salaryMin ?? "?"}-${o.salaryMax ?? "?"}K` : "—";
+  const monthly = (o: OfferRow) => formatSalaryRangeK(o.salaryMin, o.salaryMax) ?? "—";
 
   const rows: {
     label: string;

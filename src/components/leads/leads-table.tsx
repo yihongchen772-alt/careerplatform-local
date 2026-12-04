@@ -19,6 +19,7 @@ import { promoteLeads, deleteLeads, rankStoredLeads } from "@/lib/actions/import
 import { daysUntil } from "@/lib/reminders";
 import { RecruitmentTypeBadge, TrackSwitcher, useActiveTrack } from "@/components/layout/track-switcher";
 import { countByTrack, matchesTrackFilter, type RecruitmentType, type TrackFilter } from "@/lib/recruitment-track";
+import { formatSalaryRangeK } from "@/lib/salary-format";
 
 export type Lead = {
   id: string;
@@ -296,9 +297,7 @@ export function LeadsTable({
                       l.track,
                       l.department,
                       l.location,
-                      l.salaryMin || l.salaryMax
-                        ? `${l.salaryMin ?? "?"}-${l.salaryMax ?? "?"}K`
-                        : null,
+                      formatSalaryRangeK(l.salaryMin, l.salaryMax, "posting"),
                       l.deadline ? `截止 ${l.deadline.slice(0, 10)}` : null,
                       l.source,
                       l.note,

@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { copyText } from "@/lib/copy-text";
 import { launchBatchApply } from "@/lib/batch-apply";
 import { readStoredTrack } from "@/components/layout/track-switcher";
+import { formatSalaryRangeK } from "@/lib/salary-format";
 
 export type ChatImageAttachment = {
   dataUrl: string;
@@ -161,9 +162,8 @@ function actionMetaChips(action: AssistantAction): string[] {
   }
   if (action.city) chips.push(action.city);
   if (action.date) chips.push(action.dateEnd ? `${action.date} ~ ${action.dateEnd}` : action.date);
-  if (action.salaryMin != null || action.salaryMax != null) {
-    chips.push(`${action.salaryMin ?? "?"}-${action.salaryMax ?? "?"}K`);
-  }
+  const salary = formatSalaryRangeK(action.salaryMin, action.salaryMax, "posting");
+  if (salary) chips.push(salary);
   if (action.offerAnnualTotal != null) chips.push(`总包 ${action.offerAnnualTotal}万`);
   return chips.slice(0, 4);
 }

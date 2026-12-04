@@ -12,7 +12,10 @@ export function PageHero({ title, description, icon: Icon, actions, back, classN
     <header className={cn("page-hero", className)}>
       <div aria-hidden="true" className="page-hero-decor pointer-events-none absolute inset-0">
         <span className="absolute -right-12 -top-16 size-48 rounded-full bg-primary/12 blur-2xl dark:bg-primary/20" />
-        <span className="absolute right-[14%] top-4 size-8 rotate-12 rounded-xl bg-primary/10 ring-1 ring-white/40 backdrop-blur-md dark:bg-white/5 dark:ring-white/10" />
+        {/* The glass tile sits where the action buttons go; with buttons it showed through them. */}
+        {!actions && (
+          <span className="absolute right-[14%] top-4 size-8 rotate-12 rounded-xl bg-primary/10 ring-1 ring-white/40 backdrop-blur-md dark:bg-white/5 dark:ring-white/10" />
+        )}
       </div>
       {back && <div className="relative mb-3">{back}</div>}
       <div className="relative flex flex-wrap items-center justify-between gap-4">

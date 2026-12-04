@@ -7,6 +7,9 @@
  */
 
 import type { RecruitmentType } from "@/lib/recruitment-track";
+import { formatSalaryRangeK } from "@/lib/salary-format";
+
+export { formatSalaryRangeK };
 
 export type NegotiationScenario =
   | "extend_deadline"
@@ -109,6 +112,11 @@ export type NegotiationTargetOffer = {
   salarySummary?: string | null;
   decideBy?: string | null;
   daysUntilDeadline?: number | null;
+  /** Known annual package in 万 — only to tell whether another offer pays more; never quoted. */
+  annualPackageWan?: number | null;
+  /** Known monthly salary bounds in K — compared only when neither side has an annual package. */
+  monthlyMinK?: number | null;
+  monthlyMaxK?: number | null;
 };
 
 export type PipelineLeverageItem = {
@@ -121,6 +129,11 @@ export type PipelineLeverageItem = {
   sector?: string | null;
   companySize?: string | null;
   salarySummary?: string | null;
+  /** Known annual package in 万 (competing offers) — only for pay comparisons, never quoted. */
+  annualPackageWan?: number | null;
+  /** Known monthly salary bounds in K. */
+  monthlyMinK?: number | null;
+  monthlyMaxK?: number | null;
 };
 
 export type AnonymizedLeverageSummary = {
@@ -135,8 +148,17 @@ export type AnonymizedLeverageSummary = {
    * "early" = 一面/AI 面/笔试/测评 (never described as a final round), null = none.
    */
   processStage: "final" | "interview" | "early" | null;
+  /**
+   * Whether a competing offer is KNOWN to pay more than the target: true = at least one does,
+   * false = every competing offer is known not to, null = not known. Only `true` may produce a
+   * 「对方给得更多 / 总包更高」 sentence.
+   */
+  competingOfferPaysMore: boolean | null;
   safePhrases: string[];
-  /** Phrase about real competing offers only (the only phrase that may carry a pay claim). */
+  /**
+   * Phrase about real competing offers only. It never compares pay itself; a script may add a
+   * pay comparison after it only when `competingOfferPaysMore` is true.
+   */
   offerPhrase: string | null;
   /** Phrase about other processes still moving (never implies an offer or a pay figure). */
   processPhrase: string | null;
@@ -288,6 +310,68 @@ export function isSameCompany(a: string | null | undefined, b: string | null | u
   return longer.includes(shorter);
 }
 
+function positiveNumber(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+type PayFacts = Pick<NegotiationTargetOffer, "annualPackageWan" | "monthlyMinK" | "monthlyMaxK">;
+
+function monthlyBounds(item: PayFacts): [number, number] | null {
+  const lo = positiveNumber(item.monthlyMinK);
+  const hi = positiveNumber(item.monthlyMaxK);
+  if (lo && hi) return [Math.min(lo, hi), Math.max(lo, hi)];
+  const single = lo ?? hi;
+  return single ? [single, single] : null;
+}
+
+/**
+ * Whether a competing offer pays more than the target, from known numbers only.
+ * - Annual packages when both are known; if only one side has one, totals can't be compared.
+ * - Else monthly salary, where ranges must not overlap to count as higher.
+ * "higher" needs a real gap (over 3%), so a rounding difference is never sold as leverage.
+ */
+function compareOfferPay(target: PayFacts, other: PayFacts): "higher" | "not_higher" | "unknown" {
+  const targetAnnual = positiveNumber(target.annualPackageWan);
+  const otherAnnual = positiveNumber(other.annualPackageWan);
+  if (targetAnnual && otherAnnual) {
+    if (otherAnnual > targetAnnual * 1.03) return "higher";
+    return otherAnnual <= targetAnnual * 1.005 ? "not_higher" : "unknown";
+  }
+  if (targetAnnual || otherAnnual) return "unknown";
+  const targetMonthly = monthlyBounds(target);
+  const otherMonthly = monthlyBounds(other);
+  if (!targetMonthly || !otherMonthly) return "unknown";
+  if (otherMonthly[0] > targetMonthly[1] * 1.03) return "higher";
+  if (otherMonthly[1] <= targetMonthly[0] * 1.005) return "not_higher";
+  return "unknown";
+}
+
+/** The salary line quoted back to HR, e.g. "24K / 年包约 33 万". */
+export function formatOfferSalarySummary(app: {
+  salaryMin: number | null;
+  salaryMax: number | null;
+  offerAnnualTotal: number | null;
+}): string | null {
+  const parts: string[] = [];
+  const range = formatSalaryRangeK(app.salaryMin, app.salaryMax);
+  if (range) parts.push(range);
+  if (positiveNumber(app.offerAnnualTotal)) parts.push(`年包约 ${app.offerAnnualTotal} 万`);
+  return parts.length > 0 ? parts.join(" / ") : null;
+}
+
+/** Numbers that only decide whether one offer pays more than another (never quoted). */
+export function offerPayFacts(app: {
+  salaryMin: number | null;
+  salaryMax: number | null;
+  offerAnnualTotal: number | null;
+}): Required<PayFacts> {
+  return {
+    annualPackageWan: positiveNumber(app.offerAnnualTotal),
+    monthlyMinK: positiveNumber(app.salaryMin),
+    monthlyMaxK: positiveNumber(app.salaryMax),
+  };
+}
+
 function describeEmployerAnonymously(item: PipelineLeverageItem): string {
   const combined = `${item.industry ?? ""} ${item.sector ?? ""} ${item.companySize ?? ""}`;
   if (/互联网|AI|人工智能|软件|大厂|云|大模型|游戏|电商/i.test(combined)) {
@@ -375,6 +459,13 @@ export function summarizePipelineLeverage(
   const competingOffers = relevant.filter(
     (item) => item.stage === "OFFER" || item.stage === "ACCEPTED"
   );
+  // A pay gap is only ever claimed when the recorded numbers show one (see compareOfferPay).
+  const payVerdicts = competingOffers.map((item) => compareOfferPay(targetOffer, item));
+  const competingOfferPaysMore = payVerdicts.includes("higher")
+    ? true
+    : payVerdicts.length > 0 && payVerdicts.every((verdict) => verdict === "not_higher")
+      ? false
+      : null;
   // Only 三面 / HR 面 are described as final rounds; 二面 is "in progress"; 一面 / AI 面 /
   // 笔试 / 测评 are just "other processes" — a written test is never called a final round.
   const lateRounds = relevant.filter(
@@ -445,6 +536,7 @@ export function summarizePipelineLeverage(
     finalRoundCount: lateRounds.length + midRounds.length,
     activeInterviewCount: earlyInterviews.length,
     processStage,
+    competingOfferPaysMore,
     safePhrases,
     offerPhrase,
     processPhrase,
@@ -546,15 +638,34 @@ function buildStrategyTips(
           detail:
             "校招统一档位里 Base 往往锁得最死，但一次性 Sign-on（签字费）、异地安家费或 RSU 往往有弹性审批池，不要只死磕月薪一个数字。",
         },
-        {
-          type: "next_step",
-          title: leverage.hasCompetingOffer
-            ? "用好手上竞品筹码，但保留口头沟通余地"
-            : "无竞品 Offer 时重点打「个人匹配度 + 城市生活成本」",
-          detail: leverage.hasCompetingOffer
-            ? "先发文字铺垫，如果 HR 回复「可以聊聊预期」，再约 5 分钟电话沟通具体目标数，避免邮件里把数字写死。"
-            : "目前没有外部 Offer 兜底时，切忌虚构不存在的竞品 Offer（部分大厂会要求脱敏 Proof），用专业背景与真实诉求争取更稳妥。",
-        },
+        // Says why the script does (or doesn't) mention a pay gap, and how to change that.
+        !leverage.hasCompetingOffer
+          ? {
+              type: "next_step",
+              title: "无竞品 Offer 时重点打「个人匹配度 + 城市生活成本」",
+              detail:
+                "目前没有外部 Offer 兜底时，切忌虚构不存在的竞品 Offer（部分大厂会要求脱敏 Proof），用专业背景与真实诉求争取更稳妥。",
+            }
+          : leverage.competingOfferPaysMore === true
+            ? {
+                type: "next_step",
+                title: "用好手上竞品筹码，但保留口头沟通余地",
+                detail:
+                  "先发文字铺垫，如果 HR 回复「可以聊聊预期」，再约 5 分钟电话沟通具体目标数，避免邮件里把数字写死。",
+              }
+            : leverage.competingOfferPaysMore === false
+              ? {
+                  type: "next_step",
+                  title: "另一个 Offer 没这边高：只说有其他意向，不比薪资",
+                  detail:
+                    "按你记录的薪资，另一个 Offer 并不比这边高，所以话术只提「手上还有其他正式意向」。HR 可能会要 Offer 截图核实，别说对方给得更多，重点讲岗位匹配度、城市生活成本和市场行情。",
+                }
+              : {
+                  type: "next_step",
+                  title: "没法确定对方是否给得更多，话术不提薪资差距",
+                  detail:
+                    "两个 Offer 的薪资没填全或差不多，所以话术只提「手上还有其他正式意向」。如果对方确实给得更多，在「投递记录」里给两个 Offer 都填上年包，话术就会提到差距。",
+                },
       ];
 
     case "intern_conversion":
@@ -650,10 +761,13 @@ export function generateNegotiationScriptFallback(
   const isIntern = targetOffer.recruitmentType === "实习";
   const stageWord = isIntern ? "实习 Offer" : "校招 Offer";
   const leverageClause = useLeverage ? leverage.primaryPhrase! : null;
-  // Pay comparisons ("对方给得更多") are only ever made against a real competing offer.
   const offerClause = useLeverage && leverage.hasCompetingOffer ? leverage.offerPhrase : null;
   const processClause = useLeverage && !leverage.hasCompetingOffer ? leverage.processPhrase : null;
   const hasOfferLeverage = Boolean(offerClause);
+  // 「对方给得更多」 only when a competing offer is KNOWN to pay more than this one. A real offer
+  // that pays the same or less (or whose pay is unknown) is mentioned without any pay comparison.
+  const payGapClause = offerClause && leverage.competingOfferPaysMore === true ? offerClause : null;
+  const neutralClause = payGapClause ? null : (offerClause ?? processClause);
   // "Results soon" is only true for an offer in hand or a real final round.
   const resultSoon = useLeverage && (leverage.hasCompetingOffer || leverage.processStage === "final");
 
@@ -729,8 +843,8 @@ export function generateNegotiationScriptFallback(
   }
 
   // ---------------- 2. ARGUE SALARY ----------------
-  // Only a real competing offer (offerClause) may carry a pay comparison. Interviews,
-  // written tests or assessments (processClause) are mentioned as "still moving" only.
+  // Only a competing offer KNOWN to pay more (payGapClause) may carry a pay comparison. Any
+  // other offer, interview, written test or assessment (neutralClause) is mentioned plainly.
   else if (scenario === "argue_salary") {
     const askLine = ask || "希望在总包结构（月薪 Base、签字费或房补等维度）上再争取一些空间";
     const salaryRef = targetOffer.salarySummary ? `（目前沟通方案为 ${targetOffer.salarySummary}）` : "";
@@ -741,30 +855,30 @@ export function generateNegotiationScriptFallback(
       if (tone === "gentle") {
         body = [
           `${salutation}感谢今天同步【${company} · ${role}】的 Offer 方案${salaryRef}！从面试到现在我都很喜欢这个团队，业务方向和我之前的项目积累也特别契合。`,
-          offerClause
-            ? `想很坦诚地跟您请教一下：${offerClause}，整体总包略高一些。但我个人其实更偏向咱们这边的业务成长，所以想先问问您，${askLine}，不知咱们这边有没有一点调整空间？`
-            : processClause
-              ? `也想跟您坦诚同步一下：${processClause}。不过我个人其实更偏向咱们这边的业务成长，结合${cityCost}以及我在这个方向上的项目匹配度，想冒昧请教一下，${askLine}，不知咱们这边有没有一点调整空间？`
+          payGapClause
+            ? `想很坦诚地跟您请教一下：${payGapClause}，整体总包略高一些。但我个人其实更偏向咱们这边的业务成长，所以想先问问您，${askLine}，不知咱们这边有没有一点调整空间？`
+            : neutralClause
+              ? `也想跟您坦诚同步一下：${neutralClause}。不过我个人其实更偏向咱们这边的业务成长，结合${cityCost}以及我在这个方向上的项目匹配度，想冒昧请教一下，${askLine}，不知咱们这边有没有一点调整空间？`
               : `考虑到${cityCost}以及我在这个方向上的项目匹配度，想冒昧请教一下，${askLine}，不知团队这边方不方便帮忙评估看看？`,
           `如果能再往上靠一点，我这边基本就可以直接定下来走流程了，麻烦您啦！`,
         ].join("\n\n");
       } else if (tone === "sincere") {
         body = [
           `${salutation}收到【${company} · ${role}】的薪资方案${salaryRef}，非常感谢您帮忙推进！团队和岗位本身我非常认可，也是我目前最想加入的选择。`,
-          offerClause
-            ? `跟您交个底：${offerClause}，在现金总包上有一定差距。我更看重咱们团队的技术深度和业务前景，但现实层面还是希望能尽量缩小这个落差。`
-            : processClause
-              ? `跟您交个底：${processClause}，但咱们团队的技术深度和业务前景是我最看重的。结合我过往在相关方向上的实战产出以及同城同档位行情，也希望能拿到一个更匹配预期的方案，好尽快定下来。`
+          payGapClause
+            ? `跟您交个底：${payGapClause}，在现金总包上有一定差距。我更看重咱们团队的技术深度和业务前景，但现实层面还是希望能尽量缩小这个落差。`
+            : neutralClause
+              ? `跟您交个底：${neutralClause}，但咱们团队的技术深度和业务前景是我最看重的。结合我过往在相关方向上的实战产出以及同城同档位行情，也希望能拿到一个更匹配预期的方案，好尽快定下来。`
               : `结合我过往在相关方向上的实战产出以及同城同档位行情，我对自己的上手速度和贡献很有信心，也希望能拿到一个更匹配预期的方案。`,
           `具体来说，${askLine}。如果这边能帮忙向业务和薪酬侧申请通过，我这边拿到新方案就可以直接确认接 Offer，不再看其他机会了。您看方不方便帮我试试？`,
         ].join("\n\n");
       } else {
         body = [
           `${salutation}感谢发来【${company} · ${role}】的薪资方案${salaryRef}。我对团队和岗位本身非常看好，也很希望能够顺利牵手。`,
-          offerClause
-            ? `直说我的核心顾虑：${offerClause}，对方给到的现金包比目前方案高出一截。虽然我更倾向咱们这边的业务机会，但现有落差确实让我比较难立刻下决心。`
-            : processClause
-              ? `直说我的情况：${processClause}，我希望在做最终选择前把各方条件对齐清楚。对照同城同职级市场水平以及我的背景匹配度，目前这个数字离我的底线预期还有一定差距。`
+          payGapClause
+            ? `直说我的核心顾虑：${payGapClause}，对方给到的现金包比目前方案高出一截。虽然我更倾向咱们这边的业务机会，但现有落差确实让我比较难立刻下决心。`
+            : neutralClause
+              ? `直说我的情况：${neutralClause}，我希望在做最终选择前把各方条件对齐清楚。对照同城同职级市场水平以及我的背景匹配度，目前这个数字离我的底线预期还有一定差距。`
               : `对照同城同职级市场水平以及我的背景匹配度，目前这个数字离我的底线预期还有一定差距。`,
           `${askLine}。如果能够对齐这个预期，我可以立刻确认签字、结束其余流程；如果 Base 档位固定，也欢迎探讨签字费或补贴组合方案。期待您的反馈！`,
         ].join("\n\n");
@@ -775,10 +889,10 @@ export function generateNegotiationScriptFallback(
         body = [
           salutation,
           `非常感谢您和团队对我的认可，并及时同步了【${company} · ${role}】的 Offer 方案${salaryRef}。整个面试过程中，我对团队的专业度和业务方向都十分认同，内心非常希望能够加入一起共事。`,
-          offerClause
-            ? `在做出最终决定前，想向您坦诚沟通一个实际顾虑：${offerClause}，在整体薪酬上略高一些。但我个人依然把咱们团队放在很靠前的位置，因此想冒昧请教一下，${askLine}，不知是否还有可协商的余地？`
-            : processClause
-              ? `在做出最终决定前，也想向您坦诚同步一下：${processClause}。不过我个人依然把咱们团队放在很靠前的位置，结合我过往在该方向上的项目积累以及${targetOffer.city ? `${targetOffer.city}` : "工作城市"}的实际生活成本，想冒昧请教一下，${askLine}，不知是否还有可协商的余地？`
+          payGapClause
+            ? `在做出最终决定前，想向您坦诚沟通一个实际顾虑：${payGapClause}，在整体薪酬上略高一些。但我个人依然把咱们团队放在很靠前的位置，因此想冒昧请教一下，${askLine}，不知是否还有可协商的余地？`
+            : neutralClause
+              ? `在做出最终决定前，也想向您坦诚同步一下：${neutralClause}。不过我个人依然把咱们团队放在很靠前的位置，结合我过往在该方向上的项目积累以及${targetOffer.city ? `${targetOffer.city}` : "工作城市"}的实际生活成本，想冒昧请教一下，${askLine}，不知是否还有可协商的余地？`
               : `结合我过往在该方向上的项目积累、快速上手能力，以及${targetOffer.city ? `${targetOffer.city}` : "工作城市"}的实际生活成本，想冒昧请教团队这边，${askLine}，不知是否还有机会帮忙申请一点空间？`,
           `若能在方案上再进一步贴近预期，我这边将非常愿意尽快确认并配合后续签约流程。感谢您花时间帮忙评估，期待您的回复！`,
         ].join("\n\n") + signOff;
@@ -786,10 +900,10 @@ export function generateNegotiationScriptFallback(
         body = [
           salutation,
           `感谢发来【${company} · ${role}】的 Offer 方案${salaryRef}。从技术方向、业务空间到面试沟通体验，咱们团队都是我本轮求职中最优先考虑的选择。`,
-          offerClause
-            ? `坦诚向您同步我的对比情况：${offerClause}，对方在现金总包层面存在一定优势。我非常看重加入咱们团队后的长期成长，但在同等投入下，也希望薪酬方案能够尽量缩小这份差距。`
-            : processClause
-              ? `坦诚向您同步我的进展：${processClause}。我非常看重加入咱们团队后的长期成长，也希望在做最终决定前，薪酬方案能更匹配我在相关领域的实战经历与即战力。`
+          payGapClause
+            ? `坦诚向您同步我的对比情况：${payGapClause}，对方在现金总包层面存在一定优势。我非常看重加入咱们团队后的长期成长，但在同等投入下，也希望薪酬方案能够尽量缩小这份差距。`
+            : neutralClause
+              ? `坦诚向您同步我的进展：${neutralClause}。我非常看重加入咱们团队后的长期成长，也希望在做最终决定前，薪酬方案能更匹配我在相关领域的实战经历与即战力。`
               : `综合同城市同岗位的市场行情，以及我在相关领域的实战经历与即战力，我希望在起薪与整体总包上能拿到更匹配个人价值的方案。`,
           `我的具体期望是：${askLine}。如果能够得到团队和薪酬侧的支持，我将第一时间确认接受 Offer 并推进后续签约手续。`,
           `如方便，也随时可以电话沟通具体细节。辛苦您帮忙协调，非常感谢！`,
@@ -798,10 +912,10 @@ export function generateNegotiationScriptFallback(
         body = [
           salutation,
           `您好，已收到【${company} · ${role}】的 Offer 方案${salaryRef}，感谢您与面试官团队的认可。`,
-          offerClause
-            ? `为提高沟通效率，直接向您说明我目前犹豫的核心点：${offerClause}，对方在现金总包上明显更具竞争力。我对咱们业务本身兴趣很高，但目前方案的落差使我很难直接签约。`
-            : processClause
-              ? `为提高沟通效率，直接向您说明：${processClause}，我希望在签约前把各方条件一次性对齐。结合同城核心岗位的市场定薪水平与个人过往成果，当前方案距离我的预期底线仍有一定空间。`
+          payGapClause
+            ? `为提高沟通效率，直接向您说明我目前犹豫的核心点：${payGapClause}，对方在现金总包上明显更具竞争力。我对咱们业务本身兴趣很高，但目前方案的落差使我很难直接签约。`
+            : neutralClause
+              ? `为提高沟通效率，直接向您说明：${neutralClause}，我希望在签约前把各方条件一次性对齐。结合同城核心岗位的市场定薪水平与个人过往成果，当前方案距离我的预期底线仍有一定空间。`
               : `结合同城核心岗位的市场定薪水平与个人过往成果，当前方案距离我的预期底线仍有一定空间。`,
           `因此希望重新评估如下方案：${askLine}。若 Base 存在制度上限，也可以通过一次性签字费、住房补贴或长期激励的方式补齐。只要总包能够对齐预期，我可以立即确认签约并终止其他流程。`,
           `期待您的进一步评估与回复，随时可以电话对齐。`,
@@ -964,7 +1078,11 @@ export function buildNegotiationAiPrompt(
     ? [
         `候选人当前可用于谈判的脱敏筹码（严禁编造或透露任何具体竞品公司名）：${leverage.primaryPhrase}`,
         leverage.hasCompetingOffer
-          ? "竞品 Offer 的具体薪资未知：不要编造任何具体数字或差额。"
+          ? leverage.competingOfferPaysMore === true
+            ? "已知竞品 Offer 的总包高于目标 Offer，但不要写任何具体数字或差额。"
+            : leverage.competingOfferPaysMore === false
+              ? "注意：竞品 Offer 的总包并不比目标 Offer 高。严禁声称对方给得更多 / 总包更高 / 有差距，只能说手上还有其他正式意向，再从岗位匹配度、城市生活成本、市场行情争取。"
+              : "无法确定竞品 Offer 是否给得更多（薪资未知或差不多）：严禁声称对方给得更多 / 总包更高，也不要编造任何数字或差额；只能说手上还有其他正式意向。"
           : "注意：候选人目前没有任何其他 Offer，只有其他招聘流程仍在推进。严禁声称手上有其他 Offer，严禁做任何「对方给得更多 / 总包更高」之类的薪资对比，也不要把笔试、测评或早期面试说成终面。",
       ].join("\n")
     : "候选人本次不在话术中提及外部竞品公司，重点从个人匹配度、诚意、职业规划或生活成本切入。";

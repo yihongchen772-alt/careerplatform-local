@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { extractProfileSignal, scorePostingMatch } from "@/lib/posting-match";
 import { expandQueryTerms, scoreTextMatch } from "@/lib/agent/semantic-search";
+import { formatSalaryRangeK } from "@/lib/salary-format";
 
 export type CareerOpsGrade = "S" | "A" | "B" | "C" | "D" | "F";
 
@@ -199,12 +200,12 @@ export async function batchEvaluateJobsTool(
       const top = pos.salaryMax ?? pos.salaryMin ?? 0;
       if (top >= user.expectedSalaryMin) {
         compFit = 10;
-        strengths.push(`薪资达预期（${pos.salaryMin ?? "?"}-${pos.salaryMax ?? "?"}K）`);
+        strengths.push(`薪资达预期（${formatSalaryRangeK(pos.salaryMin, pos.salaryMax, "posting")}）`);
       } else if (top >= user.expectedSalaryMin * 0.85) {
         compFit = 7;
       } else {
         compFit = 2;
-        gaps.push(`标明薪资（${pos.salaryMin ?? "?"}-${pos.salaryMax ?? "?"}K）低于期望 ${user.expectedSalaryMin}K`);
+        gaps.push(`标明薪资（${formatSalaryRangeK(pos.salaryMin, pos.salaryMax, "posting")}）低于期望 ${user.expectedSalaryMin}K`);
       }
     }
 

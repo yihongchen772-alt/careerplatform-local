@@ -130,8 +130,14 @@ export function OfferNegotiationDrawer({
   const aiRequestIdRef = useRef(0);
   const aiAbortRef = useRef<AbortController | null>(null);
 
-  const targetOffer = useMemo<NegotiationTargetOffer>(
-    () => ({
+  const targetOffer = useMemo<NegotiationTargetOffer>(() => {
+    const selected =
+      offers.find((o) => (o.applicationId ?? `${o.companyName}::${o.title}`) === selectedOfferKey) ??
+      resolvedInitialOffer;
+    // The recorded pay only describes the offer it came from: once the company is retyped,
+    // nothing is known about whether another offer pays more.
+    const sameCompany = selected.companyName.trim() === companyName.trim();
+    return {
       applicationId:
         offers.find((o) => (o.applicationId ?? `${o.companyName}::${o.title}`) === selectedOfferKey)
           ?.applicationId ?? resolvedInitialOffer.applicationId,
@@ -142,20 +148,22 @@ export function OfferNegotiationDrawer({
       salarySummary: salarySummary.trim() || null,
       decideBy: decideBy.trim() || null,
       daysUntilDeadline: computeDaysUntil(decideBy.trim() || null, nowMs),
-    }),
-    [
-      offers,
-      selectedOfferKey,
-      resolvedInitialOffer.applicationId,
-      companyName,
-      title,
-      city,
-      recruitmentType,
-      salarySummary,
-      decideBy,
-      nowMs,
-    ]
-  );
+      annualPackageWan: sameCompany ? (selected.annualPackageWan ?? null) : null,
+      monthlyMinK: sameCompany ? (selected.monthlyMinK ?? null) : null,
+      monthlyMaxK: sameCompany ? (selected.monthlyMaxK ?? null) : null,
+    };
+  }, [
+    offers,
+    selectedOfferKey,
+    resolvedInitialOffer,
+    companyName,
+    title,
+    city,
+    recruitmentType,
+    salarySummary,
+    decideBy,
+    nowMs,
+  ]);
 
   // Instant zero-latency deterministic preview
   const liveTemplateResult = useMemo(
