@@ -1,0 +1,107 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>智联 hotjob 式：老版 AntD、学校/专业弹窗、学科学位、过往经历</title>
+<link rel="stylesheet" href="/vendor/antdv1.css">
+<style>body{font:14px sans-serif;max-width:980px;margin:20px auto}.form-cell{display:flex;gap:24px;margin:18px 0;padding:12px;background:#fafafa}.tit-wrap{width:180px}.tit p{font-size:18px;font-weight:600}.tit-remark p{color:#999}.form-cell-right{flex:1}.add-more-btn{color:#1890ff;cursor:pointer;margin:8px 0}.school-item,.province-item{display:inline-block;margin:4px 8px;cursor:pointer}.school-item.active{color:#1890ff}.cascader-plugins-wrap{display:flex;gap:8px}.cascader-plugins-wrap .ant-select{width:200px}.block{border-bottom:1px dashed #ddd;padding-bottom:8px;margin-bottom:8px}</style>
+<script src="/vendor/vue2.js"></script><script src="/vendor/moment.js"></script><script src="/vendor/antdv1.js"></script></head><body>
+<!-- Fictional, after the 2026-12 网申样本 of a 智联 hotjob résumé page (AntD 3 markup):
+     学校 / 毕业院校 / 专业 are plain inputs that only open a 「选择学校」 modal — typing into them is
+     thrown away; the modal searches as you type and needs a click on the item and on 确定.
+     学位 lists 经济学学士…工学学士…工商管理硕士…工学硕士 (the discipline decides), 绩点排名 has no
+     前20%, 能否接受出差 offers two kinds of 接受, 取得学位日期 is a date, 过往经历 and 语言能力
+     start empty with only an 「添加新的…」. -->
+<div id="app">
+  <div class="form-cell" id="11"><div class="tit-wrap"><div class="tit"><p>个人基本信息</p></div><div class="tit-remark"><p>*必填信息集至少需要填写任意一项</p></div></div>
+    <div class="form-cell-right">
+      <fi label="学历" req><a-select id="b-edu" v-model="f.edu" placeholder="请选择学历" allow-clear style="width:100%"><a-select-option v-for="d in EDU" :key="d" :value="d">{{d}}</a-select-option></a-select></fi>
+      <fi label="学位" req><a-select id="b-deg" v-model="f.deg" placeholder="请选择学位" allow-clear style="width:100%"><a-select-option v-for="d in DEGREES" :key="d" :value="d">{{d}}</a-select-option></a-select></fi>
+      <fi label="毕业时间" req remark><a-date-picker id="b-grad" v-model="f.grad" placeholder="请选择毕业时间" value-format="YYYY-MM-DD" style="width:100%"></a-date-picker></fi>
+      <fi label="毕业院校" req><picker id="b-school" kind="school" placeholder="请选择毕业院校" v-model="f.school"></picker></fi>
+      <fi label="本科毕业院校" req remark><a-input id="b-ug" v-model="f.ug" placeholder="请填写本科毕业院校"></a-input></fi>
+      <fi label="最高学历专业" req><picker id="b-major" kind="subject" placeholder="请选择最高学历专业" v-model="f.major"></picker></fi>
+      <fi label="绩点排名" req><a-select id="b-rank" v-model="f.rank" placeholder="请选择绩点排名" allow-clear style="width:100%"><a-select-option v-for="d in ['前10%','前30%','前50%','其他']" :key="d" :value="d">{{d}}</a-select-option></a-select></fi>
+      <fi label="现居住地" req><div class="cascader-plugins-wrap">
+        <a-select id="b-prov" v-model="f.prov" @change="f.city = undefined"><a-select-option v-for="d in Object.keys(CITIES)" :key="d" :value="d">{{d}}</a-select-option></a-select>
+        <a-select id="b-city" v-model="f.city"><a-select-option v-for="d in (CITIES[f.prov] || [])" :key="d" :value="d">{{d}}</a-select-option></a-select></div></fi>
+      <fi label="能否接受出差" req><a-select id="b-trip" v-model="f.trip" placeholder="请选择能否接受出差" allow-clear style="width:100%"><a-select-option v-for="d in ['接受（含海外）（1个月以上）','接受（1个月以内）','不接受']" :key="d" :value="d">{{d}}</a-select-option></a-select></fi>
+      <fi label="期望税前年薪（万元）" req><a-input id="b-pay" v-model="f.pay" placeholder="请填写期望税前年薪（万元）"></a-input></fi>
+    </div></div>
+  <div class="form-cell" id="14"><div class="tit-wrap"><div class="tit"><p>教育经历</p></div><div class="tit-remark"><p>*必填信息集至少需要填写任意一项</p></div></div>
+    <div class="form-cell-right">
+      <div class="block" v-for="(e, i) in edu" :key="'e' + i">
+        <fi label="开始时间" req><a-date-picker :id="'e' + i + '-start'" v-model="e.start" placeholder="请选择开始时间" value-format="YYYY-MM-DD" style="width:100%"></a-date-picker></fi>
+        <fi label="结束时间" req><a-date-picker :id="'e' + i + '-end'" v-model="e.end" placeholder="请选择结束时间" value-format="YYYY-MM-DD" style="width:100%"></a-date-picker></fi>
+        <fi label="学校" req><picker :id="'e' + i + '-school'" kind="school" placeholder="请选择学校" v-model="e.school"></picker></fi>
+        <fi label="学历" req><a-select :id="'e' + i + '-edu'" v-model="e.edu" placeholder="请选择学历" allow-clear style="width:100%"><a-select-option v-for="d in EDU" :key="d" :value="d">{{d}}</a-select-option></a-select></fi>
+        <fi label="学位" req><a-select :id="'e' + i + '-deg'" v-model="e.deg" placeholder="请选择学位" allow-clear style="width:100%"><a-select-option v-for="d in DEGREES" :key="d" :value="d">{{d}}</a-select-option></a-select></fi>
+        <fi label="专业" req><picker :id="'e' + i + '-major'" kind="subject" placeholder="请选择专业" v-model="e.major"></picker></fi>
+        <fi label="曾任职务" req><a-input :id="'e' + i + '-role'" v-model="e.role" placeholder="请填写曾任职务"></a-input></fi>
+        <fi label="取得学位日期" req><a-date-picker :id="'e' + i + '-degdate'" v-model="e.degdate" placeholder="请选择取得学位日期" value-format="YYYY-MM-DD" style="width:100%"></a-date-picker></fi>
+        <fi label="成绩绩点" req><a-input :id="'e' + i + '-gpa'" v-model="e.gpa" placeholder="请填写成绩绩点"></a-input></fi>
+      </div>
+      <div class="add-more"><div class="add-more-btn" @click="edu.push(blankEdu())">+ 添加新的教育经历</div></div>
+    </div></div>
+  <div class="form-cell" id="19"><div class="tit-wrap"><div class="tit"><p>过往经历</p></div></div>
+    <div class="form-cell-right">
+      <div class="block" v-for="(e, i) in exp" :key="'x' + i">
+        <fi label="开始时间"><a-date-picker :id="'x' + i + '-start'" v-model="e.start" placeholder="请选择开始时间" value-format="YYYY-MM-DD" style="width:100%"></a-date-picker></fi>
+        <fi label="结束时间"><a-date-picker :id="'x' + i + '-end'" v-model="e.end" placeholder="请选择结束时间" value-format="YYYY-MM-DD" style="width:100%"></a-date-picker></fi>
+        <fi label="实践单位"><a-input :id="'x' + i + '-org'" v-model="e.org" placeholder="请填写实践单位"></a-input></fi>
+        <fi label="职位名称"><a-input :id="'x' + i + '-title'" v-model="e.title" placeholder="请填写职位名称"></a-input></fi>
+        <fi label="工作描述"><a-textarea :id="'x' + i + '-desc'" v-model="e.desc" placeholder="请填写工作描述"></a-textarea></fi>
+      </div>
+      <div class="add-more"><div class="add-more-btn" @click="exp.push({ start: undefined, end: undefined, org: '', title: '', desc: '' })">+ 添加新的过往经历</div></div>
+    </div></div>
+  <div class="form-cell" id="44"><div class="tit-wrap"><div class="tit"><p>语言能力</p></div><div class="tit-remark"><p>如无相关信息请选择无</p></div></div>
+    <div class="form-cell-right">
+      <div class="block" v-for="(e, i) in lang" :key="'l' + i">
+        <fi label="语言等级"><div class="cascader-plugins-wrap">
+          <a-select :id="'l' + i + '-lang'" v-model="e.lang" @change="e.level = undefined"><a-select-option v-for="d in Object.keys(LEVELS)" :key="d" :value="d">{{d}}</a-select-option></a-select>
+          <a-select :id="'l' + i + '-level'" v-model="e.level"><a-select-option v-for="d in (LEVELS[e.lang] || [])" :key="d" :value="d">{{d}}</a-select-option></a-select></div></fi>
+        <fi label="成绩"><a-input :id="'l' + i + '-score'" v-model="e.score" placeholder="请填写成绩"></a-input></fi>
+        <fi label="语种"><a-select :id="'l' + i + '-kind'" v-model="e.kind" placeholder="请选择语种" allow-clear style="width:100%"><a-select-option v-for="d in ['英语','日语','法语','德语']" :key="d" :value="d">{{d}}</a-select-option></a-select></fi>
+      </div>
+      <div class="add-more"><div class="add-more-btn" @click="lang.push({ lang: undefined, level: undefined, score: '', kind: undefined })">+ 添加新的语言能力</div></div>
+    </div></div>
+
+  <a-modal :visible="modal.open" :width="800" centered wrap-class-name="school-wrap" ok-text="确定" cancel-text="取消" @ok="modalOk" @cancel="modal.open = false">
+    <div class="school-form">
+      <div class="tit">{{ modal.kind === 'school' ? '学校' : '专业' }}：</div>
+      <div class="search-bar"><a-input :placeholder="modal.kind === 'school' ? '请输入学校名称' : '请输入专业名称'" :value="modal.query" allow-clear @change="search($event.target.value)"></a-input></div>
+      <div v-if="modal.results" class="school-list">
+        <span v-for="r in modal.results" :key="r" :class="modal.picked === r ? 'school-item active' : 'school-item'" @click="modal.picked = r">{{ r }}</span>
+        <div v-if="!modal.results.length" class="empty">暂无数据</div>
+      </div>
+      <div v-else class="province"><span v-for="p in ['北京','上海','江苏','海外']" :key="p" class="province-item">{{ p }}</span></div>
+    </div>
+  </a-modal>
+</div>
+<script>
+const SCHOOLS = ["复旦大学", "复旦大学上海医学院", "南京大学", "南京大学金陵学院", "东南大学", "东南大学成贤学院", "新加坡国立大学", "南洋理工大学", "上海交通大学"];
+const SUBJECTS = ["统计学", "应用统计学", "数学与应用数学", "数学与应用数学(师范)", "机械工程", "机械工程及自动化", "测控技术与仪器", "金融学"];
+Vue.component("fi", { props: { label: String, req: Boolean, remark: Boolean },
+  template: `<div class="ant-row ant-form-item"><div class="ant-col ant-col-24 ant-form-item-label"><label :class="req ? 'ant-form-item-required' : ''">{{label}}<span v-if="req" class="labelRequired">*</span><span v-if="remark" class="remarkShow">?</span></label></div><div class="ant-col ant-col-24 ant-form-item-control-wrapper"><div class="ant-form-item-control"><span class="ant-form-item-children"><slot></slot></span></div></div></div>` });
+// A controlled input: whatever is typed is put back; only the modal's 确定 sets it.
+Vue.component("picker", { props: { value: String, kind: String, placeholder: String, id: String },
+  template: `<input :id="id" type="text" class="ant-input" :placeholder="placeholder" :value="value" @input="$event.target.value = value || ''" @blur="$event.target.value = value || ''" @click="$root.openModal(kind, v => $emit('input', v))">` });
+const blankEdu = () => ({ start: undefined, end: undefined, school: "", edu: undefined, deg: undefined, major: "", role: "", degdate: undefined, gpa: "" });
+window.vm = new Vue({ el: "#app",
+  data: {
+    EDU: ["博士研究生", "硕士研究生", "本科", "大专"],
+    DEGREES: ["经济学学士", "法学学士", "管理学学士", "教育学学士", "文学学士", "理学学士", "工学学士", "农学学士", "医学学士", "工商管理硕士", "管理学硕士", "经济学硕士", "教育学硕士", "文学硕士", "理学硕士", "工学硕士", "法学硕士", "工程硕士", "名誉博士", "工学博士"],
+    CITIES: { 北京: ["北京市"], 天津: ["天津市"], 上海: ["上海市"], 江苏: ["南京市", "苏州市"], 浙江: ["杭州市"], 广东: ["广州市", "深圳市"], 四川: ["成都市"], 湖北: ["武汉市"], 山东: ["济南市", "青岛市"] },
+    LEVELS: { 英语: ["英语四级", "英语六级", "专业四级", "专业八级"], 日语: ["日语一级", "日语二级"] },
+    f: { edu: undefined, deg: undefined, grad: undefined, school: "", ug: "", major: "", rank: undefined, prov: undefined, city: undefined, trip: undefined, pay: "" },
+    edu: [blankEdu()], exp: [], lang: [],
+    modal: { open: false, kind: "school", query: "", results: null, picked: "", done: null, timer: 0 },
+  },
+  methods: {
+    blankEdu,
+    openModal(kind, done) { Object.assign(this.modal, { open: true, kind, query: "", results: null, picked: "", done }); },
+    search(q) {
+      this.modal.query = q;
+      clearTimeout(this.modal.timer);
+      // Fuzzy search answered by the server a moment later.
+      this.modal.timer = setTimeout(() => { const list = this.modal.kind === "school" ? SCHOOLS : SUBJECTS; this.modal.results = q ? list.filter((s) => s.includes(q.replace(/\s/g, ""))) : null; }, 300);
+    },
+    modalOk() { if (this.modal.picked && this.modal.done) this.modal.done(this.modal.picked); this.modal.open = false; },
+  } });
+</script></body></html>

@@ -855,6 +855,41 @@ Object.assign(suites, {
   ]],
 });
 
+// hotjob 式页面的值都在 Vue 状态里（window.vm）。
+const hj = (expr) => `String((() => { const vm = window.vm; return ${expr}; })() ?? "")`;
+Object.assign(suites, {
+  "hotjob-v28": [[
+    { label: "学历", read: hj("vm.f.edu"), expect: "硕士研究生" },
+    { label: "学位(按专业选学科：理学硕士)", read: hj("vm.f.deg"), expect: "理学硕士" },
+    { label: "毕业时间(基本信息里)", read: hj("vm.f.grad"), expect: "2026-06-01" },
+    { label: "毕业院校(弹窗搜索点选)", read: hj("vm.f.school"), expect: "复旦大学" },
+    { label: "本科毕业院校", read: hj("vm.f.ug"), expect: "南京大学" },
+    { label: "最高学历专业(弹窗,去掉方向)", read: hj("vm.f.major"), expect: "统计学" },
+    { label: "绩点排名(前20%→前30%)", read: hj("vm.f.rank"), expect: "前30%" },
+    { label: "现居住地 省", read: hj("vm.f.prov"), expect: "上海" },
+    { label: "现居住地 市", read: hj("vm.f.city"), expect: "上海市" },
+    { label: "能否接受出差(两种接受)", read: hj("vm.f.trip"), expect: "接受（含海外）（1个月以上）" },
+    { label: "期望税前年薪（万元）", read: hj("vm.f.pay"), expect: "30" },
+    { label: "教育1 学校(弹窗)", read: hj("vm.edu[0].school"), expect: "复旦大学" },
+    { label: "教育1 学位", read: hj("vm.edu[0].deg"), expect: "理学硕士" },
+    { label: "教育1 专业(弹窗)", read: hj("vm.edu[0].major"), expect: "统计学" },
+    { label: "教育1 曾任职务(同期校园经历)", read: hj("vm.edu[0].role"), expect: "学术部部长" },
+    { label: "教育1 取得学位日期", read: hj("vm.edu[0].degdate"), expect: "2026-06-01" },
+    { label: "教育2 自动添加 学校", read: hj("vm.edu[1] && vm.edu[1].school"), expect: "南京大学" },
+    { label: "教育2 学历", read: hj("vm.edu[1] && vm.edu[1].edu"), expect: "本科" },
+    { label: "教育2 学位(理学学士)", read: hj("vm.edu[1] && vm.edu[1].deg"), expect: "理学学士" },
+    { label: "教育2 专业", read: hj("vm.edu[1] && vm.edu[1].major"), expect: "数学与应用数学" },
+    { label: "教育2 曾任职务(那段没有→无)", read: hj("vm.edu[1] && vm.edu[1].role"), expect: "无" },
+    { label: "教育2 取得学位日期", read: hj("vm.edu[1] && vm.edu[1].degdate"), expect: "2024-06-01" },
+    { label: "过往经历 自动添加 实践单位", read: hj("vm.exp[0] && vm.exp[0].org"), expect: "字节跳动" },
+    { label: "过往经历 职位名称", read: hj("vm.exp[0] && vm.exp[0].title"), expect: "数据分析实习生" },
+    { label: "过往经历 开始时间", read: hj("vm.exp[0] && vm.exp[0].start"), expect: "2025-06-01" },
+    { label: "语言能力 自动添加 语种", read: hj("vm.lang[0] && vm.lang[0].kind"), expect: "英语" },
+    { label: "语言能力 成绩", read: hj("vm.lang[0] && vm.lang[0].score"), expect: /560/ },
+    { label: "弹窗都已关闭", read: hj("vm.modal.open ? 'open' : 'closed'"), expect: "closed" },
+  ], { wait: 800, options: { expandBlocks: true }, profile: (p) => { p.rank = "前 20%"; p.expectedSalary = "30"; p.education[0].major = "统计学 · 因果推断方向"; } }],
+});
+
 const browser = await chromium.launch({ headless: true });
 const totals = [];
 for (const [name, [checks, opts]] of Object.entries(suites)) {
