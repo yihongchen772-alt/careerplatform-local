@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils";
 import {
   boundsKey,
   computeBrowserViewBounds,
+  computeMaxChromeDrawerHeight,
   pickBrowserToastSlot,
   toastSlotKey,
   toolbarWidthNeeded,
@@ -54,7 +55,7 @@ import { LoginOfferInfobar, PasswordKeyButton, PasswordManagerDialog, useSavedLo
 import { NewTabPage } from "@/components/browser/new-tab-page";
 import { PendingConfirmDialog, isConfirmCandidate } from "@/components/browser/pending-confirm-dialog";
 import { AutopilotBar } from "@/components/browser/autopilot-bar";
-import type { AutopilotMode, AutopilotTabState } from "@/lib/autopilot-engine";
+import type { AutopilotMode, AutopilotTabState, AutopilotValidationReport } from "@/lib/autopilot-engine";
 import { BATCH_APPLY_STORAGE_KEY } from "@/lib/batch-apply";
 import { RECRUITMENT_TYPES, RECRUITMENT_TYPE_META, resolveRecruitmentType, type RecruitmentType } from "@/lib/recruitment-track";
 import { AgentChat, type AgentPageContext, type PageDraft } from "@/components/assistant/agent-chat";
@@ -194,8 +195,15 @@ export function EmbeddedBrowser({
   const [status, setStatus] = useState<DesktopBridgeAutofillStatus | null>(null);
   const [autofilling, setAutofilling] = useState(false);
   const [autopilotStates, setAutopilotStates] = useState<Record<number, AutopilotTabState>>({});
+  const [validationReports, setValidationReports] = useState<Record<number, AutopilotValidationReport>>({});
   const [autopilotOpen, setAutopilotOpen] = useState(false);
   const [autopilotMode, setAutopilotMode] = useState<AutopilotMode>("copilot");
+  const [validatingTab, setValidatingTab] = useState(false);
+  const [repairingTab, setRepairingTab] = useState(false);
+  const [locatingTab, setLocatingTab] = useState(false);
+  const [locateCursor, setLocateCursor] = useState<{ tabId: number; index: number; total: number } | null>(null);
+  const [maxDrawerHeight, setMaxDrawerHeight] = useState(120);
+  const syncBoundsRef = useRef<() => void>(() => {});
   const [savingCorrections, setSavingCorrections] = useState(false);
   const [pendingChangeCount, setPendingChangeCount] = useState(0);
   const [pendingRefreshToken, setPendingRefreshToken] = useState(0);
@@ -604,6 +612,13 @@ export function EmbeddedBrowser({
     setAgentOpen(true);
     if (text) setAgentAsk(text);
   }
+  const activeAutopilotState = tabsState.activeId != null ? autopilotStates[tabsState.activeId] ?? null : null;
+  const activeValidationReport = tabsState.activeId != null
+    ? (validationReports[tabsState.activeId] ?? activeAutopilotState?.validationReport ?? null)
+    : null;
+  const requestBoundsSync = useCallback(() => {
+    requestAnimationFrame(() => syncBoundsRef.current());
+  }, []);
   const unfilledTargetIds = useMemo(() => {
     const req = status?.summary?.unfilledRequiredIds || [];
     if (req.length) return req;
@@ -620,6 +635,83 @@ export function EmbeddedBrowser({
       await bridge.focusField(focusId).catch(() => {});
     }
   }, [bridge, unfilledTargetIds]);
+  const handleValidatePage = useCallback(async (targetTabId?: number) => {
+    if (!bridge?.autopilotValidate || validatingTab) return;
+    const id = targetTabId ?? activeIdRef.current;
+    if (id == null) return;
+    setValidatingTab(true);
+    try {
+      const report = await bridge.autopilotValidate(id);
+      if (report) {
+        setValidationReports((prev) => ({ ...prev, [id]: report }));
+        setLocateCursor((cur) => (cur?.tabId === id ? null : cur));
+      }
+    } catch {
+      // Passive re-check failure shouldn't interrupt editing.
+    } finally {
+      setValidatingTab(false);
+    }
+  }, [bridge, validatingTab]);
+  const handleRepairValidation = useCallback(async (targetTabId?: number) => {
+    if (!bridge?.autopilotRepair || repairingTab) return;
+    const id = targetTabId ?? activeIdRef.current;
+    if (id == null) return;
+    setRepairingTab(true);
+    try {
+      const res = await bridge.autopilotRepair({
+        tabId: id,
+        resumeVersionId: liveRef.current.resumeVersionId || undefined,
+        variantId: liveRef.current.variantChoice && liveRef.current.variantChoice !== "default" ? liveRef.current.variantChoice : undefined,
+        positionId: liveRef.current.positionId || undefined,
+      });
+      if (!res) return;
+      if (res.report) {
+        setValidationReports((prev) => ({ ...prev, [id]: res.report }));
+      }
+      if (res.state) {
+        setAutopilotStates((prev) => ({ ...prev, [id]: res.state! }));
+      }
+      setLocateCursor((cur) => (cur?.tabId === id ? null : cur));
+      if (!res.ok) {
+        toast.warning(res.message);
+      } else if (res.repaired > 0 && res.remaining === 0) {
+        toast.success(res.message);
+      } else {
+        toast.info(res.message);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "校验自愈修复失败");
+    } finally {
+      setRepairingTab(false);
+    }
+  }, [bridge, repairingTab]);
+  const handleLocateIssue = useCallback(async (focusId?: string) => {
+    const id = activeIdRef.current;
+    if (!bridge || id == null) return;
+    if (bridge.autopilotLocate && ((activeValidationReport?.total ?? 0) > 0 || !!focusId)) {
+      setLocatingTab(true);
+      try {
+        const nextIndex = focusId
+          ? undefined
+          : locateCursor && locateCursor.tabId === id
+            ? locateCursor.index + 1
+            : 0;
+        const res = await bridge.autopilotLocate({ tabId: id, index: nextIndex, focusId });
+        if (res.total > 0) {
+          setLocateCursor({ tabId: id, index: res.index, total: res.total });
+          if (!res.focused) {
+            toast.info(`未能自动聚焦「${res.targetLabel || "该字段"}」，可能已折叠或切页`);
+          }
+          return;
+        }
+      } catch {
+        // Fallback to locateUnfilled below.
+      } finally {
+        setLocatingTab(false);
+      }
+    }
+    await handleLocateUnfilled();
+  }, [bridge, activeValidationReport, locateCursor, handleLocateUnfilled]);
   function handleAskXiaoouFillRemaining() {
     const manualItems = (status?.details || []).filter((d) => d.source === "manual" && !/身份证|敏感|他人信息|隐私|同意|协议|需本人/.test(d.state || ""));
     const labels = manualItems.slice(0, 12).map((d) => d.label).filter(Boolean);
@@ -696,6 +788,17 @@ export function EmbeddedBrowser({
         activeIdRef.current = state.activeId;
         setStatus(restoreTabStatus(state));
         setAutofilling(state.activeId !== null && busyTabsRef.current.has(state.activeId));
+        setLocateCursor(null);
+        if (state.activeId !== null && bridge.autopilotState) {
+          const nextTabId = state.activeId;
+          void bridge.autopilotState(nextTabId).then((ap) => {
+            if (!ap) return;
+            setAutopilotStates((prev) => ({ ...prev, [nextTabId]: ap }));
+            if (ap.validationReport) {
+              setValidationReports((prev) => ({ ...prev, [nextTabId]: ap.validationReport! }));
+            }
+          }).catch(() => {});
+        }
       } else if (state.activeId !== null && !busyTabsRef.current.has(state.activeId)) {
         const cur = state.tabs.find((t) => t.id === state.activeId);
         if (cur?.lastStatus && (!tabStatusRef.current.has(state.activeId))) {
@@ -720,6 +823,28 @@ export function EmbeddedBrowser({
         if (s.phase === "preview") {
           setAssistantTab("preview");
           setPanelOverride(true);
+        } else if (
+          s.phase === "done" &&
+          tabId !== null &&
+          bridge.autopilotValidate &&
+          ((s.summary?.preflight?.validationErrors ?? 0) > 0 || (s.summary?.preflight?.requiredMissing ?? 0) > 0)
+        ) {
+          // Quietly classify repairable vs manual issues without stealing focus or opening popups.
+          void bridge.autopilotValidate(tabId).then((report) => {
+            if (report) setValidationReports((prev) => ({ ...prev, [tabId]: report }));
+          }).catch(() => {});
+        } else if (
+          s.phase === "done" &&
+          tabId !== null &&
+          (s.summary?.preflight?.validationErrors ?? 0) === 0 &&
+          (s.summary?.preflight?.requiredMissing ?? 0) === 0
+        ) {
+          setValidationReports((prev) => {
+            if (!prev[tabId]) return prev;
+            const next = { ...prev };
+            delete next[tabId];
+            return next;
+          });
         }
       }
     });
@@ -752,6 +877,17 @@ export function EmbeddedBrowser({
     });
     const offAutopilot = bridge.onAutopilotState?.((ap) => {
       setAutopilotStates((prev) => ({ ...prev, [ap.tabId]: ap }));
+      if (ap.validationReport !== undefined) {
+        setValidationReports((prev) => {
+          if (!ap.validationReport) {
+            if (!prev[ap.tabId]) return prev;
+            const next = { ...prev };
+            delete next[ap.tabId];
+            return next;
+          }
+          return { ...prev, [ap.tabId]: ap.validationReport };
+        });
+      }
       if (ap.tabId === activeIdRef.current && ap.phase !== "idle" && ap.phase !== "stopped") {
         setAutopilotOpen(true);
       }
@@ -842,6 +978,16 @@ export function EmbeddedBrowser({
       setTabsState(state);
       const restored = restoreTabStatus(state);
       if (restored) setStatus(restored);
+      if (state.activeId !== null && bridge.autopilotState) {
+        const initialActiveId = state.activeId;
+        void bridge.autopilotState(initialActiveId).then((ap) => {
+          if (!ap) return;
+          setAutopilotStates((prev) => ({ ...prev, [initialActiveId]: ap }));
+          if (ap.validationReport) {
+            setValidationReports((prev) => ({ ...prev, [initialActiveId]: ap.validationReport! }));
+          }
+        }).catch(() => {});
+      }
       void bridge.getSavedBatchQueue?.().then((items) => {
         if (Array.isArray(items) && items.length > 0) setSavedBatchCount(items.length);
       }).catch(() => {});
@@ -1108,9 +1254,14 @@ export function EmbeddedBrowser({
     }
     let lastKey = "";
     const report = (force = false) => {
+      const chromeRect = chromeRef.current?.getBoundingClientRect();
+      if (chromeRect) {
+        const nextDrawerCap = computeMaxChromeDrawerHeight(window.innerHeight, chromeRect.bottom - chromeRect.top);
+        setMaxDrawerHeight((prev) => (Math.abs(prev - nextDrawerCap) >= 8 ? nextDrawerCap : prev));
+      }
       const bounds = computeBrowserViewBounds(
         el.getBoundingClientRect(),
-        chromeRef.current?.getBoundingClientRect(),
+        chromeRect,
         { width: window.innerWidth, height: window.innerHeight }
       );
       const key = boundsKey(bounds);
@@ -1118,6 +1269,7 @@ export function EmbeddedBrowser({
       lastKey = key;
       void bridge.setBounds(bounds);
     };
+    syncBoundsRef.current = () => report(false);
     const onLayout = () => report();
     report(true);
     // A bar showing up above the page (领航, 查找, an infobar) moves the page
@@ -2181,7 +2333,7 @@ export function EmbeddedBrowser({
         )}
 
         {(() => {
-          const activeAp = tabsState.activeId != null ? autopilotStates[tabsState.activeId] ?? null : null;
+          const activeAp = activeAutopilotState;
           const visible = autopilotOpen || !!activeAp?.running || (!!activeAp && activeAp.phase !== "idle" && activeAp.phase !== "stopped");
           if (!visible || !bridge.autopilotStart) return null;
           return (
@@ -2191,6 +2343,12 @@ export function EmbeddedBrowser({
               onModeChange={setAutopilotMode}
               hasPage={!!currentUrl}
               disabled={busy}
+              validationReport={activeValidationReport}
+              repairing={repairingTab}
+              validating={validatingTab}
+              locating={locatingTab}
+              locateCursor={locateCursor && locateCursor.tabId === tabsState.activeId ? { index: locateCursor.index, total: locateCursor.total } : null}
+              maxDrawerHeight={maxDrawerHeight}
               onStart={() => {
                 setAutopilotOpen(true);
                 void bridge.autopilotStart?.({
@@ -2210,6 +2368,10 @@ export function EmbeddedBrowser({
                 void bridge.autopilotStop?.(tabsState.activeId ?? undefined);
                 if (activeAp?.phase === "ready_to_submit") setAutopilotOpen(false);
               }}
+              onValidate={bridge.autopilotValidate ? () => void handleValidatePage() : undefined}
+              onRepair={bridge.autopilotRepair ? () => void handleRepairValidation() : undefined}
+              onLocateIssue={(issueId) => void handleLocateIssue(issueId)}
+              onLayoutChange={requestBoundsSync}
               onClose={() => setAutopilotOpen(false)}
             />
           );
@@ -2256,9 +2418,22 @@ export function EmbeddedBrowser({
             icon={status.phase === "error" ? <TriangleAlert /> : status.summary?.manual ? <ListChecks /> : <Check />}
             onClose={dismissStatus}
             closeLabel="收起填写结果"
-            actions={status.details?.length || status.summary?.excluded || status.summary?.expandable?.length || unfilledTargetIds.length > 0 || (status.phase === "done" && (status.summary?.filled ?? 0) > 0) ? <>
+            actions={status.details?.length || status.summary?.excluded || status.summary?.expandable?.length || unfilledTargetIds.length > 0 || (activeValidationReport?.total ?? 0) > 0 || (status.phase === "done" && (status.summary?.filled ?? 0) > 0) ? <>
               {!!status.summary?.expandable?.length && <Button size="xs" onClick={() => handleAutofill({ expandBlocks: true })} disabled={busy} title={`点页面上的「添加」补出${status.summary.expandable.join("、")}，再接着填（只这一次，不改「自动补齐栏目」设置）`}>补齐栏目再填</Button>}
-              {unfilledTargetIds.length > 0 && <Button size="xs" variant="outline" onClick={() => void handleLocateUnfilled()} disabled={busy} title="高亮红框并滚动聚焦到下一个未填项"><Crosshair />定位未填项（{unfilledTargetIds.length}）</Button>}
+              {bridge.autopilotRepair && (activeValidationReport?.repairableCount ?? 0) > 0 && (
+                <Button size="xs" onClick={() => void handleRepairValidation()} disabled={busy || repairingTab} title="调用安全校验自愈修复可自动修正的格式/档案项，修复后自动复检">
+                  {repairingTab ? <Loader2 className="animate-spin" /> : <Wand2 />}
+                  {repairingTab ? "自愈中…" : `一键自愈 (${activeValidationReport!.repairableCount})`}
+                </Button>
+              )}
+              {((activeValidationReport?.total ?? 0) > 0 || unfilledTargetIds.length > 0) && (
+                <Button size="xs" variant="outline" onClick={() => void handleLocateIssue()} disabled={busy || locatingTab} title="高亮红框并平滑滚动聚焦到首个或下一处报错/未填项">
+                  <Crosshair />
+                  {(activeValidationReport?.total ?? 0) > 0
+                    ? `定位报错/未填（${activeValidationReport!.total}）`
+                    : `定位未填项（${unfilledTargetIds.length}）`}
+                </Button>
+              )}
               {status.phase === "done" && ((status.summary?.manual ?? 0) > (status.summary?.deliberate ?? 0) || (status.summary?.preflight?.validationErrors ?? 0) > 0) && <Button size="xs" onClick={handleAskXiaoouFillRemaining} disabled={busy} title="让小欧结合简历与页面剩余字段直接生成可一键填入的精准答案"><Bot />让小欧帮填剩余项</Button>}
               {!!status.summary?.excluded && <Button size="xs" onClick={() => { setFillModules([...ALL_FILL_MODULES]); handleAutofill({ modules: [...ALL_FILL_MODULES] }); }} disabled={busy}>全部模块再填一次</Button>}
               {status.phase === "done" && (status.summary?.filled ?? 0) > 0 && <Button size="xs" variant="ghost" onClick={() => void handleUndoAutofill()} disabled={busy} title="撤回刚自动填写的字段，保留你手填的内容"><Undo2 />撤销刚填</Button>}
@@ -2267,7 +2442,7 @@ export function EmbeddedBrowser({
           >
             <span title={status.message}>
               {status.summary
-                ? `已填 ${status.summary.filled}${status.summary.totalFillable ? ` / ${status.summary.totalFillable}` : ""} 项${status.summary.addedBlocks ? ` · 自动添段 +${status.summary.addedBlocks}` : ""}${status.summary.dynamicFilled ? ` · 动态补填 +${status.summary.dynamicFilled}` : ""}${status.summary.aiFilled ? ` · AI 兜底 +${status.summary.aiFilled}` : ""}${status.summary.preserved ? ` · 保留原有 ${status.summary.preserved} 项` : ""}${status.summary.manual ? ` · 待手填 ${status.summary.manual} 项${status.summary.deliberate ? `（含 ${status.summary.deliberate} 项身份证/他人信息，故意不填）` : ""}` : " · 全部填满！"}${status.summary.excluded ? ` · 范围外 ${status.summary.excluded} 项` : ""}${status.summary.uploaded ? ` · 已上传 ${status.summary.uploaded} 份文件${status.summary.uploadedAttachments?.length ? `（含${status.summary.uploadedAttachments.join("、")}）` : ""}` : ""}。提交前请核对网页上的紫色框。`
+                ? `已填 ${status.summary.filled}${status.summary.totalFillable ? ` / ${status.summary.totalFillable}` : ""} 项${status.summary.addedBlocks ? ` · 自动添段 +${status.summary.addedBlocks}` : ""}${status.summary.dynamicFilled ? ` · 动态补填 +${status.summary.dynamicFilled}` : ""}${status.summary.aiFilled ? ` · AI 兜底 +${status.summary.aiFilled}` : ""}${status.summary.healed ? ` · 校验自愈 +${status.summary.healed}` : ""}${status.summary.preserved ? ` · 保留原有 ${status.summary.preserved} 项` : ""}${status.summary.manual ? ` · 待手填 ${status.summary.manual} 项${status.summary.deliberate ? `（含 ${status.summary.deliberate} 项身份证/他人信息，故意不填）` : ""}` : " · 全部填满！"}${status.summary.excluded ? ` · 范围外 ${status.summary.excluded} 项` : ""}${status.summary.uploaded ? ` · 已上传 ${status.summary.uploaded} 份文件${status.summary.uploadedAttachments?.length ? `（含${status.summary.uploadedAttachments.join("、")}）` : ""}` : ""}。提交前请核对网页上的紫色框。`
                 : status.message}
             </span>
             {/* The steps left to the applicant used to sit only in the hover title. */}
@@ -2631,6 +2806,10 @@ export function EmbeddedBrowser({
               pendingRefreshToken={pendingRefreshToken}
               onPendingCountChange={setPendingChangeCount}
               onOpenSettingsPending={() => router.push("/settings?tab=autofill#pending-application-changes")}
+              validationReport={activeValidationReport}
+              repairing={repairingTab}
+              onRepairValidation={bridge.autopilotRepair ? () => void handleRepairValidation() : undefined}
+              onLocateValidationIssue={(id) => void handleLocateIssue(id)}
             />
           </div>
         )}

@@ -7,6 +7,9 @@ const { historyMarkAt, historySinceMark, recordedMark } = require("./history-mar
 const { browserPartitionForProfile, DEFAULT_BROWSER_PARTITION } = require("./profiles.cjs");
 const {
   createInitialAutopilotTabState,
+  summarizeValidationIssues,
+  formatValidationSummary,
+  planValidationRepairs,
   mergeFrameSnapshots,
   decideNextAutopilotAction,
 } = require("./autopilot-core.cjs");
@@ -53,6 +56,9 @@ const {
   isOpenEndedQuestionField,
   isSensitiveMemoryField,
   isSplitNameField,
+  isThirdPartyField,
+  enrichProfileWithDerived,
+  fillFrames,
   markResumeFileInputs,
   markTypedFileInputs,
   matchBasicField,
@@ -77,7 +83,7 @@ const {
   sectionGroup,
   sectionOrdinal,
   snapshotFormStructure,
-  applyAutofillPlan, focusFormField, highlightUnfilledFields, collectApplicationFields, readCurrentApplicationFields, validatePageFields,
+  applyAutofillPlan, focusFormField, highlightUnfilledFields, collectApplicationFields, readCurrentApplicationFields, validatePageFields, suggestValidationRepair,
   trackUserEdits,
   insertIntoLastField, lastFieldFocusAt, pickPageRegion, iframeOffsets,
   runAutofillCore,
@@ -1407,17 +1413,23 @@ async function installUserEditTrackers(wc) {
   }
 }
 
-async function scanAllFrames(wc) {
+async function scanAllFrames(wc, opts = {}) {
   const frames = allFrames(wc);
   const fields = [];
   const frameById = new Map();
   const run = Date.now().toString(36).slice(-4);
+  const preserveIds = !!opts.preserveIds;
   for (let i = 0; i < frames.length; i++) {
     try {
       await frames[i].executeJavaScript(`(${trackUserEdits.toString()})()`);
-      const found = await frames[i].executeJavaScript(`(${scanPageFields.toString()})(${JSON.stringify(`c${i}${run}-`)})`);
+      const found = await frames[i].executeJavaScript(
+        `(${scanPageFields.toString()})(${JSON.stringify(`c${i}${run}-`)}, false, ${JSON.stringify(preserveIds)})`
+      );
       for (const f of found || []) {
+        f.frameIndex = i;
         frameById.set(f.id, frames[i]);
+        if (!frameById.mappingKeys) frameById.mappingKeys = new Map();
+        frameById.mappingKeys.set(f.id, f.mappingKey);
         fields.push(f);
       }
     } catch {
@@ -3199,20 +3211,39 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     }
   }
 
-  async function waitForTabReady(tab, timeoutMs = 15000) {
+  function sleepAbortable(ms, signal) {
+    if (signal?.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      const onAbort = signal
+        ? () => {
+            clearTimeout(timer);
+            resolve();
+          }
+        : null;
+      if (signal && onAbort) signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  async function waitForTabReady(tab, timeoutMs = 15000, signal = null) {
     const wc = tab.view.webContents;
-    if (!wc || wc.isDestroyed()) return false;
+    if (!wc || wc.isDestroyed() || signal?.aborted) return false;
     if (wc.isLoading()) {
       await new Promise((resolve) => {
         const cleanup = () => {
           clearTimeout(timer);
-          wc.removeListener("did-stop-loading", done);
-          wc.removeListener("did-fail-load", onFailLoad);
+          wc.removeListener?.("did-stop-loading", done);
+          wc.removeListener?.("did-fail-load", onFailLoad);
+          if (signal && onAbort) signal.removeEventListener("abort", onAbort);
         };
         const done = () => {
           cleanup();
           resolve();
         };
+        const onAbort = signal ? () => done() : null;
         const onFailLoad = (_event, code, _description, _url, isMainFrame) => {
           if (!isMainFrame || code === -3) return;
           done();
@@ -3220,15 +3251,16 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         const timer = setTimeout(done, timeoutMs);
         wc.on("did-stop-loading", done);
         wc.on("did-fail-load", onFailLoad);
+        if (signal && onAbort) signal.addEventListener("abort", onAbort, { once: true });
       });
     }
-    if (wc.isDestroyed()) return false;
+    if (wc.isDestroyed() || signal?.aborted) return false;
     const strategy = siteStrategyFor(readSiteStats(wc.getURL()));
     const settleBudgetMs = Math.min(timeoutMs, 1500 + strategy.extraWaitMs);
     const startedAt = Date.now();
     let prevCount = -1;
     let stableTicks = 0;
-    while (!wc.isDestroyed()) {
+    while (!wc.isDestroyed() && !signal?.aborted) {
       const elapsed = Date.now() - startedAt;
       let count = 0;
       for (const frame of allFrames(wc)) {
@@ -3239,9 +3271,9 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       prevCount = count;
       if (elapsed >= 350 && ((count >= 3 && stableTicks >= 1) || (loginStates.has(tab.id) && elapsed >= 650 && stableTicks >= 1))) break;
       if (elapsed >= settleBudgetMs) break;
-      await new Promise((resolve) => setTimeout(resolve, 180));
+      await sleepAbortable(180, signal);
     }
-    return !wc.isDestroyed();
+    return !wc.isDestroyed() && !signal?.aborted;
   }
 
   let resumingLogins = false;
@@ -3465,7 +3497,473 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     await main.executeJavaScript(`(${waitForDomQuiet.toString()})(${quietMs}, ${maxMs})`).catch(() => null);
   }
 
-  async function runAutopilotLoop(tab, runOpts = {}, { resume = false, confirmStep = false } = {}) {
+  async function fetchTabProfileForRepair(tab, opts = {}, signal = null) {
+    if (!tab || tab.view.webContents.isDestroyed() || !port) return null;
+    const url = tab.view.webContents.getURL();
+    if (!url || !/^https?:/i.test(url)) return null;
+    try {
+      const positionId = opts?.positionId || tab.positionId || undefined;
+      const variantId = opts?.variantId || tab.variantId || undefined;
+      const resumeVersionId = opts?.resumeVersionId || tab.resumeVersionId || undefined;
+      const query = new URLSearchParams({
+        contextKey: positionId ? `job:v1:${positionId}` : portalContext(url),
+        url,
+      });
+      if (variantId && variantId !== "default") query.set("variantId", variantId);
+      if (resumeVersionId) query.set("resumeVersionId", resumeVersionId);
+      const res = await fetch(`http://localhost:${port}/api/desktop-browser/profile?${query}`, { signal: signal || undefined });
+      if (!res?.ok) return null;
+      const raw = await res.json().catch(() => null);
+      return raw ? enrichProfileWithDerived(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function collectValidationPlanOnTab(tab, opts = {}, { signal = null, withProfile = true } = {}) {
+    if (!tab || tab.view.webContents.isDestroyed()) {
+      return { report: summarizeValidationIssues([]), repairPairs: [], fields: [], frameById: new Map() };
+    }
+    const wc = tab.view.webContents;
+    const { fields, frameById } = await scanAllFrames(wc, { preserveIds: true });
+    if (signal?.aborted || wc.isDestroyed()) {
+      return { report: summarizeValidationIssues([]), repairPairs: [], fields, frameById };
+    }
+    const frames = allFrames(wc);
+    const rawIssues = [];
+    for (let i = 0; i < frames.length; i++) {
+      const issues = await frames[i].executeJavaScript(`(${validatePageFields.toString()})()`).catch(() => []);
+      for (const issue of Array.isArray(issues) ? issues : []) {
+        if (issue?.id) rawIssues.push({ ...issue, frameIndex: i });
+      }
+    }
+    const hasCandidateGap =
+      rawIssues.length > 0 ||
+      fields.some((f) => f && f.required && !f.hasValue && f.type !== "password" && f.type !== "file");
+    const profile = withProfile && hasCandidateGap ? await fetchTabProfileForRepair(tab, opts, signal) : null;
+    const { report, repairPairs } = planValidationRepairs({
+      fields,
+      rawIssues,
+      profile,
+      suggestValidationRepair,
+      isNeverGuessField,
+      isThirdPartyField,
+      matchBasicField,
+      matchFieldOption,
+    });
+    return { report, repairPairs, fields, frameById };
+  }
+
+  function syncTabStatusValidation(tab, report, healedDelta = 0) {
+    if (!tab || !report) return;
+    if (tab.lastStatus && tab.lastStatus.phase === "done" && tab.lastStatus.summary) {
+      const prevSummary = tab.lastStatus.summary;
+      const prevPreflight = prevSummary.preflight || {
+        requiredMissing: 0,
+        validationErrors: 0,
+        conflicts: 0,
+        shortened: 0,
+        reviewCount: 0,
+        uploaded: prevSummary.uploaded || 0,
+      };
+      const nextUnfilledRequiredIds = report.items
+        .filter((it) => it.kind === "empty_required" || it.kind === "validation_error")
+        .map((it) => it.id);
+      const nextSummary = {
+        ...prevSummary,
+        healed: (prevSummary.healed || 0) + Math.max(0, healedDelta),
+        unfilledRequiredIds: nextUnfilledRequiredIds.length ? nextUnfilledRequiredIds : undefined,
+        preflight: {
+          ...prevPreflight,
+          validationErrors: report.validationErrorCount,
+          requiredMissing: report.emptyRequiredCount,
+        },
+      };
+      const nextStatus = { ...tab.lastStatus, summary: nextSummary, tabId: tab.id };
+      tab.lastStatus = nextStatus;
+      if (activeId === tab.id) {
+        send("browser:autofill-status", nextStatus);
+      }
+    }
+  }
+
+  async function inspectStableTabSnapshot(tab, { prevFingerprint = null, afterStepChange = false, signal = null } = {}) {
+    await waitForTabReady(tab, 12000, signal);
+    if (signal?.aborted || !tab || tab.view.webContents.isDestroyed()) return mergeFrameSnapshots([]);
+    if (afterStepChange) {
+      await waitDomQuietOnTab(tab, 450, 2600);
+      if (signal?.aborted || tab.view.webContents.isDestroyed()) return mergeFrameSnapshots([]);
+    }
+    let snapshot = await inspectTabPageState(tab);
+    const retryDelays = [300, 450, 600];
+    for (const delay of retryDelays) {
+      if (signal?.aborted || tab.view.webContents.isDestroyed()) break;
+      const needsWaitForStep =
+        afterStepChange &&
+        !!prevFingerprint &&
+        snapshot.pageFingerprint === prevFingerprint &&
+        (snapshot.fieldStats?.validationErrors || 0) === 0 &&
+        (snapshot.fieldStats?.emptyRequired || 0) === 0;
+      const isTransientUnknown = snapshot.state === "UNKNOWN";
+      if (!isTransientUnknown && !needsWaitForStep) break;
+      await sleepAbortable(delay, signal);
+      if (signal?.aborted || tab.view.webContents.isDestroyed()) break;
+      if (tab.view.webContents.isLoading()) {
+        await waitForTabReady(tab, 6000, signal);
+      } else {
+        await waitDomQuietOnTab(tab, 280, 1400);
+      }
+      if (signal?.aborted || tab.view.webContents.isDestroyed()) break;
+      snapshot = await inspectTabPageState(tab);
+    }
+    return snapshot;
+  }
+
+  async function runValidationRepairOnTab(tab, opts = {}, { userTriggered = true, signal = null, existingState = null } = {}) {
+    const emptyReport = summarizeValidationIssues([]);
+    if (!tab || tab.view.webContents.isDestroyed()) {
+      return {
+        ok: false,
+        attempted: 0,
+        repaired: 0,
+        remaining: 0,
+        repairedLabels: [],
+        skippedReasons: ["页面已关闭"],
+        report: emptyReport,
+        snapshot: null,
+        state: null,
+        message: "当前标签页不可用",
+      };
+    }
+
+    const wc = tab.view.webContents;
+    const initialUrl = wc.getURL();
+    const preSnapshot = await inspectTabPageState(tab);
+
+    // HARD SAFETY INVARIANT: never run automated repair over CAPTCHA / OTP / Login walls.
+    if (preSnapshot.state === "CAPTCHA_GATE" || preSnapshot.captchaReason) {
+      const msg = preSnapshot.captchaReason || "检测到人机验证，请先亲自完成验证";
+      return {
+        ok: false,
+        attempted: 0,
+        repaired: 0,
+        remaining: 0,
+        repairedLabels: [],
+        skippedReasons: [msg],
+        report: emptyReport,
+        snapshot: preSnapshot,
+        state: autopilotStates.get(tab.id) || null,
+        message: msg,
+      };
+    }
+    if (preSnapshot.state === "OTP_GATE" || preSnapshot.otpKind) {
+      const msg = "当前处于验证码验证环节，请先完成验证后再执行自愈修复";
+      return {
+        ok: false,
+        attempted: 0,
+        repaired: 0,
+        remaining: 0,
+        repairedLabels: [],
+        skippedReasons: [msg],
+        report: emptyReport,
+        snapshot: preSnapshot,
+        state: autopilotStates.get(tab.id) || null,
+        message: msg,
+      };
+    }
+    if (preSnapshot.state === "LOGIN_WALL") {
+      const msg = "当前页面需要先登录账号，请登录后再执行自愈修复";
+      return {
+        ok: false,
+        attempted: 0,
+        repaired: 0,
+        remaining: 0,
+        repairedLabels: [],
+        skippedReasons: [msg],
+        report: emptyReport,
+        snapshot: preSnapshot,
+        state: autopilotStates.get(tab.id) || null,
+        message: msg,
+      };
+    }
+
+    const plan = await collectValidationPlanOnTab(tab, opts, { signal });
+    const beforeIds = new Set(plan.report.items.map((item) => item.id));
+    const repairablePairs = plan.repairPairs || [];
+
+    const stateBase =
+      existingState ||
+      autopilotStates.get(tab.id) ||
+      (userTriggered
+        ? createInitialAutopilotTabState(tab.id, { mode: tab.autopilotRunOpts?.mode || "copilot" })
+        : null);
+
+    if (!repairablePairs.length) {
+      const message =
+        plan.report.total === 0
+          ? "当前页面校验体检通过，未发现报错或必填空缺"
+          : `当前 ${plan.report.total} 项校验问题均需人工核对或补充（已避免无依据猜测）`;
+      let updatedState = stateBase;
+      if (updatedState) {
+        updatedState = {
+          ...updatedState,
+          validationReport: plan.report,
+          lastRepairSummary: {
+            attempted: 0,
+            repaired: 0,
+            remaining: plan.report.total,
+            at: Date.now(),
+            message,
+          },
+          manualCount: plan.report.manualCount,
+          lastPageState: preSnapshot.state,
+          stepInfo: preSnapshot.stepInfo || updatedState.stepInfo,
+        };
+        if (!existingState) {
+          updatedState = emitAutopilotState(tab, updatedState);
+        }
+      }
+      syncTabStatusValidation(tab, plan.report, 0);
+      return {
+        ok: true,
+        attempted: 0,
+        repaired: 0,
+        remaining: plan.report.total,
+        repairedLabels: [],
+        skippedReasons: plan.report.items.filter((i) => !i.repairable).map((i) => `${i.label}：需人工处理`),
+        report: plan.report,
+        snapshot: { ...preSnapshot, validationReport: plan.report },
+        state: updatedState,
+        message,
+      };
+    }
+
+    if (stateBase && !existingState) {
+      emitAutopilotState(tab, {
+        ...stateBase,
+        phase: "healing",
+        validationReport: plan.report,
+        pauseReason: `正在安全自愈 ${repairablePairs.length} 项校验问题…`,
+      });
+    }
+
+    // Build an adapter without taskId so fillFields doesn't fail on absent data-cp-task,
+    // while strictly checking navigation/abort via stillOnPage.
+    const repairAdapter = {
+      ...electronAdapter(tab, null, { allowBackground: true }),
+      taskId: undefined,
+      stillOnPage: (url) => !wc.isDestroyed() && wc.getURL() === url && !signal?.aborted,
+    };
+
+    const fillBatch = repairablePairs.map((pair) => ({
+      ...pair,
+      retry: true,
+      forceOverwrite: true,
+      manualOverride: !!userTriggered,
+    }));
+
+    const fillRes = await fillFrames(repairAdapter, fillBatch, plan.frameById, initialUrl).catch(() => ({
+      filled: [],
+      failed: repairablePairs.map((p) => p.label || p.id),
+      skipped: [],
+      reasons: {},
+    }));
+
+    await waitDomQuietOnTab(tab, 320, 1800);
+    await sleepAbortable(150, signal);
+
+    // Re-validate immediately after repair to refresh exact remaining error count!
+    const afterPlan = await collectValidationPlanOnTab(tab, opts, { signal });
+    const afterSnapshot = await inspectTabPageState(tab);
+    afterSnapshot.validationReport = afterPlan.report;
+    afterSnapshot.fieldStats = {
+      ...afterSnapshot.fieldStats,
+      validationErrors: Math.max(afterSnapshot.fieldStats?.validationErrors || 0, afterPlan.report.validationErrorCount),
+      emptyRequired: Math.max(afterSnapshot.fieldStats?.emptyRequired || 0, afterPlan.report.emptyRequiredCount),
+      uncheckedAgreements: Math.max(afterSnapshot.fieldStats?.uncheckedAgreements || 0, afterPlan.report.uncheckedAgreementCount),
+    };
+
+    const afterIds = new Set(afterPlan.report.items.map((item) => item.id));
+    const repairedIds = [...beforeIds].filter((id) => !afterIds.has(id));
+    const repairedSet = new Set(repairedIds);
+    const repairedLabels = repairablePairs
+      .filter((p) => repairedSet.has(p.id) || (fillRes.filled || []).includes(p.id))
+      .map((p) => p.label || p.id);
+    const repaired = repairedIds.length;
+    const remaining = afterPlan.report.total;
+    const skippedReasons = Object.entries(fillRes.reasons || {}).map(([k, v]) => `${k}：${v}`);
+
+    const message =
+      repaired > 0 && remaining === 0
+        ? `已自愈修复 ${repaired} 项，复检全部通过`
+        : repaired > 0
+          ? `已自愈修复 ${repaired} 项，复检剩余 ${remaining} 项（可自动修复 ${afterPlan.report.repairableCount} 项、需人工处理 ${afterPlan.report.manualCount} 项）`
+          : remaining === 0
+            ? "复检已无校验报错"
+            : `尝试修复 ${repairablePairs.length} 项后仍有 ${remaining} 项报错，建议定位到网页手动核对`;
+
+    let updatedState = stateBase;
+    if (updatedState) {
+      const fp = afterSnapshot.pageFingerprint || preSnapshot.pageFingerprint || "";
+      const healedFingerprints = [...(updatedState.healedFingerprints || [])];
+      if (fp && !healedFingerprints.includes(fp)) healedFingerprints.push(fp);
+
+      const nextState = {
+        ...updatedState,
+        healedCount: (updatedState.healedCount || 0) + repaired,
+        manualCount: afterPlan.report.manualCount,
+        healedFingerprints,
+        validationReport: afterPlan.report,
+        lastRepairSummary: {
+          attempted: repairablePairs.length,
+          repaired,
+          remaining,
+          at: Date.now(),
+          message,
+        },
+        lastPageState: afterSnapshot.state,
+        stepInfo: afterSnapshot.stepInfo || updatedState.stepInfo,
+        sameFingerprintCount: repaired > 0 ? 0 : updatedState.sameFingerprintCount || 0,
+      };
+      appendAutopilotLog(nextState, "healing", afterSnapshot.state, message);
+
+      // Only transition resting phase when invoked standalone outside an active runAutopilotLoop.
+      if (!existingState && !nextState.running) {
+        if (afterSnapshot.state === "REVIEW_AND_SUBMIT") {
+          nextState.phase = "ready_to_submit";
+          nextState.pendingAction = null;
+          nextState.pauseReason =
+            remaining > 0
+              ? `已到达最终提交页（${formatValidationSummary(afterPlan.report, afterSnapshot.fieldStats)}），请处理核对后再亲自点击提交`
+              : "已自愈并通过校验，表单已准备就绪——出于安全保护不会代点最终提交，请核对后亲自点击提交";
+        } else if (remaining === 0 && afterSnapshot.ctas?.next && !afterSnapshot.ctas.next.disabled) {
+          nextState.phase = "awaiting_confirm";
+          nextState.pendingAction = {
+            kind: "next",
+            text: afterSnapshot.ctas.next.text,
+            selectorHint: afterSnapshot.ctas.next.selectorHint,
+            frameIndex: afterSnapshot.ctas.next.frameIndex,
+          };
+          nextState.pauseReason = `自愈复检通过，确认点击「${afterSnapshot.ctas.next.text}」进入下一步？`;
+        } else if (remaining > 0) {
+          nextState.phase = "paused_user_input";
+          nextState.pendingAction = null;
+          nextState.pauseReason = `${formatValidationSummary(afterPlan.report, afterSnapshot.fieldStats)}，请定位处理后再继续`;
+        } else {
+          nextState.phase = nextState.phase === "healing" ? "idle" : nextState.phase;
+          nextState.pendingAction = null;
+          nextState.pauseReason = null;
+        }
+        updatedState = emitAutopilotState(tab, nextState);
+      } else {
+        updatedState = nextState;
+      }
+    }
+
+    syncTabStatusValidation(tab, afterPlan.report, repaired);
+
+    return {
+      ok: true,
+      attempted: repairablePairs.length,
+      repaired,
+      remaining,
+      repairedLabels,
+      skippedReasons,
+      report: afterPlan.report,
+      snapshot: afterSnapshot,
+      state: updatedState,
+      message,
+    };
+  }
+
+  async function locateValidationIssueOnTab(tab, options = {}) {
+    if (!tab || tab.view.webContents.isDestroyed()) {
+      return { highlighted: 0, focused: false, total: 0, index: 0, targetId: null, targetLabel: null, targetMessage: null };
+    }
+    const wc = tab.view.webContents;
+    const existingAp = autopilotStates.get(tab.id);
+    let report = !options?.refresh ? existingAp?.validationReport || null : null;
+    if (!report || !report.items?.length) {
+      const plan = await collectValidationPlanOnTab(tab, tab.autopilotRunOpts || {}, { withProfile: false });
+      report = plan.report;
+      if (existingAp) {
+        emitAutopilotState(tab, { ...existingAp, validationReport: report });
+      }
+    }
+    const items = report?.items || [];
+    if (!items.length) {
+      return { highlighted: 0, focused: false, total: 0, index: 0, targetId: null, targetLabel: null, targetMessage: null };
+    }
+
+    const ids = items.map((item) => item.id).filter(Boolean);
+    let targetIdx = 0;
+    if (typeof options?.focusId === "string" && options.focusId) {
+      const hit = items.findIndex((item) => item.id === options.focusId);
+      targetIdx = hit >= 0 ? hit : 0;
+    } else if (typeof options?.index === "number" && Number.isFinite(options.index)) {
+      targetIdx = ((Math.floor(options.index) % items.length) + items.length) % items.length;
+    }
+    const target = items[targetIdx];
+    const targetId = target?.id || ids[0] || null;
+
+    wc.focus?.();
+    let highlighted = 0;
+    let focused = false;
+    const runHighlight = async (allIds, focusTarget) => {
+      let h = 0;
+      let f = false;
+      for (const frame of allFrames(wc)) {
+        const res = await frame
+          .executeJavaScript(`(${highlightUnfilledFields.toString()})(${JSON.stringify(allIds)}, ${JSON.stringify(focusTarget || "")})`)
+          .catch(() => null);
+        if (res) {
+          h += res.highlighted || 0;
+          if (res.focused) f = true;
+        }
+      }
+      return { h, f };
+    };
+
+    const firstPass = await runHighlight(ids, targetId);
+    highlighted = firstPass.h;
+    focused = firstPass.f;
+
+    // If DOM re-rendered and dropped data-cp-fill-id markers, refresh tags once and retry locate.
+    if (!focused && targetId) {
+      const refreshed = await collectValidationPlanOnTab(tab, tab.autopilotRunOpts || {}, { withProfile: false });
+      const freshItems = refreshed.report.items || [];
+      if (freshItems.length) {
+        const freshIds = freshItems.map((it) => it.id).filter(Boolean);
+        const freshIdx = Math.min(targetIdx, freshItems.length - 1);
+        const freshTarget = freshItems[freshIdx];
+        const secondPass = await runHighlight(freshIds, freshTarget.id);
+        highlighted = secondPass.h;
+        focused = secondPass.f;
+        if (existingAp) emitAutopilotState(tab, { ...existingAp, validationReport: refreshed.report });
+        return {
+          highlighted,
+          focused,
+          total: freshItems.length,
+          index: freshIdx,
+          targetId: freshTarget.id,
+          targetLabel: freshTarget.label,
+          targetMessage: freshTarget.message,
+        };
+      }
+    }
+
+    return {
+      highlighted,
+      focused,
+      total: items.length,
+      index: targetIdx,
+      targetId,
+      targetLabel: target?.label || null,
+      targetMessage: target?.message || null,
+    };
+  }
+
+  async function runAutopilotLoop(tab, runOpts = {}, { resume = false, confirmStep = false, repairRequested = false } = {}) {
     if (!tab || tab.view.webContents.isDestroyed()) return null;
     if (autopilotTasks.has(tab.id)) {
       stopAutopilot(tab.id, "重新启动网申领航", "idle");
@@ -3484,6 +3982,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           running: true,
           pauseReason: null,
           confirmedStep: !!confirmStep,
+          repairRequested: !!repairRequested,
           sameFingerprintCount: 0,
         }
       : {
@@ -3494,27 +3993,65 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           running: true,
           phase: "inspecting",
           confirmedStep: !!confirmStep,
+          repairRequested: !!repairRequested,
         };
     autopilotTasks.set(tab.id, { controller, options: effectiveOpts });
     state = emitAutopilotState(tab, state);
 
+    let afterStepChange = false;
+    let prevFingerprint = state.lastFingerprint || null;
+
     try {
       while (!signal.aborted && state.running && !tab.view.webContents.isDestroyed()) {
-        await waitForTabReady(tab, 12000);
-        if (signal.aborted || tab.view.webContents.isDestroyed()) break;
-
         state.phase = "inspecting";
         emitAutopilotState(tab, state);
-        const snapshot = await inspectTabPageState(tab);
+        const snapshot = await inspectStableTabSnapshot(tab, { prevFingerprint, afterStepChange, signal });
         if (signal.aborted || tab.view.webContents.isDestroyed()) break;
 
         const fp = snapshot.pageFingerprint || "";
+        const alreadyFilledHere = !!fp && (state.filledFingerprints || []).includes(fp);
+
+        // Run validatePageFields() & repairability classification before deciding to advance or submit.
+        const shouldInspectValidation =
+          (snapshot.state === "FORM_STEP" || snapshot.state === "REVIEW_AND_SUBMIT") &&
+          (alreadyFilledHere ||
+            afterStepChange ||
+            (snapshot.fieldStats?.validationErrors || 0) > 0 ||
+            (snapshot.fieldStats?.emptyRequired || 0) > 0 ||
+            (snapshot.fieldStats?.uncheckedAgreements || 0) > 0);
+
+        if (shouldInspectValidation) {
+          const valPlan = await collectValidationPlanOnTab(tab, effectiveOpts, { signal });
+          if (signal.aborted || tab.view.webContents.isDestroyed()) break;
+          snapshot.validationReport = valPlan.report;
+          snapshot.fieldStats = {
+            ...snapshot.fieldStats,
+            validationErrors: Math.max(snapshot.fieldStats?.validationErrors || 0, valPlan.report.validationErrorCount),
+            emptyRequired: Math.max(snapshot.fieldStats?.emptyRequired || 0, valPlan.report.emptyRequiredCount),
+            uncheckedAgreements: Math.max(snapshot.fieldStats?.uncheckedAgreements || 0, valPlan.report.uncheckedAgreementCount),
+          };
+          state.validationReport = valPlan.report;
+          state.manualCount = valPlan.report.manualCount;
+        } else if (snapshot.state !== "FORM_STEP" && snapshot.state !== "REVIEW_AND_SUBMIT") {
+          state.validationReport = null;
+        }
+
+        const clickedNextTriggeredErrors =
+          afterStepChange &&
+          fp &&
+          fp === state.lastFingerprint &&
+          (snapshot.validationReport?.total || 0) > 0 &&
+          !(state.healedFingerprints || []).includes(fp);
+
         if (fp && fp === state.lastFingerprint) {
-          state.sameFingerprintCount = (state.sameFingerprintCount || 0) + 1;
+          state.sameFingerprintCount = clickedNextTriggeredErrors ? 1 : (state.sameFingerprintCount || 0) + 1;
         } else {
           state.lastFingerprint = fp;
           state.sameFingerprintCount = 0;
         }
+        prevFingerprint = fp;
+        afterStepChange = false;
+
         state.lastPageState = snapshot.state;
         state.stepInfo = snapshot.stepInfo || state.stepInfo;
         state.otpKind = snapshot.otpKind || null;
@@ -3528,6 +4065,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           state.phase = "submitted";
           state.pendingAction = null;
           state.pauseReason = null;
+          state.validationReport = null;
           emitAutopilotState(tab, state);
           break;
         }
@@ -3537,6 +4075,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           state.phase = decision.phase;
           state.pendingAction = null;
           state.confirmedStep = false;
+          state.repairRequested = false;
           state.pauseReason = decision.reason;
           emitAutopilotState(tab, state);
           break;
@@ -3593,6 +4132,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           }
           await waitDomQuietOnTab(tab, 600, 3000);
           state.stepCount += 1;
+          afterStepChange = true;
           continue;
         }
 
@@ -3615,6 +4155,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
             appendAutopilotLog(state, "filling", snapshot.state, `已上传简历（${uploaded} 处），等待网页解析完成…`);
             await waitDomQuietOnTab(tab, 700, 4000);
             state.stepCount += 1;
+            afterStepChange = true;
             continue;
           }
           state.running = false;
@@ -3657,7 +4198,36 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
             snapshot.state,
             fillResult?.message || `本页已填 ${fillResult?.summary?.filled || 0} 项`
           );
-          await waitDomQuietOnTab(tab, 500, 2400);
+          // Give delayed blur/change validators a brief window to surface errors before next inspect.
+          await waitDomQuietOnTab(tab, 450, 2200);
+          await sleepAbortable(150, signal);
+          continue;
+        }
+
+        if (decision.type === "REPAIR_VALIDATION") {
+          state.phase = "healing";
+          state.repairRequested = false;
+          emitAutopilotState(tab, state);
+          const repairRes = await runValidationRepairOnTab(tab, effectiveOpts, {
+            userTriggered: false,
+            signal,
+            existingState: state,
+          });
+          if (signal.aborted) break;
+          if (repairRes?.state) {
+            state = {
+              ...repairRes.state,
+              running: true,
+              repairRequested: false,
+            };
+          }
+          if (fp && !(state.healedFingerprints || []).includes(fp)) {
+            state.healedFingerprints = [...(state.healedFingerprints || []), fp];
+          }
+          if (repairRes?.repaired > 0) {
+            state.sameFingerprintCount = 0;
+          }
+          emitAutopilotState(tab, state);
           continue;
         }
 
@@ -3667,6 +4237,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           state.phase = decision.phase;
           state.pendingAction = null;
           state.confirmedStep = false;
+          state.repairRequested = false;
           emitAutopilotState(tab, state);
           const frames = allFrames(tab.view.webContents);
           const targetFrame = frames[decision.cta?.frameIndex] || frames[0];
@@ -3683,8 +4254,9 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
             break;
           }
           state.stepCount += 1;
+          afterStepChange = true;
           appendAutopilotLog(state, decision.phase, snapshot.state, `已点击「${clickRes.text || decision.cta?.text || "下一步"}」，等待页面切换…`);
-          await new Promise((r) => setTimeout(r, 450));
+          await sleepAbortable(450, signal);
           await waitDomQuietOnTab(tab, 600, 3500);
           continue;
         }
@@ -3716,6 +4288,37 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     const tab = typeof tabId === "number" ? tabs.find((t) => t.id === tabId) : activeTab();
     if (!tab) return null;
     return inspectTabPageState(tab);
+  });
+
+  handle("browser:autopilot-validate", async (_e, tabId) => {
+    const tab = typeof tabId === "number" ? tabs.find((t) => t.id === tabId) : activeTab();
+    if (!tab) return summarizeValidationIssues([]);
+    const plan = await collectValidationPlanOnTab(tab, tab.autopilotRunOpts || {});
+    const existing = autopilotStates.get(tab.id);
+    if (existing && !existing.running) {
+      emitAutopilotState(tab, {
+        ...existing,
+        validationReport: plan.report,
+        manualCount: plan.report.manualCount,
+      });
+    }
+    syncTabStatusValidation(tab, plan.report, 0);
+    return plan.report;
+  });
+
+  handle("browser:autopilot-repair", async (_e, options = {}) => {
+    const tab = typeof options?.tabId === "number" ? tabs.find((t) => t.id === options.tabId) : activeTab();
+    if (!tab) return null;
+    const opts = { ...(tab.autopilotRunOpts || {}), ...(options || {}) };
+    return runValidationRepairOnTab(tab, opts, { userTriggered: true });
+  });
+
+  handle("browser:autopilot-locate", async (_e, options = {}) => {
+    const tab = typeof options?.tabId === "number" ? tabs.find((t) => t.id === options.tabId) : activeTab();
+    if (!tab) {
+      return { highlighted: 0, focused: false, total: 0, index: 0, targetId: null, targetLabel: null, targetMessage: null };
+    }
+    return locateValidationIssueOnTab(tab, options || {});
   });
 
   handle("browser:autopilot-state", (_e, tabId) => {
@@ -3755,11 +4358,13 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
 
   handle("browser:focus-field", async (_e, id) => {
     const tab = activeTab(); if (!tab || typeof id !== "string") return;
+    tab.view.webContents.focus?.();
     for (const frame of allFrames(tab.view.webContents)) if (await frame.executeJavaScript(`(${focusFormField.toString()})(${JSON.stringify(id)})`).catch(() => false)) break;
   });
   handle("browser:locate-unfilled", async (_e, ids, focusId) => {
     const tab = activeTab();
     if (!tab || !Array.isArray(ids) || !ids.length) return { highlighted: 0, focused: false };
+    tab.view.webContents.focus?.();
     let highlighted = 0;
     let focused = false;
     for (const frame of allFrames(tab.view.webContents)) {
@@ -3848,7 +4453,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     let formFields;
     let uploadSlots;
     if (snapshotOptions?.detailed) {
-      const scanned = await scanAllFrames(wc).catch(() => ({ fields: [], frameById: new Map() }));
+      const scanned = await scanAllFrames(wc, { preserveIds: true }).catch(() => ({ fields: [], frameById: new Map() }));
       const errById = new Map();
       for (const frame of allFrames(wc)) {
         const issues = await frame.executeJavaScript(`(${validatePageFields.toString()})()`).catch(() => []);

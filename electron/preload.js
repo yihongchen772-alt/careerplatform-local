@@ -175,6 +175,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => ipcRenderer.removeListener("browser:otp-state", listener);
   },
   autopilotInspect: (tabId) => ipcRenderer.invoke("browser:autopilot-inspect", tabId),
+  autopilotValidate: (tabId) => ipcRenderer.invoke("browser:autopilot-validate", tabId),
+  autopilotRepair: (options) => ipcRenderer.invoke("browser:autopilot-repair", options),
+  autopilotLocate: (options) => ipcRenderer.invoke("browser:autopilot-locate", options),
   autopilotState: (tabId) => ipcRenderer.invoke("browser:autopilot-state", tabId),
   autopilotStart: (options) => ipcRenderer.invoke("browser:autopilot-start", options),
   autopilotConfirm: (tabId) => ipcRenderer.invoke("browser:autopilot-confirm", tabId),

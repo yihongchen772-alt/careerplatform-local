@@ -1,19 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Check,
   ChevronDown,
   ChevronUp,
   Compass,
+  Crosshair,
   Loader2,
   MailCheck,
   Pause,
   Play,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Square,
   TriangleAlert,
+  Wand2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -21,6 +24,7 @@ import {
   computeAutopilotRail,
   type AutopilotMode,
   type AutopilotTabState,
+  type AutopilotValidationReport,
 } from "@/lib/autopilot-engine";
 
 export function AutopilotBar({
@@ -29,10 +33,20 @@ export function AutopilotBar({
   onModeChange,
   hasPage,
   disabled,
+  validationReport,
+  repairing,
+  validating,
+  locating,
+  locateCursor,
+  maxDrawerHeight = 120,
   onStart,
   onConfirm,
   onResume,
   onStop,
+  onValidate,
+  onRepair,
+  onLocateIssue,
+  onLayoutChange,
   onClose,
 }: {
   state: AutopilotTabState | null;
@@ -40,16 +54,52 @@ export function AutopilotBar({
   onModeChange: (mode: AutopilotMode) => void;
   hasPage: boolean;
   disabled?: boolean;
+  validationReport?: AutopilotValidationReport | null;
+  repairing?: boolean;
+  validating?: boolean;
+  locating?: boolean;
+  locateCursor?: { index: number; total: number } | null;
+  maxDrawerHeight?: number;
   onStart: () => void;
   onConfirm: () => void;
   onResume: () => void;
   onStop: () => void;
+  onValidate?: () => void;
+  onRepair?: () => void;
+  onLocateIssue?: (issueId?: string) => void;
+  onLayoutChange?: () => void;
   onClose?: () => void;
 }) {
   const [logsOpen, setLogsOpen] = useState(false);
+  const [issuesOpen, setIssuesOpen] = useState(false);
   const phase = state?.phase ?? "idle";
   const running = !!state?.running;
-  const rail = computeAutopilotRail(phase, state);
+  const report = validationReport ?? state?.validationReport ?? null;
+  const lastRepair = state?.lastRepairSummary ?? null;
+  const effectiveState = state ? { ...state, validationReport: report } : report ? { validationReport: report } : null;
+  const rail = computeAutopilotRail(phase, effectiveState);
+
+  const issueTotal = report?.total ?? 0;
+  const repairableCount = report?.repairableCount ?? 0;
+  const manualCount = report?.manualCount ?? 0;
+  const showValidationStrip =
+    issueTotal > 0 || (!!lastRepair && lastRepair.repaired > 0 && issueTotal === 0);
+  const effectiveIssuesOpen = issuesOpen && issueTotal > 0;
+  const drawerCap = Math.max(64, Math.min(160, Math.floor(maxDrawerHeight)));
+
+  // Keep native WebContentsView bounds immediately aligned whenever the bar's height changes.
+  useEffect(() => {
+    onLayoutChange?.();
+  }, [
+    onLayoutChange,
+    logsOpen,
+    effectiveIssuesOpen,
+    showValidationStrip,
+    issueTotal,
+    repairableCount,
+    phase,
+    state?.pauseReason,
+  ]);
 
   const isPaused =
     phase === "paused_login" ||
@@ -64,11 +114,12 @@ export function AutopilotBar({
       ? "border-red-500/35 bg-red-500/8"
       : phase === "ready_to_submit" || phase === "submitted"
         ? "border-emerald-500/35 bg-emerald-500/8"
-        : phase === "awaiting_confirm" || isPaused
+        : phase === "awaiting_confirm" || isPaused || issueTotal > 0
           ? "border-amber-500/35 bg-amber-500/8"
           : "border-primary/25 bg-primary/5";
 
   const statusBadge = (() => {
+    if (repairing) return "正在安全自愈校验报错并复检…";
     switch (phase) {
       case "inspecting":
         return "正在分析页面结构…";
@@ -77,7 +128,7 @@ export function AutopilotBar({
       case "filling":
         return "正在智能填表…";
       case "healing":
-        return "正在自愈校验问题…";
+        return "正在自愈校验问题并复检…";
       case "advancing":
         return "正在前往下一步…";
       case "awaiting_confirm":
@@ -91,7 +142,9 @@ export function AutopilotBar({
       case "paused_captcha":
         return "人机验证暂停（请亲自完成验证）";
       case "paused_user_input":
-        return "需要人工处理后继续";
+        return issueTotal > 0
+          ? `校验拦截：${issueTotal} 项待处理（可自愈 ${repairableCount} · 需人工 ${manualCount}）`
+          : "需要人工处理后继续";
       case "ready_to_submit":
         return "已到达提交前核对页 — 安全保护不会自动提交";
       case "submitted":
@@ -105,22 +158,31 @@ export function AutopilotBar({
     }
   })();
 
-  const phaseIcon = running ? (
-    <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
-  ) : phase === "paused_captcha" ? (
-    <ShieldAlert className="size-3.5 shrink-0 text-red-600 dark:text-red-400" />
-  ) : phase === "paused_otp_email" || phase === "paused_otp_sms" ? (
-    <MailCheck className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-  ) : phase === "ready_to_submit" || phase === "submitted" ? (
-    <ShieldCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-  ) : isPaused ? (
-    <TriangleAlert className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-  ) : (
-    <Compass className="size-3.5 shrink-0 text-primary" />
-  );
+  const phaseIcon =
+    running || repairing ? (
+      <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+    ) : phase === "paused_captcha" ? (
+      <ShieldAlert className="size-3.5 shrink-0 text-red-600 dark:text-red-400" />
+    ) : phase === "paused_otp_email" || phase === "paused_otp_sms" ? (
+      <MailCheck className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+    ) : phase === "ready_to_submit" || phase === "submitted" ? (
+      <ShieldCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+    ) : isPaused || issueTotal > 0 ? (
+      <TriangleAlert className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+    ) : (
+      <Compass className="size-3.5 shrink-0 text-primary" />
+    );
+
+  const locateLabel =
+    issueTotal <= 1
+      ? "定位首个报错"
+      : locateCursor && locateCursor.total === issueTotal
+        ? `下一处 (${((locateCursor.index + 1) % issueTotal) + 1}/${issueTotal})`
+        : `定位首个报错 (1/${issueTotal})`;
 
   return (
     <div
+      data-slot="autopilot-bar"
       className={cn("border-b px-3 py-2 text-xs transition-colors", toneClass)}
       role="region"
       aria-label="网申领航"
@@ -130,7 +192,7 @@ export function AutopilotBar({
           {phaseIcon}
           <span className="font-medium text-foreground">网申领航</span>
           {state?.stepInfo && (
-            <span className="rounded-full bg-background/80 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground border">
+            <span className="rounded-full border bg-background/80 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
               步骤 {state.stepInfo.current}/{state.stepInfo.total}
             </span>
           )}
@@ -144,11 +206,11 @@ export function AutopilotBar({
           <div className="inline-flex rounded-md border bg-background/80 p-0.5 text-[11px]">
             <button
               type="button"
-              disabled={running}
+              disabled={running || repairing}
               onClick={() => onModeChange("copilot")}
               className={cn(
                 "rounded px-1.5 py-0.5 transition-colors disabled:opacity-60",
-                mode === "copilot" ? "bg-primary text-primary-foreground font-medium" : "text-muted-foreground hover:text-foreground"
+                mode === "copilot" ? "bg-primary font-medium text-primary-foreground" : "text-muted-foreground hover:text-foreground"
               )}
               title="每一步跳页前先征求你的确认，最稳妥"
             >
@@ -156,11 +218,11 @@ export function AutopilotBar({
             </button>
             <button
               type="button"
-              disabled={running}
+              disabled={running || repairing}
               onClick={() => onModeChange("autorun")}
               className={cn(
                 "rounded px-1.5 py-0.5 transition-colors disabled:opacity-60",
-                mode === "autorun" ? "bg-primary text-primary-foreground font-medium" : "text-muted-foreground hover:text-foreground"
+                mode === "autorun" ? "bg-primary font-medium text-primary-foreground" : "text-muted-foreground hover:text-foreground"
               )}
               title="自动点击「下一步」推进多页表单；遇到验证码/登录/协议/最终提交仍强制暂停"
             >
@@ -169,14 +231,14 @@ export function AutopilotBar({
           </div>
 
           {phase === "awaiting_confirm" && (
-            <Button size="xs" onClick={onConfirm} disabled={!hasPage}>
+            <Button size="xs" onClick={onConfirm} disabled={!hasPage || repairing}>
               <Play className="size-3" />
               确认点击「{state?.pendingAction?.text || "下一步"}」
             </Button>
           )}
 
           {isPaused && (
-            <Button size="xs" onClick={onResume} disabled={!hasPage}>
+            <Button size="xs" onClick={onResume} disabled={!hasPage || repairing}>
               <Play className="size-3" />
               我已处理，继续
             </Button>
@@ -188,7 +250,7 @@ export function AutopilotBar({
               停止
             </Button>
           ) : phase === "idle" || phase === "stopped" || phase === "submitted" ? (
-            <Button size="xs" onClick={onStart} disabled={!hasPage || disabled}>
+            <Button size="xs" onClick={onStart} disabled={!hasPage || disabled || repairing}>
               <Compass className="size-3" />
               开始领航
             </Button>
@@ -214,7 +276,7 @@ export function AutopilotBar({
             </button>
           )}
 
-          {onClose && !running && (
+          {onClose && !running && !repairing && (
             <button
               type="button"
               aria-label="收起网申领航栏"
@@ -235,8 +297,8 @@ export function AutopilotBar({
             className={cn(
               "flex items-center gap-1 rounded-md border px-1.5 py-1 text-[11px] transition-colors",
               stage.status === "done" && "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-              stage.status === "active" && "border-primary/50 bg-primary/12 text-primary font-medium",
-              stage.status === "paused" && "border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-300 font-medium",
+              stage.status === "active" && "border-primary/50 bg-primary/12 font-medium text-primary",
+              stage.status === "paused" && "border-amber-500/50 bg-amber-500/15 font-medium text-amber-800 dark:text-amber-300",
               stage.status === "pending" && "border-border/60 bg-background/50 text-muted-foreground"
             )}
           >
@@ -254,6 +316,137 @@ export function AutopilotBar({
         ))}
       </div>
 
+      {/* Validation Self-Healing Strip: issue breakdown + One-click repair + Locate first/next */}
+      {showValidationStrip && (
+        <div
+          data-slot="autopilot-validation-strip"
+          className={cn(
+            "mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5",
+            issueTotal > 0
+              ? "border-amber-500/35 bg-background/85"
+              : "border-emerald-500/35 bg-emerald-500/10"
+          )}
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]">
+            {issueTotal > 0 ? (
+              <>
+                <span className="font-medium text-foreground">校验发现 {issueTotal} 项</span>
+                {repairableCount > 0 && (
+                  <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 font-medium text-violet-700 dark:text-violet-300">
+                    可自动修复 {repairableCount}
+                  </span>
+                )}
+                {manualCount > 0 && (
+                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-800 dark:text-amber-300">
+                    需人工处理 {manualCount}
+                  </span>
+                )}
+                {lastRepair && lastRepair.repaired > 0 && (
+                  <span className="text-emerald-700 dark:text-emerald-400">
+                    （已自愈 {lastRepair.repaired} 项）
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-300">
+                <Check className="size-3.5" />
+                {lastRepair?.message || `已自愈修复 ${lastRepair?.repaired ?? 0} 项 · 复检通过`}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {repairableCount > 0 && onRepair && (
+              <Button
+                size="xs"
+                onClick={onRepair}
+                disabled={!hasPage || running || repairing || disabled}
+                title="仅执行安全的格式与档案确定性修复，绝不自动提交、不绕过验证码、不编造未知必填项"
+              >
+                {repairing ? <Loader2 className="size-3 animate-spin" /> : <Wand2 className="size-3" />}
+                {repairing ? "自愈修复中…" : `一键自愈修复 (${repairableCount})`}
+              </Button>
+            )}
+
+            {issueTotal > 0 && onLocateIssue && (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => onLocateIssue()}
+                disabled={!hasPage || locating || repairing}
+                title="高亮全部报错/未填控件，并平滑滚动聚焦到首个或下一处问题字段"
+              >
+                <Crosshair className="size-3" />
+                {locateLabel}
+              </Button>
+            )}
+
+            {onValidate && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={onValidate}
+                disabled={!hasPage || running || validating || repairing}
+                title="重新检测本页必填漏填与格式校验报错"
+              >
+                <RefreshCw className={cn("size-3", validating && "animate-spin")} />
+                复检
+              </Button>
+            )}
+
+            {issueTotal > 0 && (
+              <button
+                type="button"
+                onClick={() => setIssuesOpen((v) => !v)}
+                className="inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                明细({issueTotal})
+                {effectiveIssuesOpen ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible compact validation issue breakdown (height-capped to protect WebContentsView) */}
+      {effectiveIssuesOpen && report && report.items.length > 0 && (
+        <ul
+          data-slot="autopilot-validation-list"
+          style={{ maxHeight: drawerCap }}
+          className="mt-1.5 space-y-1 overflow-y-auto rounded-md border bg-background/90 p-1.5 text-[11px]"
+        >
+          {report.items.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                onClick={() => onLocateIssue?.(item.id)}
+                className="group flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-muted"
+                title="点击在网页上高亮并定位到该字段"
+              >
+                <span
+                  className={cn(
+                    "shrink-0 rounded px-1 py-0.5 text-[10px] font-medium",
+                    item.repairable
+                      ? "bg-violet-500/15 text-violet-700 dark:text-violet-300"
+                      : item.kind === "agreement"
+                        ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                        : "bg-red-500/15 text-red-700 dark:text-red-300"
+                  )}
+                >
+                  {item.repairable ? `可自愈${item.repairReason ? `·${item.repairReason}` : ""}` : item.kind === "agreement" ? "需亲勾" : "需人工"}
+                </span>
+                <span className="max-w-[10rem] shrink-0 truncate font-medium text-foreground">{item.label}</span>
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                  {item.message}
+                  {item.repairable && item.suggestedValue ? ` → ${item.suggestedValue}` : ""}
+                </span>
+                <Crosshair className="size-3 shrink-0 text-muted-foreground opacity-50 group-hover:opacity-100" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {/* Explicit pause/safety guidance message */}
       {state?.pauseReason && (
         <p className="mt-1.5 text-[11px] leading-relaxed text-foreground/90">
@@ -266,9 +459,12 @@ export function AutopilotBar({
         </p>
       )}
 
-      {/* Collapsible step logs */}
+      {/* Collapsible step logs (height-capped to protect WebContentsView) */}
       {logsOpen && !!state?.logs?.length && (
-        <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto rounded-md border bg-background/80 p-2 text-[11px] text-muted-foreground">
+        <ul
+          style={{ maxHeight: drawerCap }}
+          className="mt-2 space-y-1 overflow-y-auto rounded-md border bg-background/80 p-2 text-[11px] text-muted-foreground"
+        >
           {[...state.logs].reverse().map((log, i) => (
             <li key={`${log.at}-${i}`} className="flex items-start gap-1.5">
               <span className="shrink-0 tabular-nums opacity-60">

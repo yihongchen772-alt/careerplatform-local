@@ -63,6 +63,24 @@ export function boundsKey(bounds: BrowserViewBounds | null): string {
   return bounds ? `${bounds.x},${bounds.y},${bounds.width},${bounds.height}` : "none";
 }
 
+export const MIN_USABLE_PAGE_HEIGHT = 240;
+
+/**
+ * Caps expandable drawers inside the browser's top chrome (such as Autopilot's
+ * validation issue list or step logs) so they never push the native page view
+ * below a usable height on compact windows.
+ */
+export function computeMaxChromeDrawerHeight(
+  viewportHeight: number,
+  baseChromeHeight: number,
+  minPageHeight = MIN_USABLE_PAGE_HEIGHT
+): number {
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return 112;
+  const base = Number.isFinite(baseChromeHeight) ? Math.max(0, baseChromeHeight) : 0;
+  const headroom = Math.floor(viewportHeight - base - minPageHeight);
+  return Math.max(64, Math.min(160, headroom));
+}
+
 // ── Toolbar ─────────────────────────────────────────────────────────────────
 
 /**

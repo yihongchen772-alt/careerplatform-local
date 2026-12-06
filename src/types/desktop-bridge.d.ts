@@ -1,4 +1,11 @@
-import type { AutopilotMode, AutopilotTabState, PageStateSnapshot } from "@/lib/autopilot-engine";
+import type {
+  AutopilotLocateResult,
+  AutopilotMode,
+  AutopilotRepairResult,
+  AutopilotTabState,
+  AutopilotValidationReport,
+  PageStateSnapshot,
+} from "@/lib/autopilot-engine";
 
 export type DesktopBridgeTabFillState = {
   status: "idle" | "queued" | "loading" | "filling" | "ready" | "needs_login" | "recorded" | "error" | "skipped";
@@ -181,6 +188,20 @@ export type DesktopBridgeInspectorAction = {
   undone?: boolean;
 };
 
+export type DesktopBridgeAutopilotRepairOptions = {
+  tabId?: number;
+  resumeVersionId?: string;
+  variantId?: string;
+  positionId?: string;
+};
+
+export type DesktopBridgeAutopilotLocateOptions = {
+  tabId?: number;
+  index?: number;
+  focusId?: string;
+  refresh?: boolean;
+};
+
 export type DesktopBridgeAutopilotStartOptions = {
   tabId?: number;
   mode?: AutopilotMode;
@@ -332,6 +353,9 @@ export type DesktopBridge = {
   fillOtp?(code: string, tabId?: number): Promise<{ filled: boolean; segmented?: boolean; message?: string }>;
   onOtpState?(callback: (payload: { tabId: number; state: { visible: boolean; emailLikely: boolean; otpKind?: "sms" | "email" | "unknown" } | null }) => void): () => void;
   autopilotInspect?(tabId?: number): Promise<PageStateSnapshot | null>;
+  autopilotValidate?(tabId?: number): Promise<AutopilotValidationReport>;
+  autopilotRepair?(options?: DesktopBridgeAutopilotRepairOptions): Promise<AutopilotRepairResult | null>;
+  autopilotLocate?(options?: DesktopBridgeAutopilotLocateOptions): Promise<AutopilotLocateResult>;
   autopilotState?(tabId?: number): Promise<AutopilotTabState | null>;
   autopilotStart?(options?: DesktopBridgeAutopilotStartOptions): Promise<AutopilotTabState | null>;
   autopilotConfirm?(tabId?: number): Promise<AutopilotTabState | null>;

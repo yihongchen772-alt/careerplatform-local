@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, ArrowUpRight, Brain, Briefcase, CheckCircle2, ClipboardCopy, Crosshair, FileText, FolderKanban, GraduationCap, ListChecks, NotebookPen, Paperclip, Plus, ScanSearch, Settings2, Sparkles, SquareDashedMousePointer, Trash2, Undo2, Upload, UserPlus, X } from "lucide-react";
+import { AlertCircle, ArrowUpRight, Brain, Briefcase, CheckCircle2, ClipboardCopy, Crosshair, FileText, FolderKanban, GraduationCap, ListChecks, Loader2, NotebookPen, Paperclip, Plus, ScanSearch, Settings2, Sparkles, SquareDashedMousePointer, Trash2, Undo2, Upload, UserPlus, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { InlinePendingReview } from "@/components/browser/inline-pending-review";
@@ -10,6 +10,7 @@ import { addAttachment, pinLibraryAttachment } from "@/lib/actions/attachments";
 import { acceptPendingApplicationChange } from "@/lib/actions/pending-application-change";
 import { ATTACHMENT_ROLE_META, type AttachmentRole } from "@/lib/attachment-roles";
 import { cn } from "@/lib/utils";
+import type { AutopilotValidationReport } from "@/lib/autopilot-engine";
 import type { ApplicationSnapshot, DesktopBridge, DesktopBridgeAutofillOptions, DesktopBridgeAutofillStatus, DesktopBridgeFillSource, DesktopBridgeTab, FillPlan } from "@/types/desktop-bridge";
 import { copyText } from "@/lib/copy-text";
 
@@ -68,7 +69,7 @@ const TABS: { id: AssistantTab; label: string; icon: typeof ScanSearch }[] = [
  * fill settings. It sits beside the page, so the page stays visible and
  * clickable while it is open.
  */
-export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl, resumeId, variantId, positionId, resumeVersions = [], activeTabInfo = null, onResumeChange, onRegion, tab, onTab, onClose, onPosition, onPreview, onApply, settings, onOpenProfile, pendingCount = 0, pendingRefreshToken = 0, onPendingCountChange, onOpenSettingsPending }: {
+export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl, resumeId, variantId, positionId, resumeVersions = [], activeTabInfo = null, onResumeChange, onRegion, tab, onTab, onClose, onPosition, onPreview, onApply, settings, onOpenProfile, pendingCount = 0, pendingRefreshToken = 0, onPendingCountChange, onOpenSettingsPending, validationReport = null, repairing = false, onRepairValidation, onLocateValidationIssue }: {
   bridge: DesktopBridge; status: DesktopBridgeAutofillStatus | null; busy: boolean; hasPage: boolean; currentUrl?: string; resumeId: string; variantId: string; positionId: string;
   resumeVersions?: { id: string; name: string; isDefault: boolean }[];
   activeTabInfo?: DesktopBridgeTab | null;
@@ -78,6 +79,10 @@ export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl
   onPosition: (id: string) => void; onPreview: (extra?: DesktopBridgeAutofillOptions) => void; onApply: (options: DesktopBridgeAutofillOptions) => void;
   settings: React.ReactNode; onOpenProfile: () => void;
   pendingCount?: number; pendingRefreshToken?: number; onPendingCountChange?: (count: number) => void; onOpenSettingsPending?: () => void;
+  validationReport?: AutopilotValidationReport | null;
+  repairing?: boolean;
+  onRepairValidation?: () => void;
+  onLocateValidationIssue?: (issueId?: string) => void;
 }) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [cards, setCards] = useState<Card[]>([]);
@@ -155,7 +160,19 @@ export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl
         </details>}
       </>}
 
-      {tab === "result" && (status?.details?.length ? <FillResult status={status} bridge={bridge} currentUrl={currentUrl} positionId={positionId} onOpenProfile={onOpenProfile} /> : (
+      {tab === "result" && (status?.details?.length ? (
+        <FillResult
+          status={status}
+          bridge={bridge}
+          currentUrl={currentUrl}
+          positionId={positionId}
+          onOpenProfile={onOpenProfile}
+          validationReport={validationReport}
+          repairing={repairing}
+          onRepairValidation={onRepairValidation}
+          onLocateValidationIssue={onLocateValidationIssue}
+        />
+      ) : (
         <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-xs text-muted-foreground">
           <FileText className="size-8 opacity-40" />
           填写完成后，这里会逐项列出每个字段的来源，以及还需要你手填的项目；点一下就能在网页上定位。
@@ -200,6 +217,8 @@ export function ApplicationAssistant({ bridge, status, busy, hasPage, currentUrl
             activeTabInfo={activeTabInfo}
             onResumeChange={onResumeChange}
             onOpenCards={() => onTab("cards")}
+            repairing={repairing}
+            onRepairValidation={onRepairValidation}
           />
           {settings}
         </div>
@@ -250,6 +269,8 @@ function PageGapAndAttachmentWorkbench({
   activeTabInfo,
   onResumeChange,
   onOpenCards,
+  repairing = false,
+  onRepairValidation,
 }: {
   bridge: DesktopBridge;
   hasPage: boolean;
@@ -259,6 +280,8 @@ function PageGapAndAttachmentWorkbench({
   activeTabInfo: DesktopBridgeTab | null;
   onResumeChange?: (id: string) => void;
   onOpenCards: () => void;
+  repairing?: boolean;
+  onRepairValidation?: () => void;
 }) {
   const [attachments, setAttachments] = useState<ResolvedAttachmentOption[]>([]);
   const [extraByRole, setExtraByRole] = useState<Partial<Record<AttachmentRole, ResolvedAttachmentOption[]>>>({});
@@ -342,6 +365,22 @@ function PageGapAndAttachmentWorkbench({
   const requiredMissing = (snapshot?.formFields || []).filter((f) => f.required && !f.filled);
   const validationErrors = (snapshot?.formFields || []).filter((f) => !!f.validationError);
   const uploadSlots = snapshot?.uploadSlots || [];
+  const gapIssueIds = [...new Set([...validationErrors.map((f) => f.id), ...requiredMissing.map((f) => f.id)].filter(Boolean))];
+
+  async function handleGapRepairAndRecheck() {
+    if (!hasPage || busy || repairing) return;
+    if (bridge.autopilotRepair) {
+      const res = await bridge.autopilotRepair({ tabId: activeTabInfo?.id }).catch(() => null);
+      if (res) {
+        if (!res.ok) toast.warning(res.message);
+        else if (res.repaired > 0 && res.remaining === 0) toast.success(res.message);
+        else toast.info(res.message);
+      }
+      await runGapCheck();
+    } else {
+      onRepairValidation?.();
+    }
+  }
 
   return (
     <section className="space-y-3 rounded-lg border bg-background/70 p-2.5 text-xs">
@@ -453,7 +492,29 @@ function PageGapAndAttachmentWorkbench({
               未发现必填空缺或校验报错
             </p>
           ) : (
-            <div className="space-y-1">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {bridge.autopilotRepair && (
+                  <Button size="xs" disabled={busy || repairing || checkingGap} onClick={() => void handleGapRepairAndRecheck()}>
+                    {repairing ? <Loader2 className="size-3 animate-spin" /> : <Wand2 className="size-3" />}
+                    {repairing ? "自愈中…" : "一键自愈并复检"}
+                  </Button>
+                )}
+                {gapIssueIds.length > 0 && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      if (bridge.locateUnfilled) void bridge.locateUnfilled(gapIssueIds, gapIssueIds[0]);
+                      else void bridge.focusField(gapIssueIds[0]);
+                    }}
+                  >
+                    <Crosshair className="size-3" />
+                    高亮定位（{gapIssueIds.length}）
+                  </Button>
+                )}
+              </div>
               {validationErrors.map((f) => (
                 <button
                   key={`err-${f.id}`}
@@ -902,7 +963,27 @@ function ProfileCards({
   );
 }
 
-function FillResult({ status, bridge, currentUrl, positionId, onOpenProfile }: { status: DesktopBridgeAutofillStatus; bridge: DesktopBridge; currentUrl?: string; positionId?: string; onOpenProfile: () => void }) {
+function FillResult({
+  status,
+  bridge,
+  currentUrl,
+  positionId,
+  onOpenProfile,
+  validationReport = null,
+  repairing = false,
+  onRepairValidation,
+  onLocateValidationIssue,
+}: {
+  status: DesktopBridgeAutofillStatus;
+  bridge: DesktopBridge;
+  currentUrl?: string;
+  positionId?: string;
+  onOpenProfile: () => void;
+  validationReport?: AutopilotValidationReport | null;
+  repairing?: boolean;
+  onRepairValidation?: () => void;
+  onLocateValidationIssue?: (issueId?: string) => void;
+}) {
   const details = status.details ?? [];
   const manual = details.filter((item) => item.source === "manual");
   const reviewItems = details.filter((item) => item.confidence === "medium");
@@ -990,13 +1071,34 @@ function FillResult({ status, bridge, currentUrl, positionId, onOpenProfile }: {
   };
 
   return <div className="space-y-3 text-xs">
-    {preflight && (
-      <div className={cn("rounded-lg border px-2.5 py-2", preflightIssues.length ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300" : "border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300")}>
+    {(preflight || (validationReport && validationReport.total > 0)) && (
+      <div className={cn("space-y-1.5 rounded-lg border px-2.5 py-2", (preflightIssues.length || (validationReport?.total ?? 0) > 0) ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300" : "border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300")}>
         <p className="font-medium">
-          {preflightIssues.length
-            ? `提交前体检：发现 ${preflightIssues.join(" · ")}`
-            : `✓ 提交前体检通过（无必填遗漏 · 无红字报错 · 附件已上传 ${preflight.uploaded} 个）`}
+          {validationReport && validationReport.total > 0
+            ? `提交前体检：发现 ${validationReport.total} 项校验问题（可自动修复 ${validationReport.repairableCount} · 需人工 ${validationReport.manualCount}）`
+            : preflightIssues.length
+              ? `提交前体检：发现 ${preflightIssues.join(" · ")}`
+              : `✓ 提交前体检通过（无必填遗漏 · 无红字报错 · 附件已上传 ${preflight?.uploaded ?? 0} 个${status.summary?.healed ? ` · 已自愈 ${status.summary.healed} 项` : ""}）`}
         </p>
+        {status.summary?.healed ? (
+          <p className="text-[11px] opacity-90">已自动自愈修正 {status.summary.healed} 个校验报错字段。</p>
+        ) : null}
+        {((validationReport?.total ?? 0) > 0 || preflightIssues.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onRepairValidation && (validationReport?.repairableCount ?? 0) > 0 && (
+              <Button size="xs" disabled={repairing} onClick={onRepairValidation}>
+                {repairing ? <Loader2 className="size-3 animate-spin" /> : <Wand2 className="size-3" />}
+                {repairing ? "自愈中…" : `一键自愈修复 (${validationReport!.repairableCount})`}
+              </Button>
+            )}
+            {onLocateValidationIssue && ((validationReport?.total ?? 0) > 0 || (preflight?.validationErrors ?? 0) > 0 || (preflight?.requiredMissing ?? 0) > 0) && (
+              <Button size="xs" variant="outline" disabled={repairing} onClick={() => onLocateValidationIssue()}>
+                <Crosshair className="size-3" />
+                定位首个报错 / 未填项
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     )}
     {schemaSuggestions.length > 0 && (

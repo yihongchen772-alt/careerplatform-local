@@ -6,7 +6,8 @@
  * 1. NEVER emit a decision to click final submit buttons (提交申请 / 确认投递 / Submit).
  * 2. NEVER emit a decision to bypass or solve CAPTCHAs / anti-bot challenges.
  * 3. NEVER auto-check legal/privacy agreements.
- * 4. Always enforce max-step cap and page-fingerprint loop protection.
+ * 4. NEVER guess unbacked required answers during validation self-healing.
+ * 5. Always enforce max-step cap and page-fingerprint loop protection.
  *
  * Zero Electron / Next.js / DB imports so UI components, Electron orchestration,
  * and unit tests share one deterministic source of truth.
@@ -34,6 +35,7 @@ export type AutopilotCtaRef = {
   text: string;
   disabled: boolean;
   kind: AutopilotCtaKind;
+  frameIndex?: number;
 };
 
 export type AutopilotStepInfo = {
@@ -50,6 +52,62 @@ export type AutopilotFieldStats = {
   uploadMissing: number;
 };
 
+export type AutopilotValidationIssueKind = "validation_error" | "empty_required" | "agreement";
+
+export type AutopilotValidationIssue = {
+  id: string;
+  label: string;
+  message: string;
+  kind: AutopilotValidationIssueKind;
+  repairable: boolean;
+  repairReason?: string;
+  suggestedValue?: string;
+  repairSource?: "format_rule" | "profile_rule" | "manual";
+  frameIndex?: number;
+};
+
+export type AutopilotValidationReport = {
+  total: number;
+  validationErrorCount: number;
+  emptyRequiredCount: number;
+  uncheckedAgreementCount: number;
+  repairableCount: number;
+  manualCount: number;
+  items: AutopilotValidationIssue[];
+  checkedAt: number;
+};
+
+export type AutopilotRepairSummary = {
+  attempted: number;
+  repaired: number;
+  remaining: number;
+  at: number;
+  message: string;
+};
+
+export type AutopilotRepairResult = {
+  ok: boolean;
+  attempted: number;
+  repaired: number;
+  remaining: number;
+  repairedLabels: string[];
+  skippedReasons: string[];
+  report: AutopilotValidationReport;
+  snapshot?: PageStateSnapshot | null;
+  state?: AutopilotTabState | null;
+  message: string;
+};
+
+export type AutopilotLocateResult = {
+  highlighted: number;
+  focused: boolean;
+  total: number;
+  index: number;
+  targetId: string | null;
+  targetLabel: string | null;
+  targetMessage: string | null;
+};
+
 export type PageStateSnapshot = {
   state: AutopilotPageState;
   url?: string;
@@ -64,6 +122,7 @@ export type PageStateSnapshot = {
   };
   fieldStats: AutopilotFieldStats;
   pageFingerprint: string;
+  validationReport?: AutopilotValidationReport | null;
 };
 
 export type AutopilotPhase =
@@ -104,15 +163,19 @@ export type AutopilotTabState = {
   sameFingerprintCount: number;
   filledFingerprints: string[];
   uploadedFingerprints: string[];
+  healedFingerprints?: string[];
   lastPageState: AutopilotPageState | null;
   stepInfo: AutopilotStepInfo | null;
   pendingAction: {
     kind: "apply" | "next" | "open_upload";
     text: string;
     selectorHint: string;
+    frameIndex?: number;
   } | null;
   /** Set transiently when the user explicitly confirms a copilot step. */
   confirmedStep?: boolean;
+  /** Set transiently when the user explicitly requests one-click self-heal repair. */
+  repairRequested?: boolean;
   pauseReason: string | null;
   otpKind?: AutopilotOtpKind;
   captchaReason?: string | null;
@@ -120,6 +183,8 @@ export type AutopilotTabState = {
   aiFilledCount: number;
   healedCount: number;
   manualCount: number;
+  validationReport?: AutopilotValidationReport | null;
+  lastRepairSummary?: AutopilotRepairSummary | null;
   logs: AutopilotStepLog[];
   updatedAt: number;
 };
@@ -140,6 +205,13 @@ export type AutopilotDecision =
   | {
       type: "FILL_FORM";
       phase: "filling";
+      message: string;
+    }
+  | {
+      type: "REPAIR_VALIDATION";
+      phase: "healing";
+      repairableCount: number;
+      manualCount: number;
       message: string;
     }
   | {
@@ -205,6 +277,126 @@ export const AUTOPILOT_RAIL_STAGES: readonly { id: AutopilotRailStageId; index: 
   { id: "review_submit", index: 6, label: "提交前核对" },
 ];
 
+const SENSITIVE_PREVIEW_RE = /身份证|证件号|护照|银行卡|id.?card|id.?number|passport/i;
+
+const ISSUE_KIND_ORDER: Record<AutopilotValidationIssueKind, number> = {
+  validation_error: 0,
+  empty_required: 1,
+  agreement: 2,
+};
+
+function sanitizePreviewValue(label: string | undefined, value: string | undefined): string | undefined {
+  const str = String(value || "").trim();
+  if (!str) return undefined;
+  if (SENSITIVE_PREVIEW_RE.test(String(label || "")) || /^\d{17}[\dXx]$/.test(str)) {
+    if (str.length >= 10) return `${str.slice(0, 4)}****${str.slice(-4)}`;
+    return "****";
+  }
+  return str.length > 48 ? `${str.slice(0, 48)}…` : str;
+}
+
+export function summarizeValidationIssues(
+  rawItems: Partial<AutopilotValidationIssue>[] = [],
+  checkedAt = Date.now()
+): AutopilotValidationReport {
+  const byId = new Map<string, AutopilotValidationIssue>();
+  for (const raw of Array.isArray(rawItems) ? rawItems : []) {
+    if (!raw || !raw.id) continue;
+    const kind: AutopilotValidationIssueKind =
+      raw.kind === "agreement"
+        ? "agreement"
+        : raw.kind === "empty_required"
+          ? "empty_required"
+          : "validation_error";
+    // HARD SAFETY INVARIANT: legal/privacy agreements are NEVER auto-repairable.
+    const repairable = kind === "agreement" ? false : !!raw.repairable;
+    const normalized: AutopilotValidationIssue = {
+      id: String(raw.id),
+      label: String(raw.label || "字段").trim().slice(0, 80) || "字段",
+      message: String(
+        raw.message ||
+          (kind === "agreement"
+            ? "需本人亲自勾选确认"
+            : kind === "empty_required"
+              ? "必填项尚未填写"
+              : "内容未通过校验")
+      )
+        .trim()
+        .slice(0, 160),
+      kind,
+      repairable,
+      ...(repairable && raw.repairReason ? { repairReason: String(raw.repairReason).slice(0, 40) } : {}),
+      ...(repairable && raw.suggestedValue ? { suggestedValue: sanitizePreviewValue(raw.label, raw.suggestedValue) } : {}),
+      repairSource: repairable ? (raw.repairSource === "profile_rule" ? "profile_rule" : "format_rule") : "manual",
+      ...(typeof raw.frameIndex === "number" ? { frameIndex: raw.frameIndex } : {}),
+    };
+    const existing = byId.get(normalized.id);
+    if (!existing) {
+      byId.set(normalized.id, normalized);
+      continue;
+    }
+    if (normalized.kind === "agreement" || (existing.kind === "empty_required" && normalized.kind === "validation_error")) {
+      byId.set(normalized.id, normalized);
+    } else if (existing.kind === normalized.kind && !existing.repairable && normalized.repairable) {
+      byId.set(normalized.id, normalized);
+    }
+  }
+
+  const items = [...byId.values()].sort((a, b) => {
+    const ka = ISSUE_KIND_ORDER[a.kind] ?? 9;
+    const kb = ISSUE_KIND_ORDER[b.kind] ?? 9;
+    if (ka !== kb) return ka - kb;
+    if (a.repairable !== b.repairable) return a.repairable ? -1 : 1;
+    return 0;
+  });
+
+  let validationErrorCount = 0;
+  let emptyRequiredCount = 0;
+  let uncheckedAgreementCount = 0;
+  let repairableCount = 0;
+  for (const item of items) {
+    if (item.kind === "validation_error") validationErrorCount++;
+    else if (item.kind === "empty_required") emptyRequiredCount++;
+    else if (item.kind === "agreement") uncheckedAgreementCount++;
+    if (item.repairable && item.kind !== "agreement") repairableCount++;
+  }
+
+  return {
+    total: items.length,
+    validationErrorCount,
+    emptyRequiredCount,
+    uncheckedAgreementCount,
+    repairableCount,
+    manualCount: items.length - repairableCount,
+    items,
+    checkedAt,
+  };
+}
+
+export function formatValidationSummary(
+  report?: AutopilotValidationReport | null,
+  fieldStats?: Partial<AutopilotFieldStats> | null
+): string {
+  const valErrs = Math.max(report?.validationErrorCount || 0, fieldStats?.validationErrors || 0);
+  const emptyReq = Math.max(report?.emptyRequiredCount || 0, fieldStats?.emptyRequired || 0);
+  const agreements = Math.max(report?.uncheckedAgreementCount || 0, fieldStats?.uncheckedAgreements || 0);
+  const total = Math.max(report?.total || 0, valErrs + emptyReq + agreements);
+  if (total <= 0) return "";
+  const repairable = report?.repairableCount || 0;
+  const manual = report ? report.manualCount : total;
+  const breakdown: string[] = [];
+  if (repairable > 0) breakdown.push(`可自动修复 ${repairable} 项`);
+  if (manual > 0) breakdown.push(`需人工处理 ${manual} 项`);
+  const detailParts: string[] = [];
+  if (valErrs > 0) detailParts.push(`${valErrs} 项校验报错`);
+  if (emptyReq > 0) detailParts.push(`${emptyReq} 项必填漏填`);
+  if (agreements > 0) detailParts.push(`${agreements} 项协议需勾选`);
+  if (breakdown.length) {
+    return `发现 ${total} 项校验问题（${breakdown.join("、")}）`;
+  }
+  return `发现 ${detailParts.join("、")}`;
+}
+
 export function createInitialAutopilotTabState(
   tabId: number,
   options?: { mode?: AutopilotMode; maxSteps?: number }
@@ -220,9 +412,12 @@ export function createInitialAutopilotTabState(
     sameFingerprintCount: 0,
     filledFingerprints: [],
     uploadedFingerprints: [],
+    healedFingerprints: [],
     lastPageState: null,
     stepInfo: null,
     pendingAction: null,
+    confirmedStep: false,
+    repairRequested: false,
     pauseReason: null,
     otpKind: null,
     captchaReason: null,
@@ -230,9 +425,23 @@ export function createInitialAutopilotTabState(
     aiFilledCount: 0,
     healedCount: 0,
     manualCount: 0,
+    validationReport: null,
+    lastRepairSummary: null,
     logs: [],
     updatedAt: Date.now(),
   };
+}
+
+function effectiveValidationCounts(snapshot: PageStateSnapshot) {
+  const report = snapshot.validationReport || null;
+  const fs = snapshot.fieldStats || { total: 0, emptyRequired: 0, validationErrors: 0, uncheckedAgreements: 0, uploadMissing: 0 };
+  const validationErrors = Math.max(fs.validationErrors || 0, report?.validationErrorCount || 0);
+  const emptyRequired = Math.max(fs.emptyRequired || 0, report?.emptyRequiredCount || 0);
+  const uncheckedAgreements = Math.max(fs.uncheckedAgreements || 0, report?.uncheckedAgreementCount || 0);
+  const total = Math.max(report?.total || 0, validationErrors + emptyRequired + uncheckedAgreements);
+  const repairable = report?.repairableCount || 0;
+  const manual = report ? Math.max(report.manualCount || 0, total - repairable) : total;
+  return { report, validationErrors, emptyRequired, uncheckedAgreements, total, repairable, manual };
 }
 
 /**
@@ -244,10 +453,13 @@ export function decideNextAutopilotAction(
 ): AutopilotDecision {
   const maxSteps = tabState.maxSteps || MAX_AUTOPILOT_STEPS;
   const fp = snapshot.pageFingerprint || "";
-  const alreadyFilledHere = !!fp && tabState.filledFingerprints.includes(fp);
-  const alreadyUploadedHere = !!fp && tabState.uploadedFingerprints.includes(fp);
+  const alreadyFilledHere = !!fp && (tabState.filledFingerprints || []).includes(fp);
+  const alreadyUploadedHere = !!fp && (tabState.uploadedFingerprints || []).includes(fp);
+  const alreadyHealedHere = !!fp && (tabState.healedFingerprints || []).includes(fp);
   const isAutorun = tabState.mode === "autorun";
   const confirmed = !!tabState.confirmedStep;
+  const repairRequested = !!tabState.repairRequested;
+  const v = effectiveValidationCounts(snapshot);
 
   // 1. Hard ethical & safety stops — ALWAYS evaluated first.
   if (snapshot.state === "CAPTCHA_GATE" || snapshot.captchaReason) {
@@ -310,7 +522,10 @@ export function decideNextAutopilotAction(
   }
 
   if (tabState.sameFingerprintCount >= 2 && alreadyFilledHere) {
-    const reason = "连续操作后页面未前进到下一步，请检查是否有遗漏必填项或网页校验拦截";
+    const summary = formatValidationSummary(v.report, snapshot.fieldStats);
+    const reason = summary
+      ? `页面未前进到下一步：${summary}，请修复或定位处理后再继续`
+      : "连续操作后页面未前进到下一步，请检查是否有遗漏必填项或网页校验拦截";
     return {
       type: "PAUSE",
       phase: "paused_user_input",
@@ -384,7 +599,7 @@ export function decideNextAutopilotAction(
     };
   }
 
-  // 5. Final review & submit step: fill once if there are empty fields, then HARD-STOP!
+  // 5. Final review & submit step: fill once → optionally heal repairable format issues → HARD-STOP!
   if (snapshot.state === "REVIEW_AND_SUBMIT") {
     if (!alreadyFilledHere && snapshot.fieldStats.total > 0) {
       return {
@@ -393,12 +608,26 @@ export function decideNextAutopilotAction(
         message: "正在填充当前核对页中的表单字段…",
       };
     }
+    if (v.repairable > 0 && !alreadyHealedHere && (isAutorun || repairRequested)) {
+      return {
+        type: "REPAIR_VALIDATION",
+        phase: "healing",
+        repairableCount: v.repairable,
+        manualCount: v.manual,
+        message: `最终核对页检测到 ${v.repairable} 项可自动修复的校验报错，正在安全自愈并复检…`,
+      };
+    }
     const blockers: string[] = [];
-    if (snapshot.fieldStats.validationErrors > 0) blockers.push(`${snapshot.fieldStats.validationErrors} 项校验报错`);
-    if (snapshot.fieldStats.emptyRequired > 0) blockers.push(`${snapshot.fieldStats.emptyRequired} 个必填项待补全`);
-    if (snapshot.fieldStats.uncheckedAgreements > 0) blockers.push(`${snapshot.fieldStats.uncheckedAgreements} 项协议需亲自勾选`);
+    if (v.repairable > 0) blockers.push(`可自动修复 ${v.repairable} 项`);
+    if (v.manual > 0 && v.report) {
+      blockers.push(`需人工处理 ${v.manual} 项`);
+    } else {
+      if (v.validationErrors > 0) blockers.push(`${v.validationErrors} 项校验报错`);
+      if (v.emptyRequired > 0) blockers.push(`${v.emptyRequired} 个必填项待补全`);
+      if (v.uncheckedAgreements > 0) blockers.push(`${v.uncheckedAgreements} 项协议需亲自勾选`);
+    }
     const reason = blockers.length
-      ? `已到达最终提交页（还有 ${blockers.join("、")}），请核对处理后亲自点击提交`
+      ? `已到达最终提交页（${blockers.join("、")}），请先处理核对后再亲自点击提交`
       : "已到达提交前核对页，表单已准备就绪——出于安全保护不会代点最终提交，请核对后亲自点击提交";
     return {
       type: "PAUSE",
@@ -408,7 +637,7 @@ export function decideNextAutopilotAction(
     };
   }
 
-  // 6. Standard form step: fill first → check blockers → advance to Next (never Submit).
+  // 6. Standard form step: fill first → validate & self-heal → check blockers → advance to Next (never Submit).
   if (snapshot.state === "FORM_STEP") {
     if (!alreadyFilledHere) {
       return {
@@ -420,34 +649,57 @@ export function decideNextAutopilotAction(
       };
     }
 
-    if (snapshot.fieldStats.validationErrors > 0) {
-      const reason = `网页仍有 ${snapshot.fieldStats.validationErrors} 项格式校验报错，请先修正后再继续`;
-      return {
-        type: "PAUSE",
-        phase: "paused_user_input",
-        reason,
-        message: reason,
-      };
-    }
-
-    if (snapshot.fieldStats.emptyRequired > 0) {
-      const reason = `当前步骤还有 ${snapshot.fieldStats.emptyRequired} 个必填项未填，请补全后再继续`;
-      return {
-        type: "PAUSE",
-        phase: "paused_user_input",
-        reason,
-        message: reason,
-      };
-    }
-
-    if (snapshot.fieldStats.uncheckedAgreements > 0) {
-      const reason = `有 ${snapshot.fieldStats.uncheckedAgreements} 项隐私/承诺协议，需本人亲自勾选确认`;
-      return {
-        type: "PAUSE",
-        phase: "paused_user_input",
-        reason,
-        message: reason,
-      };
+    // HARD GATE: never blindly click Next while validation errors, missing required fields, or unchecked agreements remain.
+    if (v.total > 0) {
+      if (v.repairable > 0 && !alreadyHealedHere && (isAutorun || repairRequested)) {
+        return {
+          type: "REPAIR_VALIDATION",
+          phase: "healing",
+          repairableCount: v.repairable,
+          manualCount: v.manual,
+          message: `检测到 ${v.repairable} 项可自动修复的校验问题${v.manual > 0 ? `（另有 ${v.manual} 项需人工处理）` : ""}，正在执行安全自愈并复检…`,
+        };
+      }
+      if (v.repairable > 0) {
+        const summary = formatValidationSummary(v.report, snapshot.fieldStats);
+        const reason = `${summary}，可点「一键自愈修复」或定位修正后再继续`;
+        return {
+          type: "PAUSE",
+          phase: "paused_user_input",
+          reason,
+          message: reason,
+        };
+      }
+      if (v.validationErrors > 0) {
+        const extra: string[] = [];
+        if (v.emptyRequired > 0) extra.push(`${v.emptyRequired} 个必填项未填`);
+        if (v.uncheckedAgreements > 0) extra.push(`${v.uncheckedAgreements} 项协议需勾选`);
+        const reason = `网页仍有 ${v.validationErrors} 项校验报错需人工处理${extra.length ? `（另有 ${extra.join("、")}）` : ""}，请定位修正后再继续`;
+        return {
+          type: "PAUSE",
+          phase: "paused_user_input",
+          reason,
+          message: reason,
+        };
+      }
+      if (v.emptyRequired > 0) {
+        const reason = `当前步骤还有 ${v.emptyRequired} 个必填项未填需人工补全${v.uncheckedAgreements > 0 ? `（另有 ${v.uncheckedAgreements} 项协议需勾选）` : ""}，请定位补全后再继续`;
+        return {
+          type: "PAUSE",
+          phase: "paused_user_input",
+          reason,
+          message: reason,
+        };
+      }
+      if (v.uncheckedAgreements > 0) {
+        const reason = `有 ${v.uncheckedAgreements} 项隐私/承诺协议，需本人亲自勾选确认`;
+        return {
+          type: "PAUSE",
+          phase: "paused_user_input",
+          reason,
+          message: reason,
+        };
+      }
     }
 
     const nextCta = snapshot.ctas?.next;
@@ -457,7 +709,7 @@ export function decideNextAutopilotAction(
           type: "CLICK_NEXT",
           phase: "advancing",
           cta: nextCta,
-          message: `本步已填写并通过体检，正在点击「${nextCta.text}」前进…`,
+          message: `本步已填写并通过校验体检，正在点击「${nextCta.text}」前进…`,
         };
       }
       return {
@@ -465,7 +717,7 @@ export function decideNextAutopilotAction(
         phase: "awaiting_confirm",
         actionKind: "next",
         cta: nextCta,
-        message: `本步已填写完成，确认点击「${nextCta.text}」进入下一步？`,
+        message: `本步已填写并通过校验，确认点击「${nextCta.text}」进入下一步？`,
       };
     }
 
@@ -509,6 +761,7 @@ export function computeAutopilotRail(
   const healed = tabState?.healedCount || 0;
   const filled = tabState?.filledCount || 0;
   const stepCount = tabState?.stepCount || 0;
+  const hasValidationIssues = (tabState?.validationReport?.total || 0) > 0;
 
   let activeIndex = 0; // 0 means idle (all pending)
   let paused = false;
@@ -516,7 +769,8 @@ export function computeAutopilotRail(
   switch (phase) {
     case "idle":
     case "stopped":
-      activeIndex = filled > 0 ? 6 : 0;
+      activeIndex = hasValidationIssues ? 4 : filled > 0 ? 6 : 0;
+      paused = hasValidationIssues;
       break;
     case "inspecting":
     case "navigating":
@@ -542,7 +796,7 @@ export function computeAutopilotRail(
       break;
     case "paused_user_input":
     case "error":
-      activeIndex = filled > 0 ? 4 : 2;
+      activeIndex = filled > 0 || hasValidationIssues ? 4 : 2;
       paused = true;
       break;
     case "ready_to_submit":
@@ -562,7 +816,6 @@ export function computeAutopilotRail(
       return { ...stage, status: "done" };
     }
     if (stage.index < activeIndex) {
-      // Skip marking AI/heal as done if never needed? In a linear rail, prior stages are done.
       if (stage.id === "multi_step" && stepCount === 0 && activeIndex === 6 && !healed && filled === 0) {
         return { ...stage, status: "pending" };
       }
