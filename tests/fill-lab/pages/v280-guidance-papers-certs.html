@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>v2.8.0 长引导语 + 论文/专利/证书可重复块 + 条件字段安全回归</title>
+<style>
+  body { font-family: -apple-system, sans-serif; max-width: 820px; margin: 20px auto; padding: 0 16px; color: #1f2937; }
+  section { border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; }
+  h2 { font-size: 16px; margin: 0 0 12px; color: #111827; }
+  .card { border: 1px dashed #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .form-item { display: grid; grid-template-columns: 200px 1fr; gap: 10px; align-items: center; margin-bottom: 8px; }
+  input[type="text"], select, textarea { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; width: 100%; box-sizing: border-box; }
+  button.add-btn { padding: 6px 12px; border: 1px solid #2563eb; background: #eff6ff; color: #1d4ed8; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .radios { display: flex; gap: 14px; }
+</style>
+</head>
+<body>
+<h1>模拟央国企 / 北森网申表单（v2.8.0 匿名回归页）</h1>
+
+<section id="sec-basic">
+  <h2>个人信息</h2>
+  <div class="form-item">
+    <label for="b-name">姓名 *</label>
+    <input id="b-name" type="text" required>
+  </div>
+  <div class="form-item">
+    <label for="b-disc">教育部一级学科 *</label>
+    <select id="b-disc">
+      <option value="">请选择</option>
+      <option value="机械工程">机械工程</option>
+      <option value="控制科学与工程">控制科学与工程</option>
+      <option value="计算机科学与技术">计算机科学与技术</option>
+      <option value="软件工程">软件工程</option>
+      <option value="统计学">统计学</option>
+    </select>
+  </div>
+  <div class="form-item">
+    <label for="b-salary">现月薪(税前)</label>
+    <input id="b-salary" type="text">
+  </div>
+  <div class="form-item">
+    <span>是否有亲属在本公司及下属单位工作？</span>
+    <div class="radios">
+      <label><input type="radio" name="rel_co" value="是"> 是</label>
+      <label><input type="radio" name="rel_co" value="否"> 否</label>
+    </div>
+  </div>
+  <div class="form-item">
+    <label for="b-rel-name">亲属姓名</label>
+    <input id="b-rel-name" type="text">
+  </div>
+  <div class="form-item">
+    <label for="b-rel-phone">亲属联系方式</label>
+    <input id="b-rel-phone" type="text">
+  </div>
+</section>
+
+<section id="sec-edu">
+  <h2>请填写所有高等教育经历</h2>
+  <div class="card" data-block="edu-0">
+    <div class="form-item"><label for="e0-school">学校名称 *</label><input id="e0-school" type="text"></div>
+    <div class="form-item"><label for="e0-other-school">其他学校</label><input id="e0-other-school" type="text"></div>
+    <div class="form-item"><label for="e0-degree">学历 *</label><select id="e0-degree"><option value="">请选择</option><option value="本科">本科</option><option value="硕士">硕士</option><option value="博士">博士</option></select></div>
+    <div class="form-item"><label for="e0-major">专业 *</label><input id="e0-major" type="text"></div>
+    <div class="form-item"><label for="e0-other-major">其他专业</label><input id="e0-other-major" type="text"></div>
+    <div class="form-item"><label for="e0-second-major">第二专业</label><input id="e0-second-major" type="text"></div>
+    <div class="form-item"><label for="e0-major-count">本专业学生人数</label><input id="e0-major-count" type="text"></div>
+    <div class="form-item"><label for="e0-major-desc">专业描述</label><input id="e0-major-desc" type="text"></div>
+    <div class="form-item"><label for="e0-thesis">毕业论文/设计/作品</label><input id="e0-thesis" type="text"></div>
+  </div>
+  <div class="card" data-block="edu-1">
+    <div class="form-item"><label for="e1-school">学校名称 *</label><input id="e1-school" type="text"></div>
+    <div class="form-item"><label for="e1-degree">学历 *</label><select id="e1-degree"><option value="">请选择</option><option value="本科">本科</option><option value="硕士">硕士</option><option value="博士">博士</option></select></div>
+    <div class="form-item"><label for="e1-major">专业 *</label><input id="e1-major" type="text"></div>
+    <div class="form-item"><label for="e1-thesis">毕业论文/设计/作品</label><input id="e1-thesis" type="text"></div>
+  </div>
+</section>
+
+<section id="sec-exp">
+  <h2>若有校外实习经历，请填写实习相关信息</h2>
+  <div class="card" data-block="exp-0">
+    <div class="form-item"><label for="x0-company">实习公司 *</label><input id="x0-company" type="text"></div>
+    <div class="form-item"><label for="x0-role">实习职位 *</label><input id="x0-role" type="text"></div>
+    <div class="form-item"><label for="x0-start">开始时间</label><input id="x0-start" type="text"></div>
+    <div class="form-item"><label for="x0-end">结束时间</label><input id="x0-end" type="text"></div>
+    <div class="form-item"><label for="x0-ref">证明人</label><input id="x0-ref" type="text"></div>
+    <div class="form-item"><label for="x0-ref-phone">证明人联系方式</label><input id="x0-ref-phone" type="text"></div>
+  </div>
+</section>
+
+<section id="sec-proj">
+  <h2>课题项目经验</h2>
+  <div class="card" data-block="proj-0">
+    <div class="form-item"><label for="p0-start">开始时间</label><input id="p0-start" type="text"></div>
+    <div class="form-item"><label for="p0-end">结束时间</label><input id="p0-end" type="text"></div>
+    <div class="form-item"><label for="p0-desc">项目描述</label><textarea id="p0-desc" rows="2"></textarea></div>
+    <div class="form-item"><label for="p0-resp">项目中职责</label><textarea id="p0-resp" rows="2"></textarea></div>
+    <div class="form-item"><label for="p0-result">项目成果</label><textarea id="p0-result" rows="2"></textarea></div>
+  </div>
+</section>
+
+<section id="sec-campus">
+  <h2>在校实践</h2>
+  <div class="card" data-block="campus-0">
+    <div class="form-item"><label for="cp0-name">组织名称</label><input id="cp0-name" type="text"></div>
+    <div class="form-item"><label for="cp0-level">组织层级</label><select id="cp0-level"><option value="">请选择</option><option value="国家级">国家级</option><option value="省级">省级</option><option value="校级">校级</option><option value="院级">院级</option></select></div>
+    <div class="form-item"><label for="cp0-role">担任职务</label><input id="cp0-role" type="text"></div>
+    <div class="form-item"><label for="cp0-desc">实践描述</label><textarea id="cp0-desc" rows="2"></textarea></div>
+  </div>
+</section>
+
+<section id="sec-paper">
+  <h2>若有论文发表请填写论文相关信息</h2>
+  <div class="form-item">
+    <span>是否在核心期刊有论文发表</span>
+    <div class="radios">
+      <label><input type="radio" name="has_core_paper" value="是"> 是</label>
+      <label><input type="radio" name="has_core_paper" value="否"> 否</label>
+    </div>
+  </div>
+  <div id="paper-list"></div>
+  <button type="button" class="add-btn" id="add-paper-btn">+ 添加论文/专著</button>
+</section>
+
+<section id="sec-cert">
+  <h2>技能证书</h2>
+  <div id="cert-list"></div>
+  <button type="button" class="add-btn" id="add-cert-btn">+ 添加技能证书</button>
+</section>
+
+<section id="sec-award">
+  <h2>如有获奖请填写获奖相关信息</h2>
+  <div class="card" data-block="award-0">
+    <div class="form-item"><label for="aw0-contest">竞赛名称</label><input id="aw0-contest" type="text"></div>
+    <div class="form-item"><label for="aw0-name">奖项名称</label><input id="aw0-name" type="text"></div>
+    <div class="form-item"><label for="aw0-date">获奖时间</label><input id="aw0-date" type="text"></div>
+  </div>
+  <div class="card" data-block="award-1">
+    <div class="form-item"><label for="aw1-contest">竞赛名称</label><input id="aw1-contest" type="text"></div>
+    <div class="form-item"><label for="aw1-name">奖项名称</label><input id="aw1-name" type="text"></div>
+    <div class="form-item"><label for="aw1-date">获奖时间</label><input id="aw1-date" type="text"></div>
+  </div>
+</section>
+
+<script>
+  let paperCount = 0;
+  function appendPaperCard() {
+    const idx = paperCount++;
+    const div = document.createElement("div");
+    div.className = "card";
+    div.dataset.block = "paper-" + idx;
+    div.innerHTML = `
+      <div class="form-item"><label for="pp${idx}-type">成果类型</label><select id="pp${idx}-type"><option value="">请选择</option><option value="论文">论文</option><option value="专利">专利</option><option value="专著">专著</option></select></div>
+      <div class="form-item"><label for="pp${idx}-title">名称 *</label><input id="pp${idx}-title" type="text"></div>
+      <div class="form-item"><label for="pp${idx}-journal">所属期刊</label><input id="pp${idx}-journal" type="text"></div>
+      <div class="form-item"><label for="pp${idx}-date">发布时间</label><input id="pp${idx}-date" type="text" placeholder="YYYY-MM"></div>
+      <div class="form-item"><label for="pp${idx}-author">作者顺序</label><select id="pp${idx}-author"><option value="">请选择</option><option value="第一作者">第一作者</option><option value="第二作者">第二作者</option><option value="通讯作者">通讯作者</option></select></div>
+      <div class="form-item"><label for="pp${idx}-summary">论文简介</label><textarea id="pp${idx}-summary" rows="2"></textarea></div>
+    `;
+    document.getElementById("paper-list").appendChild(div);
+  }
+  appendPaperCard();
+  document.getElementById("add-paper-btn").addEventListener("click", appendPaperCard);
+
+  let certCount = 0;
+  function appendCertCard() {
+    const idx = certCount++;
+    const div = document.createElement("div");
+    div.className = "card";
+    div.dataset.block = "cert-" + idx;
+    div.innerHTML = `
+      <div class="form-item"><label for="ct${idx}-name">证书名称 *</label><input id="ct${idx}-name" type="text"></div>
+      <div class="form-item"><label for="ct${idx}-issuer">发证机构</label><input id="ct${idx}-issuer" type="text"></div>
+      <div class="form-item"><label for="ct${idx}-date">发证日期</label><input id="ct${idx}-date" type="text" placeholder="YYYY-MM"></div>
+      <div class="form-item"><label for="ct${idx}-score">成绩/等级</label><input id="ct${idx}-score" type="text"></div>
+      <div class="form-item"><label for="ct${idx}-number">证书编号</label><input id="ct${idx}-number" type="text"></div>
+      <div class="form-item"><label for="ct${idx}-other">其他资质/证书</label><input id="ct${idx}-other" type="text"></div>
+    `;
+    document.getElementById("cert-list").appendChild(div);
+  }
+  appendCertCard();
+  document.getElementById("add-cert-btn").addEventListener("click", appendCertCard);
+</script>
+</body>
+</html>

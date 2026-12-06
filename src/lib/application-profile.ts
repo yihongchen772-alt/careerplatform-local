@@ -85,6 +85,34 @@ export const familyMemberSchema = z.object({
   phone: z.string().trim().max(30).default(""),
 });
 
+/** 学术成果 / 论文 / 专著 / 专利: 一篇/一项一条，与旧单条毕业论文 extras.thesis 完全向后兼容。 */
+export const paperSchema = z.object({
+  title: z.string().trim().max(200).default(""),
+  /** 论文 / 专利 / 专著 / 软著 … */
+  type: z.string().trim().max(40).default(""),
+  /** 期刊 / 会议 / 出版社 / 专利号或公开号 */
+  journal: z.string().trim().max(160).default(""),
+  /** 发表 / 公开时间 yyyy-MM */
+  publishDate: z.string().trim().max(20).default(""),
+  /** 第一作者 / 共同第一作者 / 第二作者 / 通讯作者 … */
+  authorOrder: z.string().trim().max(40).default(""),
+  /** 简介 / 主要内容 / 个人贡献 */
+  summary: z.string().trim().max(3000).default(""),
+});
+
+/** 资格 / 技能证书: 一本证书一条，与旧单行文本 extras.certificates 完全向后兼容。 */
+export const certificationSchema = z.object({
+  name: z.string().trim().max(120).default(""),
+  /** 颁发 / 发证机构 */
+  issuer: z.string().trim().max(120).default(""),
+  /** 获得 / 发证时间 yyyy-MM */
+  date: z.string().trim().max(20).default(""),
+  /** 等级 / 成绩（如 二级 / 优秀 / 85） */
+  score: z.string().trim().max(60).default(""),
+  /** 证书编号（仅存本机用于填表，不发给 AI） */
+  number: z.string().trim().max(80).default(""),
+});
+
 /**
  * 个人信息: what 央国企 / 银行 forms ask beyond the basics. `private` ones are
  * filled into forms only, and never reach the AI's description of the applicant.
@@ -204,6 +232,8 @@ export const profileVariantSchema = z.object({
   campus: z.array(campusSchema).max(20).optional(),
   skills: z.array(skillSchema).max(30).optional(),
   languages: z.array(languageSchema).max(10).optional(),
+  papers: z.array(paperSchema).max(30).optional(),
+  certifications: z.array(certificationSchema).max(30).optional(),
   extras: z.record(z.string(), z.string().trim().max(1000)).default({}),
 });
 
@@ -230,6 +260,8 @@ export const applicationProfileSchema = z.object({
   campus: z.array(campusSchema).max(20).default([]),
   skills: z.array(skillSchema).max(30).default([]),
   languages: z.array(languageSchema).max(10).default([]),
+  papers: z.array(paperSchema).max(30).default([]),
+  certifications: z.array(certificationSchema).max(30).default([]),
   family: z.array(familyMemberSchema).max(10).default([]),
   extras: z.record(z.string(), z.string().trim().max(1000)).default({}),
   /** User-defined personal slots (e.g. 银行卡号, 学号, 开户行), local-only and never sent to AI. */
@@ -268,6 +300,8 @@ export function resolveProfileVariant(
       campus: variant.campus ?? profile.campus,
       skills: variant.skills ?? profile.skills,
       languages: variant.languages ?? profile.languages,
+      papers: variant.papers ?? profile.papers,
+      certifications: variant.certifications ?? profile.certifications,
       extras: { ...profile.extras, ...variant.extras },
     },
     variant,
@@ -280,8 +314,10 @@ export type AwardRow = z.infer<typeof awardSchema>;
 export type CampusRow = z.infer<typeof campusSchema>;
 export type SkillRow = z.infer<typeof skillSchema>;
 export type LanguageRow = z.infer<typeof languageSchema>;
+export type PaperRow = z.infer<typeof paperSchema>;
+export type CertificationRow = z.infer<typeof certificationSchema>;
 
-export const EMPTY_APPLICATION_PROFILE: ApplicationProfile = { education: [], experiences: [], projects: [], awards: [], campus: [], skills: [], languages: [], family: [], extras: {}, customFields: [], variants: [], learned: [] };
+export const EMPTY_APPLICATION_PROFILE: ApplicationProfile = { education: [], experiences: [], projects: [], awards: [], campus: [], skills: [], languages: [], papers: [], certifications: [], family: [], extras: {}, customFields: [], variants: [], learned: [] };
 
 export function parseApplicationProfile(raw: unknown): ApplicationProfile {
   const parsed = applicationProfileSchema.safeParse(raw);
@@ -299,6 +335,8 @@ export function parseApplicationProfile(raw: unknown): ApplicationProfile {
       campus: shape.campus.safeParse(obj.campus).data ?? [],
       skills: shape.skills.safeParse(obj.skills).data ?? [],
       languages: shape.languages.safeParse(obj.languages).data ?? [],
+      papers: shape.papers.safeParse(obj.papers).data ?? [],
+      certifications: shape.certifications.safeParse(obj.certifications).data ?? [],
       family: shape.family.safeParse(obj.family).data ?? [],
       extras: shape.extras.safeParse(obj.extras).data ?? {},
       customFields: shape.customFields.safeParse(obj.customFields).data ?? [],
@@ -309,6 +347,67 @@ export function parseApplicationProfile(raw: unknown): ApplicationProfile {
     return salvaged;
   }
   return EMPTY_APPLICATION_PROFILE;
+}
+
+const EMPTY_PLACEHOLDER_RE = /^(?:无|暂无|没有|无证书|无论文|none|n\/?a)$/i;
+
+/**
+ * Structured academic achievements with backward-compatible fallback to the
+ * legacy single-field `extras.thesis` (non-destructive; never mutates storage).
+ */
+export function resolvePaperRows(profile: Pick<ApplicationProfile, "papers" | "extras">): PaperRow[] {
+  const saved = (profile.papers ?? []).filter((row) => row && Object.values(row).some(Boolean));
+  if (saved.length > 0) return saved;
+  const legacyThesis = (profile.extras?.thesis ?? "").trim();
+  if (!legacyThesis || EMPTY_PLACEHOLDER_RE.test(legacyThesis)) return [];
+  const lines = legacyThesis.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const firstLine = lines[0] ?? legacyThesis;
+  const splitIdx = firstLine.search(/[。；;]/);
+  const title = (splitIdx > 0 && splitIdx <= 120 ? firstLine.slice(0, splitIdx) : firstLine).slice(0, 200).trim();
+  const rest = lines.length > 1 ? lines.slice(1).join(" ") : (splitIdx > 0 ? firstLine.slice(splitIdx + 1).trim() : "");
+  return [
+    {
+      title,
+      type: "论文",
+      journal: "",
+      publishDate: "",
+      authorOrder: "",
+      summary: rest || (legacyThesis.length > title.length ? legacyThesis : ""),
+    },
+  ];
+}
+
+/**
+ * Structured skill/qualification certificates with backward-compatible fallback
+ * to the legacy single-line `extras.certificates` text.
+ */
+export function resolveCertificationRows(profile: Pick<ApplicationProfile, "certifications" | "extras">): CertificationRow[] {
+  const saved = (profile.certifications ?? []).filter((row) => row && Object.values(row).some(Boolean));
+  if (saved.length > 0) return saved;
+  const legacyCerts = (profile.extras?.certificates ?? "").trim();
+  if (!legacyCerts || EMPTY_PLACEHOLDER_RE.test(legacyCerts)) return [];
+  return legacyCerts
+    .split(/[\n；;、,，]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && !EMPTY_PLACEHOLDER_RE.test(part))
+    .slice(0, 30)
+    .map((name) => ({ name: name.slice(0, 120), issuer: "", date: "", score: "", number: "" }));
+}
+
+/** Fallback text for a single 毕业论文 / 学术成果 box when `extras.thesis` is blank. */
+export function thesisFromPapers(rows: PaperRow[]): string {
+  const valid = (rows ?? []).filter((row) => row && (row.title || row.summary));
+  if (!valid.length) return "";
+  const first = valid[0];
+  return [first.title, first.journal, first.publishDate, first.authorOrder].filter(Boolean).join(" / ") || first.summary;
+}
+
+/** Fallback text for a single 职业资格 / 技能证书 box when `extras.certificates` is blank. */
+export function certificatesTextFromRows(rows: CertificationRow[]): string {
+  return (rows ?? [])
+    .filter((row) => row && row.name)
+    .map((row) => [row.name, row.score && `（${row.score}）`].filter(Boolean).join(""))
+    .join("、");
 }
 
 /** Resume extraction may add facts, but must not erase projects edited by hand. */
@@ -366,6 +465,12 @@ export function describeApplicationProfile(p: ApplicationProfile): string {
   if (skills.length) lines.push(`专业技能：${skills.join("、")}`);
   const languages = (p.languages || []).filter((row) => row.name).map(languageLine);
   if (languages.length) lines.push(`语言成绩：${languages.join("、")}`);
+  (p.papers || []).forEach((row, i) => {
+    const bits = [row.type, row.title, row.journal, row.publishDate, row.authorOrder].filter(Boolean);
+    if (bits.length || row.summary) lines.push(`学术成果${i + 1}：${bits.join(" / ")}${row.summary ? `——${row.summary}` : ""}`);
+  });
+  const certs = (p.certifications || []).filter((row) => row.name).map((row) => [row.name, row.score, row.issuer, row.date].filter(Boolean).join(" / "));
+  if (certs.length) lines.push(`资格/技能证书：${certs.join("；")}`);
   for (const f of [...EXTRA_FIELDS, ...SOCIAL_FIELDS.filter((field) => !("private" in field)), ...PERSONAL_FIELDS.filter((field) => !("private" in field))]) {
     const v = p.extras[f.key];
     if (v) lines.push(`${f.label}：${v}`);

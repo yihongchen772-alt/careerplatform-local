@@ -64,6 +64,8 @@ export async function updateApplicationProfile(input: unknown): Promise<ActionRe
       campus: data.campus.filter((row) => Object.values(row).some(Boolean)),
       skills: data.skills.filter((row) => Object.values(row).some(Boolean)),
       languages: data.languages.filter((row) => row.name),
+      papers: data.papers.filter((row) => Object.values(row).some(Boolean)),
+      certifications: data.certifications.filter((row) => Object.values(row).some(Boolean)),
       family: data.family.filter((row) => Object.values(row).some(Boolean)),
       extras: mergedExtras,
       customFields: data.customFields.filter((f) => f.label.trim().length > 0),
@@ -78,6 +80,8 @@ export async function updateApplicationProfile(input: unknown): Promise<ActionRe
         campus: variant.campus ? variant.campus.filter((row) => Object.values(row).some(Boolean)) : undefined,
         skills: variant.skills ? variant.skills.filter((row) => Object.values(row).some(Boolean)) : undefined,
         languages: variant.languages ? variant.languages.filter((row) => row.name) : undefined,
+        papers: variant.papers ? variant.papers.filter((row) => Object.values(row).some(Boolean)) : undefined,
+        certifications: variant.certifications ? variant.certifications.filter((row) => Object.values(row).some(Boolean)) : undefined,
         extras: Object.fromEntries(Object.entries(variant.extras).filter(([, v]) => v)),
       })),
     };
@@ -186,6 +190,8 @@ ${resumeText}
 - campus：校园经历 / 学生工作（学生会、社团、班级、实验室学生职务等，不是实习也不是项目）。name 组织名称；role 担任职务；level 级别（校级/院级/班级）；start/end 同上；description 做了什么。
 - skills：专业技能，每项一条。name 技能名称（如 Python、MATLAB、SolidWorks）；level 掌握程度（了解/熟悉/熟练/精通，简历写了才填）；category 类别（编程语言/软件工具/专业技能等）；description 留空。只提取简历「技能」部分明确列出的。
 - languages：语言成绩，每门考试一条。name 考试/证书（CET-4、CET-6、雅思、托福、日语 N2 等）；language 语种（英语可留空）；score 分数；date 考试时间 yyyy-MM。只提取简历写了的。
+- papers：学术论文/专著/专利，每项一条。title 题目/名称；type 类型（论文/专利/专著/软著）；journal 期刊/会议/公开号；publishDate 发表/公开时间 yyyy-MM；authorOrder 作者顺序（如 第一作者/第二作者）；summary 一两句简介或个人贡献。只提取简历明确列出的学术成果。
+- certifications：资格/技能证书（不含四六级/雅思等语言成绩和奖学金），每本一条。name 证书名称；issuer 颁发机构；date 获得时间 yyyy-MM；score 等级/成绩；number 证书编号。只提取简历明确列出的证书。
 - extras：politics 政治面貌、hometown 籍贯、ethnicity 民族、english 英语水平（如 CET-6 580）、currentCity 现居城市、researchDirection 研究方向、rank 成绩排名、courses 主修课程（逗号分隔）、homepage 个人主页/GitHub/作品链接、lab 实验室/课题组、hobbies 兴趣爱好、thesis 毕业论文题目——简历里有才填。
 全部用中文。`,
       thinkingBudget: 512,
@@ -258,6 +264,22 @@ ${resumeText}
               required: ["name", "language", "score", "date"],
             },
           },
+          papers: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: { title: { type: "STRING" }, type: { type: "STRING" }, journal: { type: "STRING" }, publishDate: { type: "STRING" }, authorOrder: { type: "STRING" }, summary: { type: "STRING" } },
+              required: ["title", "type", "journal", "publishDate", "authorOrder", "summary"],
+            },
+          },
+          certifications: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: { name: { type: "STRING" }, issuer: { type: "STRING" }, date: { type: "STRING" }, score: { type: "STRING" }, number: { type: "STRING" } },
+              required: ["name", "issuer", "date", "score", "number"],
+            },
+          },
           extras: {
             type: "OBJECT",
             properties: {
@@ -269,7 +291,7 @@ ${resumeText}
             required: ["politics", "hometown", "ethnicity", "english", "currentCity", "researchDirection", "rank", "courses", "homepage", "lab", "hobbies", "thesis"],
           },
         },
-        required: ["education", "experiences", "projects", "awards", "campus", "skills", "languages", "extras"],
+        required: ["education", "experiences", "projects", "awards", "campus", "skills", "languages", "papers", "certifications", "extras"],
       },
     });
     const parsed = applicationProfileSchema.safeParse(raw);

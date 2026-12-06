@@ -29,7 +29,7 @@ const PLACEHOLDER = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜�
 // A 是 / 否 answer can be a fact (是否接受调剂) but never the name of a 经历.
 const NOT_A_NAME = /^(?:是|否|有|无|暂无|yes|no|n\/?a|none|其他|其它)$/i;
 
-const FIELD_LABELS: Record<string, string> = { school: "学校", major: "专业", department: "院系 / 部门", degree: "学历", gpa: "GPA", start: "开始时间", end: "结束时间", company: "单位", role: "职务", name: "名称", level: "级别", date: "时间", issuer: "颁发单位", description: "描述", responsibilities: "职责", link: "项目链接", teamSize: "参加人数", category: "类别", score: "分数", language: "语种" };
+const FIELD_LABELS: Record<string, string> = { school: "学校", major: "专业", department: "院系 / 部门", degree: "学历", gpa: "GPA", start: "开始时间", end: "结束时间", company: "单位", role: "职务", name: "名称", title: "题目/名称", type: "类型", journal: "期刊/公开号", publishDate: "发表时间", authorOrder: "作者顺序", summary: "简介", number: "证书编号", level: "级别", date: "时间", issuer: "颁发单位", description: "描述", responsibilities: "职责", link: "项目链接", teamSize: "参加人数", category: "类别", score: "分数", language: "语种" };
 
 /** Label → 网申资料 field for answers captured before the browser sent one (old 待核对 rows). */
 const LABEL_KEYS: Array<[RegExp, string, RegExp?]> = [
@@ -80,7 +80,7 @@ const LABEL_KEYS: Array<[RegExp, string, RegExp?]> = [
   [/期望岗位|期望职位|意向岗位|意向职位/, "targetRole"],
   [/目前状态|在职状态|求职状态|当前状态|就业状态|employmentstatus/i, "employmentStatus", /婚姻|健康|政治|户口|户籍|投递/],
   [/工作年限|工作经验年限|工作年数/, "workYears"],
-  [/目前(?:月|年)?薪|当前(?:月|年)?薪|上家薪资|原薪资|现薪资|currentsalary/i, "currentSalary"],
+  [/目前(?:税前)?(?:月|年)?薪|当前(?:税前)?(?:月|年)?薪|现(?:税前)?(?:月|年)?薪|上家薪资|原薪资|现薪资|currentsalary/i, "currentSalary", /期望|要求|目标|expected|desired/i],
   [/离职周期|到岗周期|入职周期|离职交接|noticeperiod/i, "noticePeriod"],
   [/离职原因|跳槽原因|离开原因|变动原因/, "leaveReason"],
   [/管理规模|带团队人数|团队规模|下属人数|直接下属/, "managementScale", /项目|公司|企业/],

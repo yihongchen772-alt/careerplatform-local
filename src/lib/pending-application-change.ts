@@ -158,7 +158,7 @@ export async function stageApplicationChanges(
   const facts: Record<string, string | null> = { 姓名: user.name, 手机: user.phone, 邮箱: user.contactEmail, 性别: user.gender, 出生日期: user.birthDate, 学校: user.school, 专业: profile.education[0]?.major || null, 学历: profile.education[0]?.degree || null };
   const recordRow = (record: MemoryCapture) => {
     const content = memoryContent(record.category, record.content)!;
-    const title = content.name || content.company || content.school || MEMORY_CATEGORIES[record.category];
+    const title = content.title || content.name || content.company || content.school || MEMORY_CATEGORIES[record.category];
     return { kind: "record" as const, label: `${MEMORY_CATEGORIES[record.category]} · ${title}`, payload: { ...record, content } };
   };
   const slot = (kind: string, payload: PendingAnswer | MemoryCapture) => kind === "answer"

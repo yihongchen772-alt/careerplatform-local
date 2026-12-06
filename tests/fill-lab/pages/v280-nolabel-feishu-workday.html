@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>v2.8.0 无 label 飞书控件 + Workday 中英文 + 论文摘要单框</title>
+<style>
+  body { font-family: -apple-system, sans-serif; max-width: 820px; margin: 20px auto; padding: 0 16px; color: #1f2937; }
+  section { border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; }
+  h2, h3 { margin: 0 0 10px; font-size: 16px; }
+  .atsx-form-item { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .atsx-form-item-label { width: 160px; font-size: 13px; color: #374151; }
+  .atsx-form-item-control-wrapper { flex: 1; }
+  .atsx-form-item-control { display: flex; gap: 8px; align-items: center; }
+  input[type="text"], textarea, select { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; width: 100%; box-sizing: border-box; }
+  .row-box { margin-bottom: 10px; }
+  .grid-table { width: 100%; border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px; }
+  .grid-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 6px; }
+  .wd-dates { display: flex; gap: 8px; align-items: center; }
+  .wd-spin { width: 70px !important; text-align: center; }
+</style>
+</head>
+<body>
+<h1>模拟飞书无 label 控件 + Workday 表单（v2.8.0 匿名回归页）</h1>
+
+<section id="sec-feishu">
+  <h2>基本信息</h2>
+
+  <!-- 1. 飞书 .atsx-form-item-control-wrapper + 隐藏代理 input（应跳过隐藏代理，正确提取 label） -->
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>姓名</span></div>
+    <div class="atsx-form-item-control-wrapper">
+      <div class="atsx-form-item-control">
+        <input id="fs-name" type="text" placeholder="请输入">
+        <input id="id" class="resumeEditForm-hiddenField" type="text" style="width:1px;height:1px;opacity:0">
+        <input id="formControlChangeFlag" class="resumeEditForm-hiddenField" type="text" style="width:1px;height:1px;opacity:0">
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. 无 <label> 仅靠 aria-labelledby -->
+  <div class="row-box" aria-labelledby="lbl-email">
+    <div id="lbl-email" style="font-size:13px;margin-bottom:4px;">电子邮箱</div>
+    <div><input id="fs-email" type="text" placeholder="请输入"></div>
+  </div>
+
+  <!-- 3. 无 <label> 仅靠 data-automation-id / data-testid -->
+  <div class="row-box">
+    <input id="fs-phone" type="text" data-automation-id="phoneNumber" placeholder="请输入">
+  </div>
+  <div class="row-box">
+    <input id="fs-city" type="text" data-testid="current-city" placeholder="请输入">
+  </div>
+
+  <!-- 4. 省略号截断标签 "…"，依靠 title 还原 -->
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span title="现月薪(税前)">现月薪…</span></div>
+    <div class="atsx-form-item-control-wrapper">
+      <div class="atsx-form-item-control">
+        <input id="fs-salary" type="text" placeholder="请输入">
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. 仅靠明确 placeholder 推断 + 同容器旁边的泛化占位符不应串台 -->
+  <div class="row-box">
+    <div><input id="fs-wechat" type="text" placeholder="请输入微信号"></div>
+  </div>
+  <div class="row-box">
+    <div><input id="fs-unknown" type="text" placeholder="请输入"></div>
+  </div>
+
+  <!-- 6. LinkedIn 字段：当主页为 GitHub 链接时，绝不把 GitHub 误填进 LinkedIn -->
+  <div class="atsx-form-item" data-automation-id="formField-linkedInAccount">
+    <div class="atsx-form-item-label"><span title="LinkedIn">Linked…</span></div>
+    <div class="atsx-form-item-control-wrapper">
+      <div class="atsx-form-item-control">
+        <input id="wd-linkedin" type="text" data-automation-id="linkedInAccount" placeholder="请输入">
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 7. ARIA grid/table 无 <label> 的技能证书表格 -->
+<section id="sec-aria-cert">
+  <h2>技能证书</h2>
+  <div role="table" class="grid-table">
+    <div role="row" class="grid-row">
+      <div role="columnheader">证书名称</div>
+      <div role="columnheader">颁发机构</div>
+      <div role="columnheader">获得时间</div>
+    </div>
+    <div role="row" class="grid-row">
+      <div role="cell"><input id="ac0-name" type="text" placeholder="请输入"></div>
+      <div role="cell"><input id="ac0-issuer" type="text" placeholder="请输入"></div>
+      <div role="cell"><input id="ac0-date" type="text" placeholder="YYYY-MM"></div>
+    </div>
+    <div role="row" class="grid-row">
+      <div role="cell"><input id="ac1-name" type="text" placeholder="请输入"></div>
+      <div role="cell"><input id="ac1-issuer" type="text" placeholder="请输入"></div>
+      <div role="cell"><input id="ac1-date" type="text" placeholder="YYYY-MM"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 8. sec.hotjob.cn 风格单框论文发表情况 -->
+<section id="sec-hotjob-paper">
+  <h2>论文、著作发表情况何时在何刊物上发表论文、著作</h2>
+  <div class="row-box">
+    <div style="font-size:13px;margin-bottom:4px;">详细描述</div>
+    <textarea id="hj-paper-summary" rows="3" placeholder="请输入"></textarea>
+  </div>
+</section>
+
+<!-- 9. Workday 风格「专业经验 1删除」+ 「自*」「至*」spinbutton 日期 + 隐藏 period proxy -->
+<section id="sec-wd-exp">
+  <h3>专业经验 1删除</h3>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>公司</span></div>
+    <div class="atsx-form-item-control-wrapper"><input id="wd-exp-co" type="text"></div>
+  </div>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>职位</span></div>
+    <div class="atsx-form-item-control-wrapper"><input id="wd-exp-role" type="text"></div>
+  </div>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>自*</span></div>
+    <div class="atsx-form-item-control-wrapper">
+      <div class="atsx-form-item-control wd-dates">
+        <input id="wd-exp-start-y" class="wd-spin" type="text" role="spinbutton" aria-label="年份" placeholder="YYYY">
+        <input id="wd-exp-start-m" class="wd-spin" type="text" role="spinbutton" aria-label="月份" placeholder="MM">
+        <input class="atsx-date-picker-period-hidden-input" type="text" style="width:1px;height:1px;opacity:0">
+      </div>
+    </div>
+  </div>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>至*</span></div>
+    <div class="atsx-form-item-control-wrapper">
+      <div class="atsx-form-item-control wd-dates">
+        <input id="wd-exp-end-y" class="wd-spin" type="text" role="spinbutton" aria-label="年份" placeholder="YYYY">
+        <input id="wd-exp-end-m" class="wd-spin" type="text" role="spinbutton" aria-label="月份" placeholder="MM">
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 10. Workday 英文 + 序数后缀「删除」教育背景 -->
+<section id="sec-wd-edu-1">
+  <h3>教育背景 1删除</h3>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>Institution</span></div>
+    <div class="atsx-form-item-control-wrapper"><input id="wd-e0-school" type="text"></div>
+  </div>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>Field of Study</span></div>
+    <div class="atsx-form-item-control-wrapper"><input id="wd-e0-major" type="text"></div>
+  </div>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>Degree</span></div>
+    <div class="atsx-form-item-control-wrapper">
+      <select id="wd-e0-degree"><option value="">Select</option><option value="Bachelor">Bachelor</option><option value="Master">Master</option></select>
+    </div>
+  </div>
+</section>
+
+<section id="sec-wd-edu-2">
+  <h3>教育背景 2删除</h3>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>Institution</span></div>
+    <div class="atsx-form-item-control-wrapper"><input id="wd-e1-school" type="text"></div>
+  </div>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>Field of Study</span></div>
+    <div class="atsx-form-item-control-wrapper"><input id="wd-e1-major" type="text"></div>
+  </div>
+  <div class="atsx-form-item">
+    <div class="atsx-form-item-label"><span>Degree</span></div>
+    <div class="atsx-form-item-control-wrapper">
+      <select id="wd-e1-degree"><option value="">Select</option><option value="Bachelor">Bachelor</option><option value="Master">Master</option></select>
+    </div>
+  </div>
+</section>
+</body>
+</html>

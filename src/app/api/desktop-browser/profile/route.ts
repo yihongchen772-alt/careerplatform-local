@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/session";
 import { atsFamilyFor, mergeMappingsWithAtsFallback } from "@/lib/ats-family";
-import { PERSONAL_FIELDS, SOCIAL_FIELDS, describeApplicationProfile, englishFromLanguages, parseApplicationProfile, resolveProfileVariant } from "@/lib/application-profile";
+import { PERSONAL_FIELDS, SOCIAL_FIELDS, certificatesTextFromRows, describeApplicationProfile, englishFromLanguages, parseApplicationProfile, resolveCertificationRows, resolvePaperRows, resolveProfileVariant, thesisFromPapers } from "@/lib/application-profile";
 import { db } from "@/lib/db";
 import { MEMORY_CATEGORIES, profileWithMemories, toMemoryView, type MemoryCategory, type MemoryView } from "@/lib/application-memory";
 import { matchReferralCodeForPage, readReferralVault } from "@/lib/referral-vault";
@@ -117,6 +117,8 @@ export async function GET(request: Request) {
     campus: structured.campus ?? [],
     skills: structured.skills ?? [],
     languages: structured.languages ?? [],
+    papers: resolvePaperRows(structured),
+    certifications: resolveCertificationRows(structured),
     // In a direction variant the library remains available in the preview
     // selector, while automatic filling follows the variant's own order.
     library: memories,
@@ -148,9 +150,10 @@ export async function GET(request: Request) {
     homepage: structured.extras.homepage || null,
     lab: structured.extras.lab || null,
     hobbies: structured.extras.hobbies || null,
-    thesis: structured.extras.thesis || null,
+    thesis: structured.extras.thesis || thesisFromPapers(structured.papers ?? []) || null,
     ...Object.fromEntries(SOCIAL_FIELDS.map((field) => [field.key, structured.extras[field.key] || null])),
     ...Object.fromEntries(PERSONAL_FIELDS.map((field) => [field.key, structured.extras[field.key] || null])),
+    certificates: structured.extras.certificates || certificatesTextFromRows(structured.certifications ?? []) || null,
     customFields: mergedCustomFields,
     referralCode: matchedReferral?.code ?? null,
     referralCompany: matchedReferral?.company ?? null,

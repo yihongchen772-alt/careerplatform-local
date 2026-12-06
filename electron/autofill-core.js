@@ -138,8 +138,8 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     return false;
   }
 
-  const NON_LABEL_TOKEN = /^(?:\+?\d{1,4}|中国大陆|中国香港|中国澳门|中国台湾|至|到|~|-|—|–|\/)$/;
-  const CONTROL_SLOT = ".ant-form-item-control, .ant-form-item-control-wrapper, .el-form-item__content, .atsx-form-item-control, .next-form-item-control, .mtd-form-item-content, [class*='form-item__control'], [class*='form-control-wrap']";
+  const NON_LABEL_TOKEN = /^(?:\+?\d{1,4}|中国大陆|中国香港|中国澳门|中国台湾|至|到|~|-|—|–|\/|\d{4}[-./年]\d{1,2}(?:[-./月]\d{1,2}日?)?|invalid\s*date)$/i;
+  const CONTROL_SLOT = ".ant-form-item-control, .ant-form-item-control-wrapper, .el-form-item__content, .atsx-form-item-control, .atsx-form-item-control-wrapper, .ud__form-item-control, .arco-form-item-wrapper, .semi-form-field-main, .t-form__controls, .next-form-item-control, .mtd-form-item-content, [class*='form-item__control'], [class*='form-control-wrap']";
   function labelFromFormItem(el) {
     let container = parentOf(el);
     let depth = 0;
@@ -152,14 +152,19 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     // seven wrappers below its .ant-form-item-label, 飞书招聘's date range nine.
     while (container && depth < 10) {
       const cls = (container.className || "").toString().toLowerCase();
-      const isControlSlotOnly = /(?:form-item__control|form-control-wrap|ant-form-item-control|el-form-item__content|next-form-item-control|mtd-form-item-content)/.test(cls) && !container.querySelector("label, [class*='label']");
+      const isControlSlotOnly = /(?:form-item__control|form-control-wrap|ant-form-item-control|atsx-form-item-control|ud__form-item-control|arco-form-item-wrapper|semi-form-field-main|t-form__controls|el-form-item__content|next-form-item-control|mtd-form-item-content)/.test(cls) && !container.querySelector("label, [class*='label']");
       if (!isControlSlotOnly && (/form-item|formily-item(?![-\w])|form-group|field|form-row|input-group|form-cell|el-form|next-form-item|mtd-form-item/.test(cls) || container.hasAttribute?.("data-automation-id") && /formField/i.test(container.getAttribute("data-automation-id") || "") || portal?.wrapper.test(cls))) {
         // A label wrapping its own checkbox ("至今") belongs to that checkbox.
         const explicit = Array.from(container.querySelectorAll(portal?.label || "label, .ant-form-item-label, .atsx-form-item-label, .el-form-item__label, .semi-form-field-label, .arco-form-item-label-col, .next-form-item-label, .mtd-form-item-label, [data-automation-id*='formLabel'], [class*='label']"))
           .find((node) => !node.contains(el) && !node.querySelector("input, select, textarea") && !isOptionText(node) && !ownWidget?.contains(node) && !isValidationOrCounter(node, container));
         if (explicit) {
           // 「毕业时间*?」: the 「?」 is a help icon after the required mark, not a question.
-          const text = clean(explicit.textContent).replace(/([*＊])\s*[?？]$/, "$1");
+          let text = clean(explicit.textContent).replace(/([*＊])\s*[?？]$/, "$1");
+          if (/[.…⋯]{1,3}[*＊]?$/.test(text)) {
+            const titled = explicit.matches("[title], [data-title], [aria-label]") ? explicit : explicit.querySelector("[title], [data-title], [aria-label]");
+            const fullAttr = clean(titled?.getAttribute("title") || titled?.getAttribute("aria-label") || titled?.getAttribute("data-title") || "");
+            if (fullAttr && fullAttr.length < 90 && !NON_LABEL_TOKEN.test(fullAttr)) text = fullAttr;
+          }
           if (text && text.length < 90 && !NON_LABEL_TOKEN.test(text)) return text;
         }
         const candidates = container.querySelectorAll("label, span, div, p");
@@ -172,7 +177,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
           // area-code) must not lend that text as its own.
           if (node.closest?.("button, [role='button'], .phoenix-button")) continue;
           const text = node.querySelector(".phoenix-select, .phoenix-button") ? labelText(node) : clean(node.textContent);
-          if (text && text.length < 60 && !NON_LABEL_TOKEN.test(text) && /[\p{L}\p{N}]/u.test(text)) return text;
+          if (text && text.length < 60 && !NON_LABEL_TOKEN.test(text) && !/^[.…⋯]+[*＊]?$/.test(text) && /[\p{L}\p{N}]/u.test(text)) return text;
         }
       }
       container = parentOf(container);
@@ -186,7 +191,32 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   // 2) Horizontal matrix table (教育/工作/家庭成员横表): the label is in the column's <th> / header <tr> at the same visual column index.
   function labelFromTable(el) {
     const cell = el.closest("td, th");
-    if (!cell) return "";
+    if (!cell) {
+      // ARIA grid/table fallback: match [role='gridcell']/[role='cell'] to its [role='columnheader'].
+      const ariaCell = el.closest("[role='gridcell'], [role='cell']");
+      const ariaRow = ariaCell?.closest("[role='row']");
+      const ariaTable = ariaRow?.closest("[role='table'], [role='grid']");
+      if (ariaCell && ariaRow && ariaTable) {
+        let prevCell = ariaCell.previousElementSibling;
+        while (prevCell) {
+          if (prevCell.querySelector?.("input:not([type='hidden']), select, textarea, [role='combobox']")) break;
+          const txt = clean(prevCell.textContent);
+          if (txt && txt.length < 40 && !NON_LABEL_TOKEN.test(txt)) return txt;
+          prevCell = prevCell.previousElementSibling;
+        }
+        const cells = Array.from(ariaRow.querySelectorAll(":scope > [role='gridcell'], :scope > [role='cell']"));
+        const colIdx = cells.indexOf(ariaCell);
+        if (colIdx >= 0) {
+          const headers = Array.from(ariaTable.querySelectorAll("[role='columnheader']"));
+          const header = headers[colIdx];
+          if (header && !header.querySelector?.("input:not([type='hidden']), select, textarea")) {
+            const hText = clean(header.textContent);
+            if (hText && hText.length < 40 && !NON_LABEL_TOKEN.test(hText)) return hText;
+          }
+        }
+      }
+      return "";
+    }
     let prev = cell.previousElementSibling;
     while (prev) {
       if (prev.querySelector && prev.querySelector("input:not([type='hidden']), select, textarea, [role='combobox']")) break;
@@ -263,6 +293,105 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     return "";
   }
 
+  // Strict allow-list semantic inference from data-testid / data-automation-id / data-field / name
+  // ONLY when visual labels are absent or truncated ("…"), strictly scoped to the control or its
+  // single-control wrapper so sibling fields never cross-contaminate.
+  const ATTR_LABEL_HINTS = [
+    [/linkedin/i, "LinkedIn"],
+    [/github/i, "GitHub"],
+    [/portfolio|personal[_-]?website|homepage/i, "个人主页"],
+    [/school|university|college|institution/i, "学校名称"],
+    [/major|field[_-]?of[_-]?study|discipline/i, "专业名称"],
+    [/degree|education[_-]?level/i, "学历"],
+    [/\bgpa\b|grade[_-]?point/i, "GPA"],
+    [/company|employer|organi[sz]ation/i, "公司名称"],
+    [/job[_-]?title|position|role[_-]?title/i, "职位名称"],
+    [/department|faculty/i, "部门"],
+    [/project[_-]?(?:name|title)/i, "项目名称"],
+    [/paper[_-]?(?:name|title)|publication[_-]?title/i, "论文名称"],
+    [/journal|conference|venue|publisher/i, "所属期刊"],
+    [/author[_-]?(?:order|rank)/i, "作者顺序"],
+    [/certificat(?:e|ion)[_-]?(?:name|title)/i, "证书名称"],
+    [/issuing[_-]?org|issuer|authority/i, "颁发机构"],
+    [/start[_-]?date|from[_-]?date/i, "开始时间"],
+    [/end[_-]?date|to[_-]?date|graduation[_-]?date/i, "结束时间"],
+    [/email/i, "邮箱"],
+    [/phone|mobile|tel(?:ephone)?/i, "手机号"],
+    [/full[_-]?name|legal[_-]?name|candidate[_-]?name/i, "姓名"],
+    [/gender|sex/i, "性别"],
+    [/birth[_-]?date|date[_-]?of[_-]?birth|\bdob\b/i, "出生日期"],
+    [/current[_-]?city|location|city/i, "所在城市"],
+    [/expected[_-]?salary|desired[_-]?salary/i, "期望薪资"],
+    [/current[_-]?salary/i, "目前薪资"],
+    [/self[_-]?(?:intro|eval|summary)|about[_-]?me/i, "自我评价"],
+  ];
+  const CONTROL_COUNT_SEL = "input:not([type='hidden']):not(.atsx-date-picker-period-hidden-input), select, textarea, [contenteditable='true'], [role='combobox'], [role='radiogroup']";
+  function inferLabelFromContext(el) {
+    const resolveAriaBy = (node) => {
+      const ids = node?.getAttribute?.("aria-labelledby");
+      if (!ids) return "";
+      const text = clean(ids.split(/\s+/).map((id) => rootOf(el).getElementById?.(id) || document.getElementById(id)).filter((ref) => ref && ref !== el && !ref.contains(el) && !isOptionText(ref)).map(labelText).filter(Boolean).join(" "));
+      return text && text.length < 80 && !NON_LABEL_TOKEN.test(text) && !/^[.…⋯]+[*＊]?$/.test(text) ? text : "";
+    };
+    const isSingleControlWrap = (node) => {
+      if (!node || node === document.body) return false;
+      const controls = Array.from(node.querySelectorAll(CONTROL_COUNT_SEL)).filter((c) => !c.closest?.(".resumeEditForm-hiddenField"));
+      return controls.length > 0 && controls.length <= 2;
+    };
+    // 1. Check aria-labelledby / non-generic aria-label / title on immediate single-control ancestors.
+    let cur = parentOf(el);
+    for (let d = 0; cur && cur !== document.body && d < 4; d++, cur = parentOf(cur)) {
+      if (!isSingleControlWrap(cur)) break;
+      const fromBy = resolveAriaBy(cur);
+      if (fromBy) return fromBy;
+      const aria = clean(cur.getAttribute?.("aria-label"));
+      if (aria && aria.length < 60 && !GENERIC_ARIA_LABEL.test(aria) && !NON_LABEL_TOKEN.test(aria) && !/^[.…⋯]+[*＊]?$/.test(aria)) return aria;
+    }
+    // 2. Check unambiguous semantic attributes (data-testid / data-automation-id / data-field / name) on el or single-control parent.
+    const attrTokens = [];
+    const pushAttrs = (node) => {
+      if (!node?.getAttribute) return;
+      for (const attr of ["data-testid", "data-automation-id", "data-field", "data-field-key", "data-name", "name"]) {
+        const val = clean(node.getAttribute(attr));
+        if (val && !/^(?:id|input|field|value|text|select|formControlChangeFlag)$/i.test(val)) attrTokens.push(val);
+      }
+    };
+    pushAttrs(el);
+    cur = parentOf(el);
+    for (let d = 0; cur && cur !== document.body && d < 3; d++, cur = parentOf(cur)) {
+      if (!isSingleControlWrap(cur)) break;
+      pushAttrs(cur);
+    }
+    const tokenStr = attrTokens.join(" ");
+    if (tokenStr) {
+      for (const [re, mapped] of ATTR_LABEL_HINTS) {
+        if (re.test(tokenStr)) return mapped;
+      }
+    }
+    // 3. Concrete placeholder carrying explicit field noun (e.g. "请选择语言" / "请输入内推码").
+    const ph = clean(el.getAttribute("placeholder") || el.getAttribute("data-placeholder") || el.querySelector?.("input")?.getAttribute("placeholder") || "");
+    if (ph && !/^(?:请|点击)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|enter|search|yyyy|mm|dd|请输入内容|请填写内容|请简要描述|简要描述相关内容)$/i.test(ph)) {
+      // keep explicit placeholder handling below for concrete "请选择X" / "请输入X"
+    }
+    const concretePh = /^(?:请|点击)?(?:选择|选取|输入|填写)(.+)$/.exec(ph)?.[1]?.replace(/[（(][^）)]*[）)]/g, "").trim() || "";
+    if (concretePh && concretePh.length >= 2 && concretePh.length <= 16 && !/^(?:内容|信息|选项|此处|这里|日期|时间)$/.test(concretePh) && !NON_LABEL_TOKEN.test(concretePh) && !SEARCH_BOX_SCAN.test(ph)) {
+      return concretePh;
+    }
+    // 4. Lone control (e.g. single textarea or input) directly under a titled container (e.g. 自我评价 / 论文发表).
+    cur = parentOf(el);
+    for (let d = 0; cur && cur !== document.body && d < 4; d++, cur = parentOf(cur)) {
+      const controls = Array.from(cur.querySelectorAll(CONTROL_COUNT_SEL)).filter((c) => !c.closest?.(".resumeEditForm-hiddenField"));
+      if (controls.length !== 1) break;
+      const heading = cur.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > legend, :scope > [class*='title'], :scope > [class*='Title'], :scope > [class*='label'], :scope > [class*='Label']");
+      if (heading && !heading.contains(el) && !heading.querySelector("input, select, textarea")) {
+        const hText = labelText(heading);
+        if (hText && hText.length >= 2 && hText.length <= 40 && !NON_LABEL_TOKEN.test(hText) && !VALIDATION_TEXT.test(hText) && !NAV_HEADING_NOISE.test(hText)) return hText;
+      }
+    }
+    return "";
+  }
+  const SEARCH_BOX_SCAN = /搜索|查询|关键词|关键字|search|keyword/i;
+
   function labelFor(el) {
     // React Aria / HeroUI date pickers show 年/月/日 segments; the only real
     // <input type=date> is an unlabeled twin hidden beside them (for browser
@@ -291,25 +420,28 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     // 飞书招聘 tags every box (or its form item) with its field's name; it wins over a
     // caption that is only 「…」 (a long one cut short, as 网申样本 store them).
     const fieldName = clean(el.getAttribute("data-form-field-i18n-name") || el.closest("[data-form-field-i18n-name]")?.getAttribute("data-form-field-i18n-name"));
-    if (fromFormItem && !(fieldName && /^[.…⋯]+[*＊]?$/.test(fromFormItem))) return fromFormItem;
+    const isEllipsis = (s) => /^[.…⋯]+[*＊]?$/.test(s || "");
+    if (fromFormItem && !isEllipsis(fromFormItem)) return fromFormItem;
     if (fieldName) return fieldName;
     const fromTable = labelFromTable(el);
-    if (fromTable) return fromTable;
+    if (fromTable && !isEllipsis(fromTable)) return fromTable;
     const fromRow = labelFromSiblingRow(el);
     // "基本信息" above a box whose placeholder says 姓名: the placeholder is the label.
     const placeholder = clean(el.getAttribute("placeholder") || el.getAttribute("data-placeholder"));
-    if (fromRow && !(SECTION_HEADING.test(fromRow) && placeholder && !/^请(?:输入|选择|填写)?$/.test(placeholder))) return fromRow;
+    if (fromRow && !isEllipsis(fromRow) && !(SECTION_HEADING.test(fromRow) && placeholder && !/^请(?:输入|选择|填写)?$/.test(placeholder))) return fromRow;
     let node = el.previousElementSibling;
     let hops = 0;
     while (node && hops < 3) {
       // Another control's text (a 年 dropdown before a 月 one) is not this label.
       if (node.matches("input, select, textarea, button") || node.querySelector("input, select, textarea")) break;
       const text = clean(node.textContent);
-      if (text && !NON_LABEL_TOKEN.test(text) && !VALIDATION_TEXT.test(text)) return text.slice(0, 60);
+      if (text && !NON_LABEL_TOKEN.test(text) && !VALIDATION_TEXT.test(text) && !isEllipsis(text)) return text.slice(0, 60);
       node = node.previousElementSibling;
       hops++;
     }
-    return "";
+    const inferred = inferLabelFromContext(el);
+    if (inferred) return inferred;
+    return fromFormItem && !isEllipsis(fromFormItem) ? fromFormItem : "";
   }
 
   // Text right after a control in its own cell or form item — where older
@@ -332,14 +464,22 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   // their own inputs are skipped so row two never inherits row one's heading.
   // 家庭成员 / 紧急联系人 headings matter as much: those fields are about
   // someone else and must never receive the applicant's own details.
-  const SECTION_HEADING = /基本信息|个人信息|联系方式|求职意向|开放题|问答|补充信息|其他信息|其它信息|附加信息|自我评价|教育|学习经历|本科|硕士|研究生|博士|大专|专科|实习|工作经历|工作经验|专业经验|实践经历|社会实践|过往经历|从业经历|职业经历|项目|获奖|荣誉|奖项|奖励|校园活动|校园经历|校内经历|在校经历|任职经历|组织经历|校内任职|校内实践|在校实践|学生会|社团经历|社团活动|学生工作|学生干部|语言能力|外语能力|专业技能|技能特长|资格证书|证书情况|获得证书|职业证书|技能证书|培训经历|论文|专著|出版物|学术成果|专利|作品集|作品展示|家庭成员|家庭情况|家庭信息|家庭关系|家庭主要成员|主要家庭成员|紧急联系人|联系人信息|推荐人|证明人|社会关系|亲属|第\s*[一二三四五六七八九十\d]+\s*段|(?<![\u4e00-\u9fa5/／])(?:证书|技能)(?![\u4e00-\u9fa5])|personal information|contact information|questions|education|academic|internship|employment|work experience|project|award|honou?r|emergency contact|family members?|family information|referees?|references/i;
+  const SECTION_HEADING = /基本信息|个人信息|联系方式|求职意向|开放题|问答|补充信息|其他信息|其它信息|附加信息|自我评价|教育|高等教育|学习经历|本科|硕士|研究生|博士|大专|专科|实习|校外实习|工作经历|工作经验|专业经验|实践经历|社会实践|过往经历|从业经历|职业经历|项目|课题|获奖|荣誉|奖项|奖励|校园活动|校园经历|校内经历|在校经历|任职经历|组织经历|校内任职|校内实践|在校实践|学生会|社团经历|社团活动|学生工作|学生干部|语言能力|外语能力|专业技能|技能特长|资格证书|证书情况|获得证书|职业证书|技能证书|职业资格|培训经历|论文|专著|著作|出版物|学术成果|科研成果|发明成果|专利|作品集|作品展示|家庭成员|家庭情况|家庭信息|家庭关系|家庭主要成员|主要家庭成员|紧急联系人|联系人信息|推荐人|证明人|社会关系|亲属|第\s*[一二三四五六七八九十\d]+\s*段|(?<![\u4e00-\u9fa5/／])(?:证书|技能)(?![\u4e00-\u9fa5])|personal information|contact information|questions|education|academic|internship|employment|work experience|project|award|honou?r|publications?|papers?|patents?|certifications?|certificates?|licenses?|emergency contact|family members?|family information|referees?|references/i;
+  // Site navigation bars ("公司简介荣誉资质企业文化…") are not section headings.
+  const NAV_HEADING_NOISE = /公司简介|企业文化|招贤纳士|联系我们|关于我们|合作伙伴|研发实力|隐私政策|用户协议/;
   // A header row holding the title, a one-line description and an 「添加」
   // link reads too long as a whole; its title element is the heading.
   // "项目职务" / "单位名称" beside its box is the box's caption, not a module title.
   const CAPTION_LIKE = /(?:名称|职务|职位|角色|时间|日期|描述|内容|地点|类别|级别|排名|单位|方向|类型|专业|电话|邮箱|链接|网址)[*＊?？：:\s]*$|^是否|[?？]/;
   // …except module titles that end like a caption (上海微电子's 「在校职务」).
-  const CAPTION_TITLE = /^(?:在校职务|校内职务|学生职务)$/;
-  const isHeadingText = (text) => text && text.length <= 30 && ((SECTION_HEADING.test(text) && !CAPTION_LIKE.test(text)) || CAPTION_TITLE.test(text));
+  const CAPTION_TITLE = /^(?:在校职务|校内职务|学生职务|毕业论文\/设计\/作品|毕业论文|课题项目经验|在校实践)$/;
+  const GUIDANCE_HEADING = /请填写|填写.{0,12}(?:经历|信息|情况|内容)|若有|如有|必填信息集|何时在何刊物|添加新的|按时间|从最高学历/;
+  const isHeadingText = (text) => {
+    if (!text || NAV_HEADING_NOISE.test(text)) return false;
+    if (CAPTION_TITLE.test(text)) return true;
+    const maxLen = GUIDANCE_HEADING.test(text) ? 64 : 32;
+    return text.length <= maxLen && SECTION_HEADING.test(text) && !CAPTION_LIKE.test(text);
+  };
   // 海康威视's title carries a 「必填」 badge and a long tip inside itself
   // ("教育经历 必填 从最高学历开始…"); its own text nodes are the title.
   const directText = (el) => clean(Array.from(el.childNodes).filter((child) => child.nodeType === 3).map((child) => child.textContent).join(" "));
@@ -699,6 +839,9 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
 
   elements.forEach((el) => {
     if (el.type === "password" || !controlVisible(el) || el.closest(SITE_CHROME)) return;
+    // Skip Feishu ATSX hidden state/proxy inputs that are never user-editable fields.
+    if (el.classList?.contains("atsx-date-picker-period-hidden-input") || el.closest?.(".resumeEditForm-hiddenField")) return;
+    if (/^(?:id|formControlChangeFlag)$/.test(el.id || "") && !el.name && !el.getAttribute("placeholder") && !el.getAttribute("aria-label")) return;
     // The site's own job search, in a header not marked as one: not a question on the form.
     if (/(?:职位|岗位).{0,3}关键[字词]|关键[字词].{0,3}(?:职位|岗位)|搜索.{0,3}(?:职位|岗位)|(?:职位|岗位).{0,3}搜索/.test(el.getAttribute("placeholder") || "")) return;
     const hasValue = !!(el.value && String(el.value).trim());
@@ -757,8 +900,8 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
       else if (/day|dd|日期?/.test(token)) entry.datePart = "day";
       if (entry.datePart) {
         entry.spinbutton = true;
-        // Parent group holds the real date question label (e.g. "Date of Birth" / "Start Date"), not "Month".
-        if (!entry.label || /^(?:year|month|day|yyyy|mm|dd|年|月|日)$/i.test(entry.label)) {
+        // Parent group holds the real date question label (e.g. "Date of Birth" / "Start Date" / "自*"), not "Month" / "月份".
+        if (!entry.label || /^(?:year|month|day|yyyy|mm|dd|年|月|日|年份|月份|日期)$/i.test(entry.label)) {
           const parentLbl = labelFromFormItem(el.parentElement || el) || labelFromTable(el);
           if (parentLbl) entry.label = parentLbl;
         }
@@ -793,17 +936,28 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   const groupFor = (field) => {
     const section = field.section || "";
     const text = section || field.label || "";
-    return /校园经历|校内经历|在校经历|学生工作|学生干部|学生职务|社团|校内(?:任职|职务|实践)|在校(?:任职|职务|实践)|任职经历|组织经历|学生会|校园活动/.test(text) ? "campus" : /获奖|荣誉|奖项|奖励|award|honou?r/i.test(text) ? "award" : /(?<!语言|外语)技能(?!证书)|专业特长|(?:^|\W)skills?(?:\W|$)/i.test(text) && !/语言|外语|language/i.test(text) ? "skill" : /项目|project/i.test(text) ? "project" : /实习|工作经历|工作经验|实践经历|过往经历|从业经历|职业经历|工作履历|职业履历|任职履历|internship|employment|work experience/i.test(text) ? "experience" : /教育|学习经历|本科|硕士|博士|大专|学校|专业|学历|学位|院系|绩点|gpa|入学|毕业|education|academic/i.test(text) ? "education" : /语言(?:能力|成绩|水平|证书|技能|考试)|外语(?:能力|水平|成绩|证书|技能|考试)|英语(?:能力|水平|成绩|考试)(?:情况)?$|^(?:外语|语言)$|language(?:s|\s*skills?|\s*proficiency|\s*tests?)?$/i.test(text) ? "language" : null;
+    if (/校园经历|校内经历|在校经历|学生工作|学生干部|学生职务|社团|校内(?:任职|职务|实践)|在校(?:任职|职务|实践)|任职经历|组织经历|学生会|校园活动/.test(text)) return "campus";
+    if (/论文|专著|专利|学术成果|科研成果|发表成果|出版物|著作|论文发表|发明成果|publications?|papers?|patents?/i.test(section)) return "paper";
+    if ((/技能证书|资格证书|职业资格|职业证书|资质证书|获得证书|证书情况|专业证书|^(?:证书|资格|资质)(?:信息|情况|经历|列表|添加)?$|certifications?|certificates?|licenses?/i.test(section) || (!section && /资格证书|技能证书|证书名称|发证机构|证书编号|certificat/i.test(field.label || ""))) && !/语言|外语|英语|language/i.test(text)) return "certification";
+    if (/获奖|荣誉|奖项|奖励|award|honou?r/i.test(text)) return "award";
+    if (/(?<!语言|外语)技能(?!证书)|专业特长|(?:^|\W)skills?(?:\W|$)/i.test(text) && !/语言|外语|language/i.test(text)) return "skill";
+    if (/项目|课题|project/i.test(text) && !/教育背景|教育经历/.test(section)) return "project";
+    if (/实习|校外实习|工作经历|工作经验|专业经验|实践经历|过往经历|从业经历|职业经历|工作履历|职业履历|任职履历|internship|employment|work experience/i.test(text)) return "experience";
+    if (/教育|高等教育|学习经历|本科|硕士|研究生|博士|大专|学校|专业|学历|学位|院系|绩点|gpa|入学|毕业|education|academic/i.test(text)) return "education";
+    if (/语言(?:能力|成绩|水平|证书|技能|考试)|外语(?:能力|水平|成绩|证书|技能|考试)|英语(?:能力|水平|成绩|考试)(?:情况)?$|^(?:外语|语言)$|language(?:s|\s*skills?|\s*proficiency|\s*tests?)?$/i.test(text)) return "language";
+    return null;
   };
   const isAnchor = (field, group) => {
     const text = field.label || field.placeholder || "";
     return group === "project" ? /^(?:项目)?(?:名称|名)|project[ _-]*(?:name|title)|^name$/i.test(text)
       : group === "experience" ? /公司|单位|企业|机构|company|employer/i.test(text) && !/描述|介绍|职责|行业|性质|规模|类型|地址|城市|电话|部门/.test(text)
-      : group === "award" ? /(?:奖项|获奖|荣誉|奖励|竞赛)名称|^(?:名称|奖项|荣誉|奖励|name)$|^(?:获奖项目?|所获奖项|获得奖项)$|award[ _-]*(?:name|title)/i.test(text)
+      : group === "award" ? /(?:奖项|获奖|荣誉|奖励)名称|^(?:名称|奖项|荣誉|奖励|name)$|^(?:获奖项目?|所获奖项|获得奖项)$|award[ _-]*(?:name|title)/i.test(text)
       : group === "campus" ? (/组织|社团|团体|协会|学生会|^(?:名称|单位)$/.test(text) || /^实践(?:名称|项目|单位)$/.test(text)) && !/职务|级别|层级|描述/.test(text)
       : group === "skill" ? /技能(?:名称|名)|^技能$|^名称$|skill/i.test(text) && !/程度|类别|类型|等级|水平|描述|level|category/i.test(text)
       : group === "language" ? /考试|证书|exam|test|certificat/i.test(text) && !/分数|成绩|时间|日期|score|date/i.test(text)
-      : /学校|院校|school|university/i.test(text) && !/城市|性质|排名/.test(text);
+      : group === "paper" ? /(?:论文|专利|专著|成果|出版物)(?:名称|题目|标题|名)|^(?:名称|题目|标题|name|title)$|(?:paper|publication|patent)[ _-]*(?:name|title)/i.test(text) && !/类型|级别|期刊|刊物|时间|日期|作者|简介|描述/i.test(text)
+      : group === "certification" ? /(?:资格|技能|职业)?证书(?:名称|名)|^(?:名称|证书|资质名称|资格名称|name)$|certificat[a-z]*[ _-]*(?:name|title)/i.test(text) && !/种类|类型|类别|机构|单位|时间|日期|编号|成绩|分数|等级|级别|描述|说明|其他|其它/i.test(text)
+      : /学校|院校|school|university|institution/i.test(text) && !/城市|性质|排名|其他|其它/.test(text);
   };
   const findGroupCandidate = (el, group, anchorFn) => {
     let candidate = null;
@@ -829,7 +983,10 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
       candidate = findGroupCandidate(el, group, (item) => /^(?:在校|校内|担任)?职务(?:名称)?$/.test(item.label || item.placeholder || ""));
     }
     if (!candidate && group === "award") {
-      candidate = findGroupCandidate(el, group, (item) => /^(?:获奖|奖项|荣誉)?描述$/.test(item.label || item.placeholder || ""));
+      candidate = findGroupCandidate(el, group, (item) => /^(?:获奖|奖项|荣誉)?描述$|^竞赛名称$/.test(item.label || item.placeholder || ""));
+    }
+    if (!candidate && group === "project") {
+      candidate = findGroupCandidate(el, group, (item) => /^(?:项目)?描述$/.test(item.label || item.placeholder || ""));
     }
     if (candidate) {
       let key = candidate.getAttribute("data-cp-block-key") || blockKeyCache.get(candidate);
@@ -974,7 +1131,7 @@ function profileSecrets(profile) {
   add(profile.phone, true);
   add(profile.email, true);
   for (const key of ["birthDate", "school", "hometown", "currentCity", "major", "english", "latestCompany", "latestRole"]) add(profile[key]);
-  for (const row of [...(profile.education || []), ...(profile.experiences || []), ...(profile.projects || []), ...(profile.awards || [])]) {
+  for (const row of [...(profile.education || []), ...(profile.experiences || []), ...(profile.projects || []), ...(profile.awards || []), ...(profile.papers || []), ...(profile.certifications || [])]) {
     for (const value of Object.values(row || {})) add(value);
   }
   for (const memory of profile.fieldMemories || []) add(memory.answer);
@@ -3940,6 +4097,66 @@ function majorCategoryAlternatives(major) {
   return out;
 }
 
+// 教育部一级学科映射（央国企 / 研究所高频「教育部一级学科」「一级学科」「学科门类」「专业大类」下拉）。
+const FIRST_LEVEL_DISCIPLINES = [
+  [/软件工程|software\s*eng/i, "软件工程"],
+  [/网络空间安全|信息安全|cyber\s*security/i, "网络空间安全"],
+  [/计算机|人工智能|智能科学|数据科学|大数据|物联网|数字媒体技术|computer\s*science|artificial\s*intel|data\s*science/i, "计算机科学与技术"],
+  [/测控|仪器|光电信息|光电|optical|instrument/i, "仪器科学与技术"],
+  [/自动化|机器人|控制工程|控制科学|导航|制导|automation|robotics|control/i, "控制科学与工程"],
+  [/机械|车辆工程|机电|智能制造|mechanical|automotive|mechatron/i, "机械工程"],
+  [/通信工程|信息工程|电子信息|信号|telecommunication|communication|signal/i, "信息与通信工程"],
+  [/微电子|集成电路|半导体|电子科学|microelectronic|integrated\s*circuit|semiconductor/i, "电子科学与技术"],
+  [/电气|电力|高电压|电机|electrical|power\s*system/i, "电气工程"],
+  [/能源|动力|热能|制冷|核工程|energy|thermal|nuclear/i, "动力工程及工程热物理"],
+  [/材料|高分子|冶金|materials|polymer/i, "材料科学与工程"],
+  [/化学工程|化工|制药|chemical\s*eng/i, "化学工程与技术"],
+  [/力学|工程力学|mechanics/i, "力学"],
+  [/土木|桥梁|隧道|结构工程|civil\s*eng/i, "土木工程"],
+  [/建筑|城乡规划|architecture/i, "建筑学"],
+  [/环境工程|环境科学|environmental/i, "环境科学与工程"],
+  [/生物医学工程|biomedical\s*eng/i, "生物医学工程"],
+  [/统计学|应用统计|数理统计|statistics/i, "统计学"],
+  [/数学|应用数学|信息与计算科学|math/i, "数学"],
+  [/物理|应用物理|physics/i, "物理学"],
+  [/化学|应用化学|chemistry/i, "化学"],
+  [/生物|生命科学|biology/i, "生物学"],
+  [/金融|经济学|国际经济|贸易|财政|保险|finance|economics/i, "应用经济学"],
+  [/工商管理|市场营销|会计|财务管理|人力资源|business|accounting|marketing/i, "工商管理"],
+  [/管理科学|信息管理|工业工程|供应链|物流|management\s*science|industrial\s*eng/i, "管理科学与工程"],
+  [/法学|法律|知识产权|law|legal/i, "法学"],
+  [/新闻|传播|广告|journalism|communication/i, "新闻传播学"],
+  [/汉语言|中文|中国语言|chinese\s*literature/i, "中国语言文学"],
+  [/外语|英语|翻译|日语|foreign\s*language|english|translation/i, "外国语言文学"],
+  [/临床医学|医学|medicine/i, "临床医学"],
+  [/药学|pharmacy/i, "药学"],
+  [/设计|视觉传达|工业设计|交互设计|design/i, "设计学"],
+];
+
+function deriveFirstLevelDiscipline(field, major) {
+  const m = String(major || "").trim();
+  if (!m) return null;
+  const hay = fieldHaystack(field || {});
+  const firstLevel = FIRST_LEVEL_DISCIPLINES.find(([re]) => re.test(m))?.[1] || null;
+  const cats = majorCategoryAlternatives(m);
+  const discipline = disciplineOfMajor(m);
+  const candidates = /学科门类/.test(hay) && !/一级学科/.test(hay)
+    ? [discipline, firstLevel, ...cats].filter(Boolean)
+    : /专业大类|专业门类/.test(hay) && !/一级学科/.test(hay)
+      ? [...cats, firstLevel, discipline].filter(Boolean)
+      : [firstLevel, ...cats, discipline].filter(Boolean);
+  const unique = [...new Set(candidates)];
+  if (!unique.length) return null;
+  if (field?.options?.length) {
+    for (const c of unique) {
+      const hit = matchFieldOption(field, c);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  return unique[0];
+}
+
 const SEMANTIC_SYNONYM_GROUPS = [
   ["中共党员", "中国共产党党员", "正式党员", "党员", "CPC Member"],
   ["中共预备党员", "预备党员"],
@@ -4016,20 +4233,21 @@ function isAutoParseAtsUrl(rawUrl) {
 }
 
 const BASIC_FIELD_RULES = [
-  { keys: ["姓名", "真实姓名", "name"], not: /拼音|英文|外文|曾用名|别名|昵称|用户名|账号|登录|签名|pinyin|english|romani[sz]|alias|nick|preferred|user ?name|login|account|school|university|college|company|employer|organi[sz]ation|project|award|course|program|position|job|file/i, get: (p) => p.name },
-  { keys: ["手机", "电话", "联系电话", "联系方式", "phone", "mobile", "tel", "telephone", "cell"], not: /固定电话|座机|固话|家庭电话|办公电话|单位电话|传真|区号|分机|国家|地区代码|类型|landline|home phone|work phone|office phone|fax|area code|country|dialing|extension|device|type/i, get: (p) => p.phone, phone: true },
-  { keys: ["邮箱", "电子邮件", "邮件地址", "email", "e-mail"], not: /mailing|postal|邮编|邮政/i, get: (p) => p.email },
+  { keys: ["姓名", "真实姓名", "full name", "legal name", "name"], not: /拼音|英文|外文|曾用名|别名|昵称|用户名|账号|登录|签名|pinyin|english|romani[sz]|alias|nick|preferred|user ?name|login|account|school|university|college|company|employer|organi[sz]ation|project|award|course|program|position|job|file|paper|patent|certificate|certification|journal/i, get: (p) => p.name },
+  { keys: ["手机", "电话", "联系电话", "联系方式", "phone number", "mobile phone", "mobile number", "phone", "mobile", "tel", "telephone", "cell"], not: /固定电话|座机|固话|家庭电话|办公电话|单位电话|传真|区号|分机|国家|地区代码|类型|landline|home phone|work phone|office phone|fax|area code|country|dialing|extension|device|type/i, get: (p) => p.phone, phone: true },
+  { keys: ["邮箱", "电子邮件", "邮件地址", "email address", "email", "e-mail"], not: /mailing|postal|邮编|邮政/i, get: (p) => p.email },
   // A free 英文名 box (Eason / Yihong Chen) — not a first / last name split, which stays manual.
   { keys: ["英文名", "英文姓名", "英文名字", "english name"], not: /拼音|姓氏|first|last|given|family|surname/i, get: (p) => p.englishName, learn: "englishName" },
   { keys: ["性别", "gender", "sex"], get: (p) => p.gender },
   // exactDay: a birthday is never padded to the 1st the way 入学时间 is.
   // 年龄 is the birth date, counted to today (飞书招聘 asks for it as a required number).
   { keys: ["年龄", "周岁"], not: /出生|生日|是否|要求|范围|以上|以下|不超过|不低于|家庭|配偶|子女|父|母|紧急|推荐人|age range/i, get: (p) => ageFromBirthDate(p.birthDate) },
-  { keys: ["出生日期", "出生年月", "生日", "birth", "birthday", "birthdate"], not: /地点|出生地|place|city|country|province|省份|籍贯/i, get: (p) => p.birthDate, date: true, exactDay: true },
+  { keys: ["出生日期", "出生年月", "生日", "date of birth", "birth", "birthday", "birthdate"], not: /地点|出生地|place|city|country|province|省份|籍贯/i, get: (p) => p.birthDate, date: true, exactDay: true },
   // School/major/degree/GPA/dates are per education row — see
   // resolveRepeatField below. Only the page-wide "最高学历" stays flat.
   { keys: ["最高学历毕业院校", "最高学历毕业学校", "最高学历院校", "最高学历学校", "最高学历就读院校"], not: /地点|所在地|区域|地区|国家/, get: (p) => highestEducation(p)?.school },
   { keys: ["最高学历专业", "最高学历所学专业"], get: (p) => highestEducation(p)?.major },
+  { keys: ["教育部一级学科", "一级学科", "学科门类", "专业大类", "专业门类"], when: (field) => !/先选\S*?(?:后|再)/.test(field.placeholder || ""), get: (p, field) => deriveFirstLevelDiscipline(field, highestEducation(p)?.major || p.major), majorCategory: true },
   { keys: ["最高学历所在地", "最高学历所在区域", "最高学历所在地区", "最高学历院校地点", "最高学历学校地点", "最高学历国家", "最高学历所在国家"], get: (p) => schoolCountry(highestEducation(p)?.school) || (p.nationality || p.ethnicity || p.hometown ? "中国" : null) },
   { keys: ["最高学历", "最高学位", "全日制最高学历", "全日制最高学位", "highest degree", "highest education"], not: /形式|方式|类型|性质|学校|院校|专业|时间|日期|证书|编号|所在地|区域|地区|国家/, get: (p) => highestEducation(p)?.degree, degree: true },
   // `learn`: the 网申资料 field a hand-typed answer here fills while it is blank.
@@ -4052,11 +4270,11 @@ const BASIC_FIELD_RULES = [
   { keys: ["体重"], get: (p) => p.weight, learn: "weight" },
   { keys: ["色盲", "色弱", "辨色"], get: (p) => p.colorVision, learn: "colorVision" },
   { keys: ["独生子女"], get: (p) => p.onlyChild, learn: "onlyChild", yesNo: true },
-  { keys: ["是否有亲属在", "亲属在本公司", "亲友在公司", "亲友在本公司", "亲属在职", "回避关系"], get: (p) => p.relativeInCompany, learn: "relativeInCompany", yesNo: "options-only" },
+  { keys: ["是否有亲属在", "是否有亲友", "亲属在本公司", "亲友在公司", "亲友在本公司", "亲友受雇", "亲属在职", "回避关系"], not: /姓名|电话|联系方式|部门|职务|说明/, get: (p) => p.relativeInCompany, learn: "relativeInCompany", yesNo: "options-only" },
   { keys: ["宗教信仰"], get: (p) => p.religion, learn: "religion" },
   { keys: ["参加工作时间", "首次参加工作"], get: (p) => p.firstWorkDate, date: true, learn: "firstWorkDate" },
   { keys: ["计算机水平", "计算机等级", "计算机能力"], get: (p) => p.computerLevel, learn: "computerLevel" },
-  { keys: ["职业资格", "技能证书", "资格证书"], get: (p) => p.certificates, learn: "certificates" },
+  { keys: ["职业资格", "技能证书", "资格证书"], get: (p) => p.certificates || (Array.isArray(p.certifications) && p.certifications.length ? p.certifications.map((c) => c?.name).filter(Boolean).join("、") : null), learn: "certificates" },
   { keys: ["所在校区", "校区"], not: /是否|意向/, get: (p) => p.campusZone, learn: "campusZone" },
   { keys: ["挂科门数", "挂科数", "不及格门数"], get: (p) => p.failedCourses, learn: "failedCourses" },
   { keys: ["是否有挂科", "有无挂科", "是否挂过科", "有无不及格"], get: (p) => { const v = String(p.failedCourses ?? "").trim(); if (!v) return null; return /^(?:0|无|没有|否)$/i.test(v) ? "否" : "是"; }, yesNo: true },
@@ -4066,18 +4284,18 @@ const BASIC_FIELD_RULES = [
   // 「推荐方式：无 / 内推 / 大使推荐」: nobody referred the applicant unless they type a code themselves.
   { keys: ["推荐方式", "内推方式", "推荐渠道", "推荐类型"], when: (field) => (field.options || []).some((option) => NO_REFERRAL.test(String(option).trim())), get: () => "无", noReferral: true },
   { keys: ["qq", "qq号", "qq号码"], get: (p) => p.qq, learn: "qq" },
-  { keys: ["期望薪资", "期望月薪", "期望年薪", "期望薪酬", "期望待遇", "薪资要求", "薪资期望", "期望税前年薪", "税前期望年薪", "期望税前月薪", "期望税前薪资", "期望收入", "期望年收入", "期望月收入", "期望工资", "薪酬期望", "期望薪水", "期望年包", "期望总包", "期望薪酬待遇", "要求待遇", "待遇要求", "薪酬要求", "期望待遇（年）", "expected salary", "salary expectation"], get: (p) => p.expectedSalary, learn: "expectedSalary" },
-  { keys: ["到岗时间", "到岗日期", "可入职", "最早入职", "available from", "availability date", "earliest start"], get: (p) => p.availableFrom, date: true, learn: "availableFrom" },
+  { keys: ["期望薪资", "期望月薪", "期望年薪", "期望薪酬", "期望待遇", "薪资要求", "薪资期望", "期望税前年薪", "税前期望年薪", "期望税前月薪", "期望税前薪资", "期望收入", "期望年收入", "期望月收入", "期望工资", "薪酬期望", "期望薪水", "期望年包", "期望总包", "期望薪酬待遇", "要求待遇", "待遇要求", "薪酬要求", "期望待遇（年）", "expected salary", "desired salary", "target salary", "salary expectation", "compensation expectation"], get: (p) => p.expectedSalary, learn: "expectedSalary" },
+  { keys: ["到岗时间", "到岗日期", "可入职", "最早入职", "available from", "available start date", "earliest start date", "availability date", "earliest start"], get: (p) => p.availableFrom, date: true, learn: "availableFrom" },
   // 「可实习时间」 with a date placeholder (e.g. Moka 日期（年月日）) asks for a start date, not a duration.
   { keys: ["可实习时间", "最早实习时间", "可到岗时间"], when: (field) => !!(field.sdCalendar || field.antCalendar || field.type === "date" || /日期|年月日|yyyy/i.test(field.placeholder || "")), get: (p) => p.availableFrom, date: true, learn: "availableFrom" },
   { keys: ["实习时长", "实习周期", "可实习时长", "可实习时间", "每周实习", "每周可实习", "实习天数", "internship duration"], when: (field) => !(field.sdCalendar || field.antCalendar || field.type === "date" || /日期|年月日|yyyy/i.test(field.placeholder || "")), get: (p) => p.internshipDuration, learn: "internshipDuration" },
-  { keys: ["通讯地址", "通信地址", "联系地址", "家庭住址", "家庭地址", "现住址", "居住地址", "详细地址", "邮寄地址", "mailing address", "home address", "street address", "address line"], not: /e-?mail|邮箱|户口|户籍|原籍/i, get: (p) => p.address, learn: "address" },
+  { keys: ["通讯地址", "通信地址", "联系地址", "家庭住址", "家庭地址", "现住址", "居住地址", "详细地址", "邮寄地址", "mailing address", "home address", "residential address", "street address", "address line 1", "address line"], not: /e-?mail|邮箱|户口|户籍|原籍/i, get: (p) => p.address, learn: "address" },
   // Preferred cities first: a bare English "City" (address blocks) is where
   // the applicant lives, not where they'd like to work.
   { keys: ["意向城市", "期望城市", "工作城市", "意向工作地", "期望工作地", "工作地点", "意向地点", "期望地点", "工作地区", "preferred city", "preferred location", "desired location", "work location"], not: /是否|可否|能否|接受|现工作|当前工作|目前工作/, get: (p) => p.preferredCities, cities: true },
   // English portals (Microsoft, Workday …): country of residence, before the bare "city" rule.
   { keys: ["country/region", "country / region", "country or region", "country of residence", "country", "所在国家", "居住国家", "国家/地区", "国家或地区"], not: /code|区号|代码|phone|dial|birth|出生|citizenship|nationality|国籍|issu|签发|city|城市|state of|学校|院校|school|university|college/i, get: (p) => p.country || countryFromCity(p.currentCity), learn: "country", english: false, englishName: true },
-  { keys: ["现工作城市", "当前工作城市", "目前工作城市", "现居", "现住", "所在城市", "所在省份", "常住", "居住城市", "所在地", "居住地", "现所在地", "目前所在地", "current city", "current location", "city"], not: /工作所在地|公司所在地|单位所在地|学校所在地|学校所在省|院校所在省|户籍所在地|户口所在地|生源所在地|家庭所在地|学历所在地|学历所在区域|学历所在地区/, get: (p) => p.currentCity, learn: "currentCity", englishName: true },
+  { keys: ["现工作城市", "当前工作城市", "目前工作城市", "现居", "现住", "所在城市", "所在省份", "常住", "居住城市", "所在地", "居住地", "现所在地", "目前所在地", "current city", "current location", "city/town", "town/city", "city"], not: /工作所在地|公司所在地|单位所在地|学校所在地|学校所在省|院校所在省|户籍所在地|户口所在地|生源所在地|家庭所在地|学历所在地|学历所在区域|学历所在地区/, get: (p) => p.currentCity, learn: "currentCity", englishName: true },
   // 资料方案 fields: the direction-specific target role and self-assessment.
   // No `learn` here: which city and which job is usually picked per company.
   { keys: ["期望岗位", "期望职位", "意向岗位", "意向职位", "求职意向"], get: (p) => p.targetRole },
@@ -4104,7 +4322,7 @@ const BASIC_FIELD_RULES = [
   // Moka's 工作经验 is a dropdown (在校生 / 应届毕业生 / 1 年…), not a place for the experience itself.
   { keys: ["工作经验"], when: (field) => isWorkYearsChoice(field), get: (p) => p.workYears || (studyingNow(p) ? "应届生" : null), workYears: true, learn: "workYears" },
   { keys: ["目前状态", "在职状态", "求职状态", "当前状态", "人员状态", "就业状态", "current status", "employment status"], not: /婚姻|健康|政治|户口|户籍|投递|简历/, get: (p) => p.employmentStatus, learn: "employmentStatus" },
-  { keys: ["目前薪资", "当前薪资", "目前月薪", "当前月薪", "目前年薪", "当前年薪", "税前薪资", "上家薪资", "原薪资", "现薪资", "current salary"], get: (p) => p.currentSalary, learn: "currentSalary" },
+  { keys: ["目前薪资", "当前薪资", "目前月薪", "当前月薪", "目前年薪", "当前年薪", "现月薪", "现月薪(税前)", "现月薪（税前）", "现年薪", "现年薪(税前)", "现年薪（税前）", "目前税前月薪", "目前税前年薪", "税前月薪", "税前年薪", "税前薪资", "上家薪资", "原薪资", "现薪资", "current salary", "present salary", "current compensation"], not: /期望|要求|目标|expected|desired/i, get: (p) => p.currentSalary, learn: "currentSalary" },
   { keys: ["离职周期", "到岗周期", "入职周期", "离职交接", "notice period"], get: (p) => p.noticePeriod || p.availableFrom, learn: "noticePeriod" },
   { keys: ["离职原因", "跳槽原因", "离开原因", "变动原因", "reason for leaving"], get: (p) => p.leaveReason, learn: "leaveReason" },
   { keys: ["管理规模", "带团队人数", "团队规模", "下属人数", "管理人数", "直接下属", "management size", "team size"], not: /项目|公司|企业/, get: (p) => p.managementScale, learn: "managementScale" },
@@ -4140,17 +4358,21 @@ const BASIC_FIELD_RULES = [
   { keys: ["是否有项目经历", "有无项目经历"], get: (p) => Array.isArray(p.projects) ? (p.projects.length > 0 ? "是" : "否") : null, yesNo: true },
   { keys: ["是否有校园组织经历", "是否有校园经历", "是否有在校职务", "是否有社团经历"], get: (p) => Array.isArray(p.campus) ? (p.campus.length > 0 ? "是" : "否") : null, yesNo: true },
   { keys: ["是否有获奖经历", "有无获奖经历", "是否有获奖情况"], get: (p) => Array.isArray(p.awards) ? (p.awards.length > 0 ? "是" : "否") : null, yesNo: true },
+  { keys: ["是否有论文/专利成果", "是否有论文", "有无论文", "有无发表论文", "是否有学术成果", "是否有论文发表", "是否发表过论文", "有无专利", "是否有专利"], get: (p) => { const rows = paperRows(p); if (rows.length > 0) return "是"; return Array.isArray(p.papers) ? "否" : null; }, yesNo: true },
+  { keys: ["是否在核心期刊有论文发表", "是否发表核心期刊论文", "是否有核心期刊论文"], get: (p) => { const rows = paperRows(p); if (rows.some((r) => /核心|sci|ei|ccf|顶刊|顶会|ieee|nature|science|transactions|cvpr|icra|neurips|icml|acl|cssci|北大核心/i.test(`${r.journal || ""} ${r.type || ""} ${r.summary || ""}`))) return "是"; return Array.isArray(p.papers) && rows.length === 0 ? "否" : null; }, yesNo: true },
   { keys: ["是否获得校级及以上奖学金", "是否获得过奖学金", "有无奖学金"], get: (p) => (p.awards || []).some((a) => SCHOLARSHIP_AWARD.test(a?.name || "")) ? "是" : null, yesNo: true },
   { keys: ["学习形式", "教育形式", "就读方式", "受教育类型", "教育类型", "教育方式", "培养方式", "招生类别"], studyForm: true, get: (p) => studyMode(p) },
   { keys: ["学习形式", "教育形式", "就读方式", "学历类型", "学历性质", "培养方式", "受教育类型", "教育类型", "教育方式", "招生类别"], get: (p) => studyMode(p) },
   // 国籍 is not the country of residence (studying in 新加坡 is still 中国): 民族 / 政治面貌 / 籍贯 say 中国.
   { keys: ["国籍"], not: /父|母|配偶|家庭|亲属|紧急/, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
-  { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "how did you hear", "where did you hear"], get: (p) => p.jobSource, learn: "jobSource" },
+  { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "how did you hear about us", "how did you hear", "where did you hear", "referral source", "source of application"], get: (p) => p.jobSource, learn: "jobSource" },
+  // LinkedIn: only fill when saved homepage is actually a LinkedIn URL (never put GitHub into LinkedIn).
+  { keys: ["linkedin", "领英"], get: (p) => (/linkedin\.com/i.test(String(p.homepage || "")) ? p.homepage : null) },
   // Seen filled by hand on 腾讯、网易、歌尔、中国移动 after v1.20.
-  { keys: ["个人主页", "个人网站", "作品链接", "作品集链接", "作品地址", "个人博客", "github", "portfolio", "personal website"], not: /linkedin|领英/i, get: (p) => p.homepage, learn: "homepage" },
+  { keys: ["个人主页", "个人网站", "作品链接", "作品集链接", "作品地址", "个人博客", "github", "github url", "portfolio", "portfolio url", "personal website", "personal url", "website"], not: /linkedin|领英|公司网站|单位网址/i, get: (p) => p.homepage, learn: "homepage" },
   { keys: ["实验室", "课题组", "所在实验室", "研究组"], not: /是否|安全|有无/, get: (p) => p.lab, learn: "lab" },
   { keys: ["兴趣爱好", "个人爱好", "爱好特长", "爱好", "hobbies", "hobby"], get: (p) => p.hobbies, learn: "hobbies" },
-  { keys: ["毕业论文", "学位论文", "论文题目", "thesis", "dissertation"], get: (p) => p.thesis, learn: "thesis" },
+  { keys: ["毕业论文/设计/作品", "毕业论文", "毕业设计", "学位论文", "论文题目", "thesis", "dissertation"], get: (p) => p.thesis || paperRows(p)[0]?.title || null, learn: "thesis" },
   // 央国企 / 银行 / 军工院所高频专属字段自动推导
   { keys: ["专业技术职务", "技术职称", "专业技术资格", "职称等级", "现任职称", "最高职称"], get: (p) => p.professionalTitle || "无" },
   { keys: ["有无违法", "违法违纪", "犯罪记录", "受过何种处分", "处分记录", "违规违纪", "治安处罚", "失信记录", "不良记录"], get: () => "无", yesNo: true },
@@ -4309,10 +4531,13 @@ function fieldHaystack(field) {
 const THIRD_PARTY = /紧急联系人|紧急联络人|联系人|联络人|家庭成员|家庭情况|家庭信息|家庭关系|家庭主要成员|主要家庭成员|家属|亲属|亲友|父母|父亲|母亲|配偶|爱人|子女|兄弟|姐妹|监护人|推荐人|内推人|介绍人|证明人|担保人|导师|社会关系|与本人关系|emergency|guardian|spouse|parent|father|mother|sibling|relative|next of kin|referee|references?\b|referr/i;
 
 function isThirdPartyField(field) {
-  // 「是否独生子女」「是否有亲属在本公司」问的是申请人自己。
-  const sanitized = fieldHaystack(field)
+  // 「是否独生子女」「是否有亲属在中核集团/三一集团/本公司任职」问的是申请人自己的回避合规题；
+  // 但若字段要求填写「亲属姓名」「亲属联系方式」「说明亲友姓名及部门」，仍属于他人信息，绝不乱填。
+  const raw = fieldHaystack(field);
+  const asksRelativeDetail = /亲[属友].{0,4}(?:姓名|电话|联系|部门|职务|关系)|(?:姓名|电话|联系).{0,4}亲[属友]/.test(raw);
+  const sanitized = raw
     .replace(/独生子女/g, "")
-    .replace(/(?:是否有|有无).{0,8}亲[属友](?:在(?:本?公司|集团|单位|职))?/g, "");
+    .replace(asksRelativeDetail ? /^$/ : /(?:是否有|有无).{0,8}亲[属友](?:在.{0,18}(?:工作|任职|就职|在职)|受雇于.{0,12})?/g, "");
   if (THIRD_PARTY.test(sanitized)) return true;
   // "个人及家庭信息" heads the applicant's own fields too; only a heading that
   // is purely about others marks every field under it.
@@ -4579,7 +4804,8 @@ function degreeLevel(text) {
 const CHINESE_ORDINALS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
 
 function sectionOrdinal(section) {
-  const match = /第\s*([一二三四五六七八九十]|\d+)\s*段|(?:经历|背景|信息|education|experience|project)\s*[（(#]?\s*(\d+)\s*[)）]?$/i.exec(section);
+  const cleaned = String(section || "").replace(/(?:删除|移除|编辑|remove|delete)\s*$/i, "").trim();
+  const match = /第\s*([一二三四五六七八九十]|\d+)\s*段|(?:经历|背景|经验|信息|记录|成果|论文|专利|证书|education|experience|project|award|paper|certificat\w*)\s*[（(#]?\s*(\d+)\s*[)）]?$/i.exec(cleaned);
   const raw = match && (match[1] || match[2]);
   const n = raw ? CHINESE_ORDINALS[raw] || Number(raw) : 0;
   return n > 0 && n <= 20 ? n - 1 : null;
@@ -4587,12 +4813,18 @@ function sectionOrdinal(section) {
 
 /** The 网申资料 list a repeated block fills from. */
 function listKey(group) {
-  return group === "experience" ? "experiences" : group === "project" ? "projects" : group === "award" ? "awards" : group === "campus" ? "campus" : group === "skill" ? "skills" : group === "language" ? "languages" : "education";
+  return group === "experience" ? "experiences" : group === "project" ? "projects" : group === "award" ? "awards" : group === "campus" ? "campus" : group === "skill" ? "skills" : group === "language" ? "languages" : group === "paper" ? "papers" : group === "certification" ? "certifications" : "education";
 }
 
 // 校园经历 / 学生工作: student union, clubs, class roles — a list of its own,
 // not an internship (seen filled by hand on 51job、中国移动、吉利、歌尔、智联).
 const CAMPUS_SECTION = /校园经历|校内经历|在校经历|学生工作|学生干部|学生职务|社团|校内(?:任职|职务|实践)|在校(?:任职|职务|实践)|任职经历|组织经历|学生会|校园活动|campus|student (?:leadership|organi[sz]ation)|extracurricular/i;
+
+// 学术论文 / 专著 / 专利 / 毕业论文区块（欣旺达、中核、三一、上海电气等）。
+const PAPER_SECTION = /论文|专著|专利|出版物|学术成果|科研成果|著作发表|发表(?:情况|记录|成果)|毕业论文(?:[/／]设计[/／]作品)?|publications?|papers?|patents?/i;
+
+// 技能证书 / 资格证书 / 职业资格区块（吉利、上海银行、申能、Workday 等；语言证书归语言模块，荣誉证书归获奖模块）。
+const CERTIFICATION_SECTION = /技能证书|资格证书|职业资格|专业资格|专业证书|资格[/／]证书|资质证书|所持证书|持有证书|获得证书|证书(?:信息|情况|经历|列表|添加)?$|^证书$|certifications?|certificates?|licenses?|qualifications?/i;
 
 // 专业技能 / 技能特长 (技能名称、掌握程度): a list of its own on Moka、网易、
 // 中国移动、智联. 语言能力 and 技能证书 are other modules.
@@ -4604,13 +4836,16 @@ const LANGUAGE_SECTION = /语言(?:能力|成绩|水平|证书|技能|考试)|�
 const EXAM_WORDS = /ielts|雅思|toefl|托福|cet\s*-?\s*[46]|(?<!专业|专业英语)[四六]级|专[四八]|专业(?:英语)?[四八]级|tem\s*-?\s*[48]|\bgre\b|gmat|托业|toeic|jlpt|日语能力/i;
 
 function sectionGroup(section) {
-  if (CAMPUS_SECTION.test(section)) return "campus";
-  if (/获奖|荣誉|奖项|奖励|奖学金|评优|表彰|证书|award|honou?r|scholarship|certificat/i.test(section) && !/语言|外语|英语|language|技能证书/i.test(section)) return "award";
-  if (SKILL_SECTION.test(section) && !/语言|外语|language/i.test(section)) return "skill";
-  if (/项目|project/i.test(section)) return "project";
-  if (/实习|工作经历|工作经验|专业经验|实践经历|社会实践|过往经历|从业经历|职业经历|工作履历|职业履历|任职履历|internship|employment|work experience/i.test(section)) return "experience";
-  if (/教育|学习经历|本科|硕士|研究生|博士|大专|专科|education|academic/i.test(section)) return "education";
-  if (LANGUAGE_SECTION.test(section)) return "language";
+  const s = String(section || "");
+  if (CAMPUS_SECTION.test(s)) return "campus";
+  if (PAPER_SECTION.test(s) && (!/教育|学历|education/i.test(s) || /毕业论文(?:[/／]设计[/／]作品)?/.test(s))) return "paper";
+  if (CERTIFICATION_SECTION.test(s) && !/语言|外语|英语|language|教育|学历|获奖|奖项|荣誉|奖励|奖学金/i.test(s)) return "certification";
+  if (/获奖|荣誉|奖项|奖励|奖学金|评优|表彰|award|honou?r|scholarship/i.test(s) && !/语言|外语|英语|language/i.test(s)) return "award";
+  if (SKILL_SECTION.test(s) && !/语言|外语|language/i.test(s)) return "skill";
+  if (/项目|课题(?:经验|经历)|科研(?:项目|经历)|project/i.test(s)) return "project";
+  if (/实习|工作经历|工作经验|专业经验|实践经历|社会实践|过往经历|从业经历|职业经历|工作履历|职业履历|任职履历|internship|employment|work experience/i.test(s)) return "experience";
+  if (/教育|学习经历|高等教育|本科|硕士|研究生|博士|大专|专科|education|academic/i.test(s)) return "education";
+  if (LANGUAGE_SECTION.test(s)) return "language";
   return null;
 }
 
@@ -4620,14 +4855,16 @@ function fieldModule(field, repeat) {
   if (isThirdPartyField(field)) return "other";
   // 语言成绩 fills with the 基本信息 it grew out of (英语水平), not a module of its own.
   if (repeat?.group === "language" || (!repeat && sectionGroup(field.section || "") === "language")) return "basic";
+  // 学术成果（论文/专利）与技能证书归入「荣誉获奖」模块，确保既有模块开关与预览自动覆盖。
+  if (repeat?.group === "paper" || repeat?.group === "certification") return "award";
   if (/自我评价|个人评价|自我描述|自我介绍|个人介绍|个人简介|个人优势|求职动机|职业规划/i.test(field.label || "")) return "questions";
   if (repeat) return repeat.group;
   const group = sectionGroup(field.section || "");
+  if (group === "paper" || group === "certification") return "award";
   if (group) return group;
   const section = String(field.section || "");
   if (/开放题|问答|自我评价|questions/i.test(section)) return "questions";
   if (/基本信息|个人信息|联系方式|求职意向|personal information|contact information/i.test(section)) return "basic";
-  if (repeat) return repeat.group;
   if (isOpenEndedQuestionField(field)) return "questions";
   if (BASIC_FIELD_RULES.some((rule) => basicRuleMatches(rule, field)) || isSplitNameField(field)) return "basic";
   return "other";
@@ -4680,6 +4917,8 @@ function educationFieldKind(haystack, inSection, bare = "") {
   if (inSection && /^是否为?第一学历$/.test(bare)) return "firstDegree";
   // 「是否最高学历」 asks it of each row (京东 puts the rows in 基本信息, 中车 in 教育经历).
   if (/^是否为?最高学历$/.test(bare)) return "highest";
+  // 教育背景里的「毕业论文/设计/作品」只填最高学历行，不把硕士论文复制到本科行。
+  if (inSection && /^(?:毕业论文(?:[/／]设计[/／]作品)?|毕业设计|学位论文|thesis|dissertation)$/.test(bare)) return "thesis";
   if (/^(?:教育经历|教育背景|学习经历|education(?:background|experience)?)$/.test(bare)) return "summary";
   if (/英语|外语|cet|toefl|ielts|托福|雅思|语言/i.test(haystack)) return null;
   if (/最高(?:学历|学位)|highest/i.test(haystack)) return null;
@@ -4687,21 +4926,23 @@ function educationFieldKind(haystack, inSection, bare = "") {
   if (/国家|国别|country/i.test(haystack) && (inSection || /学校|院校|school|university|college/i.test(haystack)) && !/城市|省份|city|province|国籍|nationality|奖|证书|项目|级|重点|计划|专项|助学|scholarship|award/i.test(haystack)) return "country";
   if ((inSection || /学校|院校|school|university/i.test(haystack)) && /(?:学校|院校)所在地|school.?location/i.test(haystack)) return "location";
   if (inSection && /^(?:学习形式|就读方式|教育形式|受教育类型|教育类型|教育方式)$/.test(bare)) return "mode";
-  if (/学校|院校|school|university|college/i.test(haystack)) return /城市|所在地|地区|省份|类型|性质|层次|排名|city|type|rank/i.test(haystack) ? null : "school";
-  if (/专业|major|field of study/i.test(haystack)) {
+  if (/学校|院校|school|university|college|institution/i.test(haystack)) return /城市|所在地|地区|省份|类型|性质|层次|排名|city|type|rank/i.test(haystack) ? null : "school";
+  if (/专业|major|field of study|area of study/i.test(haystack)) {
     const cleanForCat = String(haystack || "").replace(/先选\S*?(?:后|再)/g, "");
-    return /技能|证书|资格|排名|方向|课程|实践|能力|第二专业|辅修|双学位/.test(haystack) || /专业门类|专业大类|学科门类|一级学科|专业代码|最高学历专业/.test(cleanForCat) ? null : "major";
+    return /技能|证书|资格|排名|方向|课程|实践|能力|第二专业|辅修|双学位|人数|规模|描述|介绍|简介|说明|概况/.test(haystack) || /专业门类|专业大类|学科门类|一级学科|专业代码|最高学历专业/.test(cleanForCat) ? null : "major";
   }
   // 「取得学位日期」「获得学位时间」: when the degree was conferred — that row's end, not a degree.
   if (/(?:取得|获得|授予|获)(?:的)?(?:学位|学历)|(?:学位|学历)(?:证书?)?(?:取得|获得|授予|获取)/.test(haystack) && /日期|时间|年月|date/i.test(haystack) && !/编号|证书号|类型|名称/.test(haystack)) return "end";
   // 「曾任职务」 inside an education row: the student posts held during that study.
   if (inSection && /^(?:曾任职务|曾任职位|担任职务|担任职位|担任的职务|任职情况|学生职务|在校职务|在校担任职务|校内职务|班级职务|学生干部职务|学生干部经历|曾任学生干部|担任学生干部|社会工作|社会职务|职务)$/.test(bare)) return "roles";
   if (/学历|学位|degree|education.?level/i.test(haystack)) return "degree";
-  if (/gpa|绩点|平均分|平均成绩|学习成绩|加权/i.test(haystack) || (inSection && /^成绩$/.test(bare))) return /排名|rank/i.test(haystack) ? null : "gpa";
+  if (/gpa|绩点|平均分|平均成绩|学习成绩|加权|overall\s*result/i.test(haystack) || (inSection && /^成绩$/.test(bare))) return /排名|rank/i.test(haystack) ? null : "gpa";
   if (/学制/.test(bare || haystack)) return "years";
   if (NOT_A_DATE.test(haystack)) return null;
   const nonDatePlace = /户口|户籍|生源|所在地|地点|地址|地区|省|市|成绩|分数|排名|方式|途径|类型|性质|状态/;
   const explicitEduLevel = /(?:本科|硕士|研究生|博士|大专|专科|高中|第一学历|最高学历)/.test(haystack);
+  if (inSection && /^自(?:时间|日期|年月)?$/.test(bare)) return "start";
+  if (inSection && /^至(?:时间|日期|年月)?$/.test(bare)) return "end";
   if ((/入学/.test(haystack) && !nonDatePlace.test(haystack)) || ((inSection || explicitEduLevel) && START_LABEL.test(haystack) && !nonDatePlace.test(haystack))) return "start";
   if ((/毕业(?:时间|年份|年月|日期)|graduation/i.test(haystack) && !nonDatePlace.test(haystack)) || ((inSection || explicitEduLevel) && END_LABEL.test(haystack) && !nonDatePlace.test(haystack))) return "end";
   if (/^(?:在校时间|就读时间|在读时间)$/.test(bare) || (inSection && RANGE_LABEL.test(bare))) return "range";
@@ -4716,11 +4957,13 @@ function experienceFieldKind(haystack, inSection, bare = "") {
   if (inSection && /描述|内容|职责|业绩|成果|description|responsibilit|achievement/i.test(haystack)) return "description";
   if (/实习(?:单位|公司|企业|机构)|工作单位|任职(?:单位|公司)/.test(haystack)) return ABOUT_EMPLOYER.test(haystack) ? null : "company";
   if (!inSection) return null;
-  if (/^(?:工作|实习|任职)?(?:城市|地点|所在地)$|^city$|^location$/i.test(bare)) return "city";
+  if (/^(?:工作|实习|任职)?(?:城市|地点|所在地)$|^city$|^location$|^work\s*location$/i.test(bare)) return "city";
   if (/部门|department/i.test(haystack)) return "department";
   if (/公司|单位|企业|机构|company|employer|organi[sz]ation/i.test(haystack)) return ABOUT_EMPLOYER.test(haystack) ? null : "company";
   if (/^(?:岗位|职位|工作|任职|经历)(?:类型|类别|性质)$|^employment[\s_-]*type$/i.test(bare)) return "jobType";
   if (/职位|岗位|职务|角色|title|position|role/i.test(haystack)) return "role";
+  if (/^自(?:时间|日期|年月)?$/.test(bare)) return "start";
+  if (/^至(?:时间|日期|年月)?$/.test(bare)) return "end";
   if (START_LABEL.test(haystack) && !NOT_A_DATE.test(haystack)) return "start";
   if (END_LABEL.test(haystack) && !NOT_A_DATE.test(haystack)) return "end";
   if (RANGE_LABEL.test(bare)) return "range";
@@ -4761,11 +5004,13 @@ function campusFieldKind(haystack, bare = "", inSection = false) {
   if (CAMPUS_SUMMARY.test(bare) || (/(?:学生)?干部(?:任职)?(?:情况|经历)$/.test(bare) && !/^(?:是否|有无)/.test(bare))) return "summary";
   if (!inSection && !/校内|在校|干部|社团|学生会|组织|团体|协会|班级/.test(haystack)) return null;
   if (/是否/.test(haystack)) return null;
-  if (/(?:所在|学生)?组织(?:团体)?(?:名称)?|社团|团体名称|协会|学生会/.test(haystack) && !/职务|级别|描述|职位|角色/.test(haystack)) return "name";
-  if (/级别|层级/.test(haystack)) return "level";
+  if (/级别|层级|等级/.test(haystack)) return "level";
+  if (/(?:所在|学生)?组织(?:团体)?(?:名称)?|社团|团体名称|协会|学生会/.test(haystack) && !/职务|级别|层级|描述|职位|角色/.test(haystack)) return "name";
   // 「职务描述」 describes the role: it is the description, not the role's name.
   if (/职务|干部名称|职位|角色|任职/.test(haystack) && !/描述|内容|职责|说明|description/i.test(haystack)) return "role";
   if (!inSection) return /描述|说明|经历/.test(haystack) && /干部|校内|社团|组织/.test(haystack) ? "description" : null;
+  if (/^自(?:时间|日期|年月)?$/.test(bare)) return "start";
+  if (/^至(?:时间|日期|年月)?$/.test(bare)) return "end";
   if (RANGE_LABEL.test(bare)) return "range";
   if (START_LABEL.test(haystack)) return "start";
   if (END_LABEL.test(haystack)) return "end";
@@ -4790,8 +5035,8 @@ function projectFieldKind(haystack, bare = "", inSection = false, field = null) 
   if (/^(?:担任)?(?:角色|职务|职位)(?:[/／](?:角色|职务|职位))?$|^role$/.test(bare)) return "role";
   // Moka asks a one-line 「职责」 (<input maxlength="255">) next to a 「项目中职责」 textarea: the one-line input is the role.
   if (/^(?:担任)?职责$/.test(bare) && field && field.tag === "input") return "role";
-  if (/^(?:开始(?:时间|日期)?|起始(?:时间|日期)?|start(?:date)?)$/.test(bare)) return "start";
-  if (/^(?:结束(?:时间|日期)?|截止(?:时间|日期)?|end(?:date)?)$/.test(bare)) return "end";
+  if (/^(?:自|开始(?:时间|日期)?|起始(?:时间|日期)?|start(?:date)?)$/.test(bare)) return "start";
+  if (/^(?:至|结束(?:时间|日期)?|截止(?:时间|日期)?|end(?:date)?)$/.test(bare)) return "end";
   if (RANGE_LABEL.test(bare)) return "range";
   if (/职责|负责|贡献|成果|个人工作|本人工作|主要工作|承担|responsibilit|achievement/.test(bare)) return "responsibilities";
   if (/描述|简介|介绍|内容|简述|概述|description/.test(bare)) return "description";
@@ -4857,6 +5102,45 @@ function skillFieldKind(field, haystack, bare = "", inSection = false) {
   return null;
 }
 
+// 学术成果（论文 / 专著 / 专利）字段识别：区分论文与专利子槽位（如三一重工），防止互串。
+function paperFieldKind(field, haystack, bare = "", inSection = false) {
+  const explicit = /论文|专著|专利|学术成果|科研成果|期刊|刊物|发表时间|发布时间|作者顺序|作者排名|publication|journal|patent/i.test(haystack);
+  if (!inSection && !explicit) return null;
+  if (/毕业论文|毕业设计|学位论文|thesis|dissertation/i.test(haystack) && !inSection) return null;
+  if (/是否|有无/.test(haystack)) return null;
+  const pick = /专利|patent/i.test(field?.label || bare) ? "patent"
+    : /论文|期刊|刊物|paper|journal/i.test(field?.label || bare) ? "paper"
+      : /专利|patent/i.test(field?.section || "") && !/论文|专著|著作/.test(field?.section || "") ? "patent"
+        : "";
+  const make = (kind) => (pick ? { kind, pick } : { kind, pick: "" });
+  if (inSection && /^(?:详细描述|论文(?:发表)?情况|发表情况|学术成果|科研成果|著作发表情况|毕业论文(?:[/／]设计[/／]作品)?|publications?)$/.test(bare)) return make("summary");
+  if (/期刊类型|刊物类型|刊物级别|期刊级别|收录情况|索引类型|journal\s*type/i.test(haystack)) return make("journalType");
+  if (/所属期刊|发表期刊|发表刊物|期刊名称|刊物名称|会议名称|出版单位|出版社|公开号|专利号|期刊|刊物|会议|journal|venue|publisher|conference/i.test(haystack)) return make("journal");
+  if (/作者顺序|作者排名|作者排序|第几作者|本人排名|署名顺序|author\s*(?:order|rank|position)/i.test(haystack)) return make("authorOrder");
+  if (/发表时间|发布时间|发表日期|发布日期|出版时间|出版日期|申请时间|授权时间|公开日期|publish\s*date|publication\s*date/i.test(haystack) || (inSection && /时间|日期|年月|date|year/i.test(haystack))) return make("publishDate");
+  if (/(?:成果|论文|专利|著作|出版物)?(?:类型|类别|种类)|publication\s*type|patent\s*type/i.test(haystack)) return make("type");
+  if (/(?:论文|专利|专著|著作|成果|出版物)(?:名称|题目|标题)|(?:paper|publication|patent)[\s_-]*(?:title|name)/i.test(haystack) || (inSection && /^(?:名称|题目|标题|name|title)$/.test(bare))) return make("title");
+  if (/简介|摘要|概述|说明|介绍|描述|内容|abstract|summary|description/i.test(haystack)) return make("description");
+  return null;
+}
+
+// 技能证书 / 资格证书字段识别（兼容旧版 certificates 字段与新结构 certifications 数组）。
+function certificationFieldKind(field, haystack, bare = "", inSection = false) {
+  if (/语言|外语|英语|cet|ielts|toefl|雅思|托福|毕业证书|学位证书|学历证书|language/i.test(haystack)) return null;
+  if (/是否|有无/.test(haystack)) return null;
+  const explicit = /证书|资格证|资质证|职业资格|技能证|发证机构|发证单位|发证日期|证书编号|certification|certificate|license/i.test(haystack);
+  if (!inSection && !explicit) return null;
+  if (/^(?:技能证书|资格证书|所持证书|获得证书|证书情况|职业资格证书|certifications?|certificates?)$/.test(bare) && (!inSection || field?.tag === "textarea" || field?.tag === "richtext")) return "summary";
+  if (/证书编号|证书号|编号|证号|credential\s*id|license\s*(?:no|number)|certificate\s*(?:no|number)/i.test(haystack)) return "number";
+  if (/发证(?:机构|单位)|颁发(?:机构|单位)|授予(?:机构|单位)|认证(?:机构|单位)|颁证(?:机构|单位)|issuer|issuing|authority|organi[sz]ation/i.test(haystack)) return "issuer";
+  if (/成绩|分数|得分|等级|级别|score|grade|level/i.test(haystack)) return "score";
+  if (/(?:证书|资格)?(?:类型|类别|种类)|certificate\s*type|category/i.test(haystack)) return "type";
+  if (/发证(?:时间|日期)|获得(?:时间|日期)|获证(?:时间|日期)|颁发(?:时间|日期)|取得(?:时间|日期)|时间|日期|年月|date|year/i.test(haystack)) return "date";
+  if (/描述|说明|简介|介绍|内容|备注|description|details/i.test(haystack)) return "description";
+  if (/(?:证书|资格|资质|技能证)(?:名称|名)|(?:certificate|certification|license)[\s_-]*name/i.test(haystack) || (inSection && /^(?:名称|证书|资格名称|name|title)$/.test(bare))) return "name";
+  return null;
+}
+
 // Classifies a field and consumes its row. `rowIndexes` counts rows per
 // "group:kind" across the whole scan (prefilled fields included), so it must
 // be called once for every scanned field, in page order.
@@ -4883,6 +5167,14 @@ function resolveRepeatField(field, rowIndexes) {
   let info = null;
   const languageKind = !group || group === "language" ? languageFieldKind(field, haystack, bare, group === "language") : null;
   if (languageKind) info = { group: "language", kind: languageKind, exam: examKey(bare) };
+  if (!info && (!group || group === "paper")) {
+    const paperHit = paperFieldKind(field, haystack, bare, group === "paper");
+    if (paperHit) info = { group: "paper", kind: paperHit.kind, ...(paperHit.pick ? { pick: paperHit.pick } : {}) };
+  }
+  if (!info && (!group || group === "certification")) {
+    const certKind = certificationFieldKind(field, haystack, bare, group === "certification");
+    if (certKind) info = { group: "certification", kind: certKind };
+  }
   const awardKind = info ? null : awardFieldKind(haystack, bare, group === "award");
   // 奖学金 / 评优表彰 are lists of their own on 京东: each takes only its own kind of award.
   if (awardKind) info = { group: "award", kind: awardKind, pick: awardPick(`${section} ${field.label || ""}`) };
@@ -4926,8 +5218,11 @@ function resolveRepeatField(field, rowIndexes) {
   const pickTag = info.pick ? `:${info.pick}` : "";
   // 听说 and 读写 are two levels of the same language row, each counted on its own.
   // 学历 (本科/硕士) and 学位 (工学硕士) are two boxes of the same row: each counts on its own.
+  // 同块内的「竞赛名称」与「奖项名称」、「项目中职责」与「项目成果」分别计数，防止行号翻倍跳行。
   const kindTag = info.kind === "level" && info.group === "language" ? `level:${bare}`
     : info.kind === "degree" && info.group === "education" && isDegreeTitleField(field) ? "degree:title"
+    : info.kind === "name" && info.group === "award" && /竞赛名称/.test(bare) ? "name:contest"
+    : info.kind === "responsibilities" && info.group === "project" && /成果|业绩|成就|achievement/i.test(bare) ? "responsibilities:result"
     : info.kind;
   const key = `${info.group}${pickTag}:${kindTag}:${group === info.group ? "in" : "out"}`;
   // The 月 / 日 dropdown of a split date continues its 年 dropdown's row; so does
@@ -4939,9 +5234,9 @@ function resolveRepeatField(field, rowIndexes) {
   const continuesDate = field.datePart === "month" || field.datePart === "day" || cascade;
   const counted = continuesDate ? Math.max(0, (rowIndexes?.get(key) || 1) - 1) : rowIndexes?.get(key) || 0;
   if (!continuesDate) rowIndexes?.set(key, counted + 1);
-  const anchor = info.group === "experience" ? "company" : info.group === "education" ? "school" : "name";
+  const anchor = info.group === "experience" ? "company" : info.group === "education" ? "school" : info.group === "paper" ? "title" : "name";
   const anchorKey = `${info.group}${pickTag}:anchor:${group === info.group ? "in" : "out"}`;
-  if (info.kind === anchor) rowIndexes?.set(anchorKey, counted);
+  if (info.kind === anchor && kindTag === anchor) rowIndexes?.set(anchorKey, counted);
   const ordinal = sectionOrdinal(section);
   // The degree field's own label ("学历（本科及以上）") is a requirement, not a row.
   // 「硕士、博士学历需填写本科教育经历」是一句说明，不是「这一栏是硕士」。
@@ -5171,6 +5466,82 @@ function repeatFieldValue(field, info, profile) {
     const rows = rowsForGroup(profile, info.group);
     return rows.map((_, row) => repeatFieldValue(field, { ...info, all: false, row }, profile)).filter(Boolean).join(info.group === "skill" ? "；" : "\n\n") || profile.summaries?.[info.group] || null;
   }
+  if (info.group === "paper") {
+    const allPapers = paperRows(profile);
+    const isPatent = (item) => /专利|patent/i.test(`${item?.type || ""} ${item?.title || ""}`);
+    const pool = info.pick === "patent"
+      ? allPapers.filter(isPatent)
+      : info.pick === "paper"
+        ? allPapers.filter((item) => !isPatent(item))
+        : allPapers;
+    const row = pool[info.row];
+    if (!row) return null;
+    if (info.kind === "summary") {
+      return [row.title, row.type && row.type !== "论文" ? row.type : "", row.journal, row.publishDate, row.authorOrder, row.summary].filter(Boolean).join("；") || null;
+    }
+    if (info.kind === "description") return row.summary || null;
+    if (info.kind === "publishDate") return formatDateForField(field, row.publishDate) || null;
+    if (info.kind === "journalType") {
+      const meta = `${row.journal || ""} ${row.type || ""} ${row.summary || ""}`;
+      const hints = /\bsci\b/i.test(meta) ? ["SCI", "SCI一区", "SCI二区", "SCI收录", "国际期刊", "核心期刊"]
+        : /\bei\b/i.test(meta) ? ["EI", "EI收录", "核心期刊", "国际会议"]
+          : /ccf|顶会|ieee|acm|cvpr|icra|neurips|icml|acl|aaai|conference|会议/i.test(meta) ? ["国际会议", "会议论文", "EI", "核心期刊", "其他"]
+            : /cssci|cscd|北大核心|中文核心|核心/i.test(meta) ? ["中文核心", "核心期刊", "国内核心", "CSSCI", "CSCD"]
+              : [];
+      if (field.options?.length) {
+        for (const h of hints) {
+          const hit = matchFieldOption(field, h);
+          if (hit) return hit;
+        }
+        return matchFieldOption(field, row.journal || row.type || null);
+      }
+      return hints[0] || row.journal || null;
+    }
+    if (info.kind === "type") {
+      const rawType = row.type || (isPatent(row) ? "专利" : /专著|著作|book|monograph/i.test(`${row.title || ""} ${row.journal || ""}`) ? "专著" : "论文");
+      if (field.options?.length) {
+        const direct = matchFieldOption(field, rawType);
+        if (direct) return direct;
+        if (/专利/.test(rawType)) {
+          const detail = `${row.type || ""} ${row.title || ""} ${row.summary || ""}`;
+          for (const pType of ["发明专利", "实用新型", "外观设计"]) {
+            if (detail.includes(pType.slice(0, 2))) {
+              const hit = matchFieldOption(field, pType);
+              if (hit) return hit;
+            }
+          }
+          return null;
+        }
+      }
+      return rawType;
+    }
+    if (info.kind === "authorOrder") return matchFieldOption(field, row.authorOrder || null);
+    return matchFieldOption(field, row[info.kind]);
+  }
+  if (info.group === "certification") {
+    const row = certificationRows(profile)[info.row];
+    if (!row) return null;
+    if (info.kind === "date") return formatDateForField(field, row.date) || null;
+    if (info.kind === "summary") {
+      return [row.name, row.issuer, row.date, row.score, row.number ? `证书编号：${row.number}` : "", row.description].filter(Boolean).join("；") || null;
+    }
+    if (info.kind === "description") {
+      return row.description || [row.issuer, row.score, row.number ? `编号：${row.number}` : ""].filter(Boolean).join("；") || null;
+    }
+    if (info.kind === "type") {
+      const text = `${row.name || ""} ${row.issuer || ""}`;
+      const cats = /计算机|软件|软考|aws|azure|gcp|linux|rhce|ccna|pmp|信息系统|程序员|网络工程师|数据库|python|java/i.test(text)
+        ? ["计算机", "信息技术", "IT", "计算机类", "专业技能"]
+        : /会计|cpa|cfa|frm|证券|基金|银行|期货|税务|审计|经济师|金融|精算/i.test(text)
+          ? ["金融", "财会", "财务", "会计", "经济"]
+          : /教师|法律|司法|医师|执业|注册|建造|造价|安全工程师|人力资源|心理咨询/i.test(text)
+            ? ["职业资格", "执业资格", "专业资格", "资格证书"]
+            : ["其他", "其它"];
+      if (field.options?.length) return field.options.find((opt) => cats.some((c) => String(opt).toLowerCase().includes(c.toLowerCase()))) || null;
+      return cats[0] === "其他" ? null : cats[0];
+    }
+    return matchFieldOption(field, row[info.kind]);
+  }
   if (info.group === "language") {
     const rows = languageRows(profile);
     // "雅思成绩" takes the 雅思 row whatever its position; none saved, nothing.
@@ -5317,6 +5688,10 @@ function repeatFieldValue(field, info, profile) {
     const adaptedGpa = deriveGpaForField(field, row.gpa, profile.rank);
     return matchFieldOption(field, adaptedGpa);
   }
+  if (info.kind === "thesis") {
+    // 仅填充最高学历行（row 0），避免将硕士论文误填到本科教育经历。
+    return info.row === 0 ? (profile.thesis || paperRows(profile)[0]?.title || null) : null;
+  }
   if (info.kind === "roles") return campusRolesFor(profile, rows, row);
   return info.kind === "degree" ? matchDegreeOption(field, degreeValueFor(field, row), row) : matchFieldOption(field, rowDateValue(field, info.kind, row));
 }
@@ -5398,7 +5773,11 @@ function stableMemoryHash(value) {
 
 function rowsForGroup(profile, group, includeLibrary = false) {
   const list = listKey(group);
-  const rows = group === "education" ? educationRows(profile) : group === "language" ? languageRows(profile) : [...(profile[list] || [])];
+  const rows = group === "education" ? educationRows(profile)
+    : group === "language" ? languageRows(profile)
+      : group === "paper" ? paperRows(profile)
+        : group === "certification" ? certificationRows(profile)
+          : [...(profile[list] || [])];
   if (includeLibrary) for (const entry of profile.library || []) {
     if (entry.category !== group || entry.content.text) continue;
     for (const [index, content] of [entry.content, ...(entry.alternatives || []).map((item) => item.content)].entries()) {
@@ -5409,6 +5788,36 @@ function rowsForGroup(profile, group, includeLibrary = false) {
     }
   }
   return rows;
+}
+
+// 学术论文 / 专著 / 专利 rows；新数组为空时兼容回退到旧单条毕业论文 thesis。
+function paperRows(profile) {
+  const saved = (profile?.papers || []).filter((row) => row && (row.title || row.journal || row.summary));
+  if (saved.length) return saved.map((row) => ({ ...row }));
+  const legacyThesis = String(profile?.thesis || "").trim();
+  if (legacyThesis && !/^(?:无|暂无|没有|none|n\/a)$/i.test(legacyThesis)) {
+    return [{ title: legacyThesis, type: "论文", journal: "", publishDate: "", authorOrder: "", summary: "" }];
+  }
+  return [];
+}
+
+// 技能 / 资格证书 rows；优先读取新数组 certifications，为空时依次回退到旧数组/文本 certificates 与获奖中的证书条目。
+function certificationRows(profile) {
+  const saved = (profile?.certifications || []).filter((row) => row && (row.name || row.issuer || row.number || row.score));
+  if (saved.length) return saved.map((row) => ({ ...row }));
+  if (Array.isArray(profile?.certificates) && profile.certificates.length) {
+    return profile.certificates.filter((row) => row && (row.name || row.description || row.issuer)).map((row) => ({ ...row }));
+  }
+  if (typeof profile?.certificates === "string" && profile.certificates.trim() && !/^(?:无|暂无|没有|none|n\/a)$/i.test(profile.certificates.trim())) {
+    return profile.certificates
+      .split(/[\n；;、,，]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((name) => ({ name, issuer: "", date: "", score: "", number: "" }));
+  }
+  return (profile?.awards || [])
+    .filter((item) => CERT_AWARD.test(item?.name || ""))
+    .map((item) => ({ name: item.name, issuer: item.issuer || "", date: item.date || "", score: item.level || "", number: "", description: item.description || "" }));
 }
 
 // 语言成绩 rows; with none saved, the single 英语水平 text read as exams ("CET-6 580，雅思 7.0").
@@ -5424,7 +5833,7 @@ function languageRows(profile) {
 
 function recordReference(group, row) {
   if (row.__memoryRef) return row.__memoryRef;
-  return `row:${group}:${encodeURIComponent(JSON.stringify([row.school || row.company || row.name || "", row.role || row.degree || row.level || "", row.start || row.date || "", row.end || row.issuer || ""]))}`;
+  return `row:${group}:${encodeURIComponent(JSON.stringify([row.school || row.company || row.title || row.name || "", row.role || row.degree || row.level || row.journal || "", row.start || row.date || row.publishDate || "", row.end || row.issuer || row.authorOrder || ""]))}`;
 }
 
 /** One source per DOM block, aligned with existing names/dates instead of
@@ -5467,19 +5876,19 @@ function savedRecordsOnPage(profile, pageText) {
     const match = /(\d{4})\D{0,3}(\d{1,2})/.exec(String(value || ""));
     return match ? `${match[1]}${match[2].padStart(2, "0")}` : "";
   };
-  for (const group of ["education", "experience", "project", "award", "campus", "skill", "language"]) {
+  for (const group of ["education", "experience", "project", "award", "campus", "skill", "language", "paper", "certification"]) {
     const rows = rowsForGroup(profile, group);
     const found = new Set();
     rows.forEach((row, index) => {
-      const name = group === "education" ? row.school : group === "experience" ? row.company : row.name;
+      const name = group === "education" ? row.school : group === "experience" ? row.company : group === "paper" ? row.title : row.name;
       if (!name || !has(name)) return;
-      const second = [row.major, row.role, row.level, row.degree, row.category, row.score].filter(Boolean).some(has) || [row.start, row.date].map(month).some((value) => value && text.includes(value));
+      const second = [row.major, row.role, row.level, row.degree, row.category, row.score, row.journal, row.issuer, row.authorOrder, row.number].filter(Boolean).some(has) || [row.start, row.date, row.publishDate].map(month).some((value) => value && text.includes(value));
       if (second) found.add(index);
     });
     // The same school twice (本科 + 硕士 at one university) cannot be told apart
     // by name; only trust the text when it is not ambiguous.
-    const names = rows.map((row) => normalizedPageText(group === "education" ? row.school : group === "experience" ? row.company : row.name));
-    for (const index of [...found]) if (names.filter((name) => name === names[index]).length > 1 && !(normalizedPageText(rows[index].major || rows[index].role || "") && has(rows[index].major || rows[index].role))) found.delete(index);
+    const names = rows.map((row) => normalizedPageText(group === "education" ? row.school : group === "experience" ? row.company : group === "paper" ? row.title : row.name));
+    for (const index of [...found]) if (names.filter((name) => name === names[index]).length > 1 && !(normalizedPageText(rows[index].major || rows[index].role || rows[index].journal || rows[index].issuer || "") && has(rows[index].major || rows[index].role || rows[index].journal || rows[index].issuer))) found.delete(index);
     if (found.size) saved.set(group, found);
   }
   return saved;
@@ -5496,11 +5905,19 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
     if (!blocks.has(info.blockKey)) blocks.set(info.blockKey, { id: info.blockKey, group: info.group, row: info.row, fields: [] });
     blocks.get(info.blockKey).fields.push(field);
   }
+  // 只有当同一页面/模块里同时区分了「论文」和「专利」两套子字段（如三一重工）时才按 pick 过滤；
+  // 通用「论文/专著」列表里每一行同时承载论文和专利，不按字段文案里的「论文简介/所属期刊」过滤掉专利行。
+  const paperPicks = new Set([...repeats.values()].filter((info) => info.group === "paper" && info.pick).map((info) => info.pick));
+  if (!(paperPicks.has("paper") && paperPicks.has("patent"))) {
+    for (const info of repeats.values()) {
+      if (info.group === "paper" && info.pick) info.pick = "";
+    }
+  }
   const reserved = new Map();
   const deferredAmbiguous = [];
   for (const block of blocks.values()) {
     const rows = rowsForGroup(profile, block.group);
-    const known = block.fields.filter((field) => field.hasValue && field.currentValue && ["name", "company", "school", "major", "role", "degree", "start", "end", "date"].includes(repeats.get(field.id).kind));
+    const known = block.fields.filter((field) => field.hasValue && field.currentValue && ["name", "title", "company", "school", "major", "role", "degree", "journal", "issuer", "number", "start", "end", "date", "publishDate"].includes(repeats.get(field.id).kind));
     if (!known.length) continue;
     const normalized = (value) => String(value || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
     const cleanOrg = (value) => normalized(value).replace(/(?:有限)?(?:责任)?公司|股份有限公司|集团|（[^）]*）|\([^)]*\)/g, "");
@@ -5518,7 +5935,7 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
         const a = normalized(value), b = normalized(field.currentValue);
         if (a && b && (a === b || (a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a))))) return true;
       }
-      if (["start", "end", "date"].includes(kind)) {
+      if (["start", "end", "date", "publishDate"].includes(kind)) {
         const a = dateParts(value), b = dateParts(field.currentValue);
         return !!a && !!b && a.y === b.y && (a.m || "") === (b.m || "");
       }
@@ -5530,7 +5947,7 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
     // wrong: the row its school and dates point to is still this block's row, and
     // the odd one out is reported, never overwritten.
     if (!candidates.length && known.length >= 3) {
-      const near = scored.filter(({ misses }) => misses.length === 1 && !["school", "company", "name"].includes(repeats.get(misses[0].id).kind));
+      const near = scored.filter(({ misses }) => misses.length === 1 && !["school", "company", "name", "title"].includes(repeats.get(misses[0].id).kind));
       if (near.length === 1) {
         candidates = near;
         const [field] = near[0].misses;
@@ -5626,7 +6043,7 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
 }
 
 function previewRecordBlocks(blocks, repeats, profile) {
-  const labels = { education: "教育经历", experience: "实习 / 工作", project: "项目经历", award: "获奖情况", campus: "校园经历", skill: "专业技能", language: "语言成绩" };
+  const labels = { education: "教育经历", experience: "实习 / 工作", project: "项目经历", award: "获奖情况", campus: "校园经历", skill: "专业技能", language: "语言成绩", paper: "学术论文 / 专利", certification: "技能 / 资格证书" };
   return blocks.map((block, index) => ({
     id: block.id, label: `${labels[block.group]} · ${block.fields[0].section || `第 ${index + 1} 段`}`,
     note: block.unmatched ? "网页已有的名称或日期无法唯一匹配，请核对这段经历后选择来源" : "整段选择一条经历，已有内容保持不动",
@@ -5634,9 +6051,9 @@ function previewRecordBlocks(blocks, repeats, profile) {
     choices: rowsForGroup(profile, block.group, true).map((row, rowIndex) => {
       const ref = recordReference(block.group, row);
       const one = { ...profile, [listKey(block.group)]: [row] };
-      return { ref, label: [row.school || row.company || row.name || `经历 ${rowIndex + 1}`, row.role || row.degree || row.level, row.start || row.date, row.__memoryLabel].filter(Boolean).join(" · "),
+      return { ref, label: [row.school || row.company || row.title || row.name || `经历 ${rowIndex + 1}`, row.role || row.degree || row.level || row.journal || row.issuer, row.start || row.date || row.publishDate, row.__memoryLabel].filter(Boolean).join(" · "),
         values: Object.fromEntries(block.fields.map((field) => [field.id, { value: repeatFieldValue(field, { ...repeats.get(field.id), record: null, summaryText: null, row: 0, degreeHint: 0, pick: "", unmatched: false, all: false }, one) || "", ref: `${ref}:${repeats.get(field.id).kind}` }])) };
-    }).filter((choice) => block.fields.filter((field) => field.hasValue && field.currentValue && ["name", "company", "school", "role", "degree", "start", "end", "date"].includes(repeats.get(field.id).kind)).every((field) => {
+    }).filter((choice) => block.fields.filter((field) => field.hasValue && field.currentValue && ["name", "title", "company", "school", "role", "degree", "start", "end", "date", "publishDate"].includes(repeats.get(field.id).kind)).every((field) => {
       const normalize = (value) => String(value || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
       return normalize(choice.values[field.id]?.value) === normalize(field.currentValue);
     })).concat(block.fields.length === 1 && repeats.get(block.fields[0].id).all ? profileChoices(profile).filter((choice) => choice.ref === `summary:${block.group}` || choice.ref.startsWith(`summary:${block.group}:`)).map((choice) => ({ ref: choice.ref, label: choice.label, values: { [block.fields[0].id]: { value: choice.value, ref: choice.ref } } })) : []),
@@ -5651,9 +6068,9 @@ function displayLabel(field) {
   return String(field.label || field.placeholder || field.name || "").replace(/^[*＊\s]+|[*＊：:\s]+$/g, "") || "未命名字段";
 }
 
-// 51job's 「其他学校」 / 「其他专业」 are only for a school or major its list lacks.
+// 51job's 「其他学校」 / 「其他专业」 / 「其他资质/证书」 are only for a value the dropdown list lacks.
 function isOtherChoiceBox(field) {
-  return /^(?:本科|硕士|博士|研究生)?其他(?:学校|院校|专业)(?:名称)?\d*$/.test(bareLabel(field));
+  return /^(?:本科|硕士|博士|研究生)?(?:其他|其它)(?:学校|院校|专业|院系|学院|资质(?:[/／]证书)?|证书|行业|城市|地点)(?:名称|说明)?\d*$/.test(bareLabel(field));
 }
 
 function fillDetail(field, pair, filledSet, failedSet, reasons = {}) {
@@ -5681,11 +6098,19 @@ function fillDetail(field, pair, filledSet, failedSet, reasons = {}) {
 // "有 2 段教育经历，页面只有 1 组" — most portals render one empty block and
 // hide the rest behind an 添加 button, which autofill deliberately never clicks.
 // 自动补齐栏目时的软上限：避免 20+ 条技能或 15+ 条获奖在单页上无限狂点「添加」把表单撑爆。
-const AUTO_EXPAND_LIMITS = { skill: 6, award: 8 };
+const AUTO_EXPAND_LIMITS = { skill: 6, award: 8, paper: 6, certification: 6 };
 function missingRepeatCounts(profile, rowIndexes, all = false, forExpand = false) {
   // Cards already saved on the page count as shown.
   // Blocks on the page are what counts: 基本信息's loose 「毕业院校」「本科毕业院校」 are not two blocks.
-  const seen = (group, kind) => ((rowIndexes.get(`${group}:${kind}:in`) || 0) || (rowIndexes.get(`${group}:${kind}:out`) || 0)) + (rowIndexes.get(`${group}:saved`) || 0);
+  const seen = (group, kind) => {
+    const primary = (rowIndexes.get(`${group}:${kind}:in`) || 0) || (rowIndexes.get(`${group}:${kind}:out`) || 0);
+    const extra = group === "paper"
+      ? Math.max(primary, rowIndexes.get("paper:paper:title:in") || 0, rowIndexes.get("paper:patent:title:in") || 0, rowIndexes.get("blocks:paper") || 0)
+      : group === "project"
+        ? Math.max(primary, rowIndexes.get("blocks:project") || 0)
+        : primary;
+    return extra + (rowIndexes.get(`${group}:saved`) || 0);
+  };
   const cap = (group, n) => (forExpand && AUTO_EXPAND_LIMITS[group] ? Math.min(n, AUTO_EXPAND_LIMITS[group]) : n);
   const checks = [
     ["education", "school", cap("education", educationRows(profile).length), "教育经历"],
@@ -5694,7 +6119,9 @@ function missingRepeatCounts(profile, rowIndexes, all = false, forExpand = false
     ["award", "name", cap("award", (profile.awards || []).length), "获奖情况"],
     ["campus", "name", cap("campus", (profile.campus || []).length), "校园经历"],
     ["skill", "name", cap("skill", (profile.skills || []).length), "专业技能"],
-    ["language", "name", cap("language", (profile.languages || []).length), "语言成绩"],
+    ["language", "name", cap("language", languageRows(profile).length), "语言成绩"],
+    ["paper", "title", cap("paper", paperRows(profile).length), "学术论文/专利"],
+    ["certification", "name", cap("certification", certificationRows(profile).length), "技能/资格证书"],
   ];
   const rows = checks.map(([group, kind, saved, label]) => ({ group, label, saved, shown: seen(group, kind) }));
   return all ? rows : rows.filter(({ saved, shown }) => shown > 0 && saved > shown);
@@ -5715,6 +6142,8 @@ function emptyModules(profile, rowIndexes, fields) {
     ["campus", (profile.campus || []).length, "校园经历"],
     ["skill", (profile.skills || []).length, "专业技能"],
     ["language", languageRows(profile).length, "语言能力"],
+    ["paper", paperRows(profile).length, "学术论文/专利"],
+    ["certification", certificationRows(profile).length, "技能/资格证书"],
   ];
   const empty = lists.filter(([group, saved]) => saved > 0 && !present(group)).map(([group, saved, label]) => ({ group, label, saved, shown: 0 }));
   const accounts = SOCIAL_ACCOUNTS.filter((account) => String(account.get(profile) || "").trim()).length;
@@ -5726,7 +6155,7 @@ function emptyModules(profile, rowIndexes, fields) {
 }
 /** The 填写范围 module a page module belongs to. */
 function moduleOfGroup(group) {
-  return group === "social" || group === "language" ? "basic" : group === "selfIntro" ? "questions" : group;
+  return group === "social" || group === "language" ? "basic" : group === "selfIntro" ? "questions" : group === "paper" || group === "certification" ? "award" : group;
 }
 
 function missingRepeatBlocks(profile, rowIndexes) {
@@ -5743,16 +6172,18 @@ async function clickAddBlock(group, dryRun = false) {
   const GROUP_WORDS = {
     social: /社交|social/i,
     selfIntro: /自我评价|自我介绍|个人评价|自我描述|self.?(?:evaluation|introduction)/i,
-    education: /教育|学历|学习经历|教育背景|education/i,
-    experience: /实习|工作经历|工作经验|实践|任职|过往经历|从业经历|职业经历|工作履历|职业履历|任职履历|internship|work experience|employment/i,
+    education: /教育|学历|学习经历|教育背景|高等教育|education/i,
+    experience: /实习|工作经历|工作经验|专业经验|社会实践|实践经历|任职|过往经历|从业经历|职业经历|工作履历|职业履历|任职履历|internship|work experience|employment/i,
     project: /项目|课题|科研|project/i,
-    award: /获奖|奖项|荣誉|奖励|证书|award|honou?r|certificat/i,
-    campus: /校园|校内|在校|学生工作|学生干部|社团|任职|campus/i,
+    award: /获奖|奖项|荣誉|奖励|奖学金|评优|award|honou?r|scholarship/i,
+    campus: /校园|校内|在校|学生工作|学生干部|社团|实践|任职|campus/i,
     skill: /技能|特长|skill/i,
     language: /语言|外语|英语|language/i,
+    paper: /论文|专著|专利|学术成果|科研成果|著作|出版物|publications?|papers?|patents?/i,
+    certification: /技能证书|资格证书|职业资格|专业证书|证书|certifications?|certificates?|licenses?/i,
   };
   const words = GROUP_WORDS[group];
-  const ADD = /^(?:[+＋]\s*)?(?:添加|新增|增加|继续添加|再添加|再加一条|加一条|追加|add(?:\s+another)?\b)|^[+＋]\s*(?:教育|学历|实习|工作|项目|获奖|荣誉|校园|社团|技能|语言|证书|一条|一段)/i;
+  const ADD = /^(?:[+＋]\s*)?(?:添加|新增|增加|继续添加|再添加|再加一条|加一条|追加|add(?:\s+another)?\b)|^[+＋]\s*(?:教育|学历|实习|工作|项目|课题|获奖|荣誉|校园|实践|社团|技能|语言|证书|论文|专著|专利|学术|一条|一段)/i;
   const NEVER_ADD = /附件|简历|作品集|文件|图片|照片|头像|标签|备注|提交|投递|保存|删除|取消|清空|attachment|resume|file|upload|submit|delete|remove/i;
   const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
   const context = (el) => {
@@ -5760,13 +6191,15 @@ async function clickAddBlock(group, dryRun = false) {
     for (let depth = 0; node && node !== document.body && depth < 10; depth++, node = node.parentElement) {
       let sibling = node.previousElementSibling;
       for (let hops = 0; sibling && hops < 8; hops++, sibling = sibling.previousElementSibling) {
+        if (sibling.querySelector("input, select, textarea, .card, [class*='card']")) continue;
+        if (sibling.children && sibling.children.length > 1 && !/^H[1-6]$/.test(sibling.tagName)) continue;
         const text = (sibling.textContent || "").replace(/\s+/g, " ").trim();
-        if (text && text.length <= 60 && !sibling.querySelector("input, select, textarea")) return text;
+        if (text && text.length <= 100) return text;
       }
       const heading = node.querySelector && node.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > legend, :scope > [class*='title'], :scope > [class*='Title'], :scope > [class*='header'], :scope > [class*='Header']");
       if (heading && !heading.contains(el) && !heading.querySelector("input, select, textarea")) {
         const text = (heading.textContent || "").replace(/\s+/g, " ").trim();
-        if (text && text.length <= 60) return text;
+        if (text && text.length <= 100) return text;
       }
     }
     return "";
@@ -5776,6 +6209,7 @@ async function clickAddBlock(group, dryRun = false) {
     for (let i = 0; i < out.length; i++) Array.from(out[i].querySelectorAll ? out[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) out.push(node.shadowRoot); });
     return out.flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
   };
+  const otherWords = Object.entries(GROUP_WORDS).filter(([k]) => k !== group).map(([, re]) => re);
   const candidates = qAll("button, a, [role='button'], .ant-btn, .el-button, span, div")
     .filter((el) => {
       const text = (el.textContent || "").replace(/\s+/g, " ").trim();
@@ -5784,9 +6218,15 @@ async function clickAddBlock(group, dryRun = false) {
       if (Array.from(el.children).some((child) => ADD.test((child.textContent || "").trim()))) return false;
       const ctx = context(el);
       if (NEVER_ADD.test(ctx) && !words.test(text)) return false;
-      // 「技能证书」下面的添加是加证书，表单里长不出技能的框。
+      // 「技能证书」下面的添加是加证书，表单里长不出技能或获奖的框；反之亦然。
       if (group === "skill" && /证书/.test(`${text} ${ctx}`)) return false;
-      return words.test(text) || words.test(ctx);
+      if (group === "award" && /技能证书|资格证书|职业资格|专业证书/.test(`${text} ${ctx}`) && !/获奖|荣誉|奖项/.test(text)) return false;
+      if (group === "certification" && /语言|外语|英语/.test(`${text} ${ctx}`) && !/技能证书|资格证书/.test(text)) return false;
+      if (group === "experience" && /在校实践|校内实践/.test(`${text} ${ctx}`) && !/实习|工作/.test(text)) return false;
+      if (words.test(text)) return true;
+      // If the button text itself explicitly names another module (e.g. "+ 添加获奖情况"), never click it via ctx.
+      if (otherWords.some((re) => re.test(text))) return false;
+      return words.test(ctx);
     })
     .map((el) => el.closest("button, a, [role='button'], .ant-btn, .el-button") || el);
   const target = candidates.find((el) => !el.disabled && el.getAttribute("aria-disabled") !== "true");
@@ -5948,18 +6388,15 @@ async function openEditSection() {
 function repeatFieldGoesToAi(info, profile) {
   // A missing fact is not a prompt to invent an experience. Open questions
   // remain eligible for AI in their separate pass.
-  if (info.group === "award" && info.pick === "certificate") {
-    const hasCerts = (Array.isArray(profile.certificates) && profile.certificates.length > 0)
-      || (typeof profile.certificates === "string" && !!profile.certificates.trim())
-      || (profile.awards || []).some((item) => CERT_AWARD.test(item?.name || ""));
-    return !hasCerts && info.row === 0;
+  if (info.group === "certification" || (info.group === "award" && info.pick === "certificate")) {
+    return certificationRows(profile).length === 0 && info.row === 0;
   }
-  if (info.unmatched || info.record || info.group === "award" || info.group === "campus" || info.group === "skill" || info.group === "language") return false;
+  if (info.unmatched || info.record || info.group === "award" || info.group === "campus" || info.group === "skill" || info.group === "language" || info.group === "paper") return false;
   if (info.group === "project" && info.kind === "responsibilities") {
     const row = (profile.projects || [])[info.row];
     return !!(row && !row.responsibilities && row.description);
   }
-  if (["description", "responsibilities", "summary", "link", "teamSize"].includes(info.kind)) return false;
+  if (["description", "responsibilities", "summary", "link", "teamSize", "thesis"].includes(info.kind)) return false;
   const saved = info.group === "education" ? educationRows(profile) : info.group === "experience" ? profile.experiences || [] : profile.projects || [];
   return saved.length === 0 && info.row === 0 && !info.degreeHint;
 }
@@ -6057,9 +6494,39 @@ function customValueAlternatives(value, kind = "", field = null) {
     const y = cohortMatch[1];
     for (const item of [`${y}届`, `${y}年毕业`, `${y}年`, y]) if (item !== v && !out.includes(item)) out.push(item);
   }
-  // Major category fallback when exact major isn't in a fixed dropdown
-  if (kind === "major" || (field && /专业|major|field of study/i.test(fieldHaystack(field)))) {
+  // Major category / 教育部一级学科 fallback when exact major/discipline isn't in a fixed dropdown
+  if (kind === "major" || kind === "majorCategory" || (field && /专业|学科|major|field of study/i.test(fieldHaystack(field)))) {
+    const disc = disciplineOfMajor(v);
+    if (disc && disc !== v && !out.includes(disc)) out.push(disc);
     for (const cat of majorCategoryAlternatives(v)) if (cat !== v && !out.includes(cat)) out.push(cat);
+  }
+  // 论文作者顺序同义词（「第一作者」↔「一作」「第1作者」「1」「独立作者」等）
+  if (kind === "authorOrder" || (field && /作者顺序|作者排名|第几作者|author/i.test(fieldHaystack(field)))) {
+    const authorGroups = [
+      ["第一作者", "一作", "第1作者", "1", "独立作者", "通讯作者", "First Author"],
+      ["共同第一作者", "共一", "并列第一作者", "第一作者", "一作", "Co-first Author"],
+      ["第二作者", "二作", "第2作者", "2", "Second Author"],
+      ["第三作者", "三作", "第3作者", "3", "Third Author"],
+      ["通讯作者", "通信作者", "Corresponding Author"],
+    ];
+    for (const grp of authorGroups) {
+      if (grp.some((item) => item.toLowerCase() === v.toLowerCase())) {
+        for (const item of grp) if (item !== v && !out.includes(item)) out.push(item);
+      }
+    }
+  }
+  // 学术成果类型同义词
+  if (kind === "type" && field && /成果|论文|专利|著作/i.test(fieldHaystack(field))) {
+    const paperTypeGroups = [
+      ["论文", "学术论文", "期刊论文", "会议论文", "Paper"],
+      ["专利", "发明专利", "实用新型", "实用新型专利", "专利成果", "Patent"],
+      ["专著", "学术专著", "著作", "出版物", "Book"],
+    ];
+    for (const grp of paperTypeGroups) {
+      if (grp.some((item) => item.toLowerCase() === v.toLowerCase())) {
+        for (const item of grp) if (item !== v && !out.includes(item)) out.push(item);
+      }
+    }
   }
   // Rich CN+EN semantic synonym groups (politics, nationality, recruitmentType, availability/duration)
   for (const group of SEMANTIC_SYNONYM_GROUPS) {
@@ -6368,7 +6835,7 @@ function matchFlatField(field, rawProfile) {
   }
   for (const rule of BASIC_FIELD_RULES) {
     if (!basicRuleMatches(rule, field)) continue;
-    let value = rule.get(profile);
+    let value = rule.get(profile, field);
     if (!value) continue;
     if (rule.cohort && field.options) {
       const cohort = deriveGraduationCohort(profile);
@@ -7938,7 +8405,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     candidates = candidates.map((question) => {
       const field = fields.find((f) => f.id === question.id);
       const rep = field ? repeats.get(field.id) : null;
-      return field?.savedEntries && (!rep || rep.pick === "certificate") ? { ...question, saved: field.savedEntries } : question;
+      return field?.savedEntries && (!rep || rep.pick === "certificate" || rep.group === "certification") ? { ...question, saved: field.savedEntries } : question;
     });
     const tooLong = new Set();
     // Saved text longer than the box allows (自我评价 496 字 into 300) is cut back
@@ -8395,7 +8862,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       parts.push(aiError ? `${stillManual} 个字段没能自动填（${aiError}）` : `${stillManual} 个字段简历里没有对应信息，需要自己填`);
     }
     const added = options.added || [];
-    const missing = missingRepeatCounts(profile, rowIndexes, false, true).filter(({ group }) => modules.has(group));
+    const missing = missingRepeatCounts(profile, rowIndexes, false, true).filter(({ group }) => modules.has(moduleOfGroup(group)));
     // 整类经历都已经以卡片存在页面上（上次存好的）：不再点「添加」弹一张空表出来。
     const cardsOnPage = savedRecordsOnPage(profile, pageText);
     const empty = emptyModules(profile, rowIndexes, fields).filter(({ group, saved }) => modules.has(moduleOfGroup(group)) && (cardsOnPage.get(group)?.size || 0) < saved);
@@ -8758,7 +9225,7 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
       const exam = group.fields.map(({ info }) => info.exam).find(Boolean);
       if (exam && EXAM_NAMES[exam]) content.name = EXAM_NAMES[exam];
     }
-    const anchor = group.category === "education" ? "school" : group.category === "experience" ? "company" : "name";
+    const anchor = group.category === "education" ? "school" : group.category === "experience" ? "company" : group.category === "paper" ? "title" : "name";
     if (!content[anchor] || !Object.entries(content).some(([key, value]) => key !== anchor && value)) {
       withdrawals.push({ kind: "record", category: group.category, captureKey });
       savedFields.push(...members);
@@ -8820,9 +9287,9 @@ function profileChoices(profile) {
   for (const item of profile.customFields || []) {
     if (item?.label && item?.value) choices.push({ ref: `custom:${item.id || item.label}`, label: item.label, value: String(item.value) });
   }
-  const columns = { school: "学校", major: "专业", department: "院系 / 部门", degree: "学历", gpa: "GPA", start: "开始时间", end: "结束时间", company: "公司", role: "角色/职位", name: "名称", description: "描述", responsibilities: "职责", link: "项目链接", teamSize: "参加人数", issuer: "颁发单位", level: "等级 / 程度", category: "类别", date: "日期", language: "语种", score: "分数" };
-  for (const [group, label] of [["education", "教育"], ["experience", "工作/实习"], ["project", "项目"], ["award", "获奖"], ["campus", "校园经历"], ["skill", "技能"], ["language", "语言"]]) {
-    rowsForGroup(profile, group, true).forEach((row, index) => { for (const [key, text] of Object.entries(columns)) if (row[key]) choices.push({ ref: `${recordReference(group, row)}:${key}`, label: `${label} ${index + 1}（${row.school || row.company || row.name || row.degree || ""}）${row.__memoryLabel ? ` · ${row.__memoryLabel}` : ""} · ${text}`, value: String(row[key]) }); });
+  const columns = { school: "学校", major: "专业", department: "院系 / 部门", degree: "学历", gpa: "GPA", start: "开始时间", end: "结束时间", company: "公司", role: "角色/职位", name: "名称", title: "题目 / 名称", type: "类型", journal: "期刊 / 会议 / 公开号", publishDate: "发表日期", authorOrder: "作者顺序", summary: "简介", description: "描述", responsibilities: "职责", link: "项目链接", teamSize: "参加人数", issuer: "颁发单位", level: "等级 / 程度", category: "类别", date: "日期", language: "语种", score: "分数 / 等级", number: "证书编号" };
+  for (const [group, label] of [["education", "教育"], ["experience", "工作/实习"], ["project", "项目"], ["award", "获奖"], ["campus", "校园经历"], ["skill", "技能"], ["language", "语言"], ["paper", "学术成果"], ["certification", "技能证书"]]) {
+    rowsForGroup(profile, group, true).forEach((row, index) => { for (const [key, text] of Object.entries(columns)) if (row[key]) choices.push({ ref: `${recordReference(group, row)}:${key}`, label: `${label} ${index + 1}（${row.school || row.company || row.title || row.name || row.degree || ""}）${row.__memoryLabel ? ` · ${row.__memoryLabel}` : ""} · ${text}`, value: String(row[key]) }); });
     const text = (profile.library || []).find((entry) => entry.category === group && entry.content.text)?.content.text || profile.summaries?.[group];
     if (text) choices.push({ ref: `summary:${group}`, label: `${label} · 整段原文`, value: String(text) });
     for (const entry of profile.library || []) {
@@ -9172,6 +9639,11 @@ module.exports = {
   deriveSmartProfileValue,
   isChineseSplitNameField,
   majorCategoryAlternatives,
+  deriveFirstLevelDiscipline,
+  paperRows,
+  certificationRows,
+  paperFieldKind,
+  certificationFieldKind,
   splitMultiValues,
   matchMultiChoiceField,
   isAutoParseAtsUrl,

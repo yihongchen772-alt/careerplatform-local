@@ -29,6 +29,8 @@ import {
   type CampusRow,
   type SkillRow,
   type LanguageRow,
+  type PaperRow,
+  type CertificationRow,
   type ProfileVariant,
 } from "@/lib/application-profile";
 import { mergeFactRows } from "@/lib/application-memory";
@@ -66,6 +68,8 @@ const emptyAward: AwardRow = { name: "", issuer: "", level: "", date: "", descri
 const emptyCampus: CampusRow = { name: "", role: "", level: "", start: "", end: "", description: "" };
 const emptySkill: SkillRow = { name: "", level: "", category: "", description: "" };
 const emptyLanguage: LanguageRow = { name: "", language: "", score: "", date: "" };
+const emptyPaper: PaperRow = { title: "", type: "", journal: "", publishDate: "", authorOrder: "", summary: "" };
+const emptyCertification: CertificationRow = { name: "", issuer: "", date: "", score: "", number: "" };
 
 /**
  * The 网申 facts the account profile above doesn't hold and the resume
@@ -153,6 +157,8 @@ export function ApplicationProfileCard({
       campus: activeVariant?.campus?.map((x) => ({ ...x })),
       skills: activeVariant?.skills?.map((x) => ({ ...x })),
       languages: activeVariant?.languages?.map((x) => ({ ...x })),
+      papers: activeVariant?.papers?.map((x) => ({ ...x })),
+      certifications: activeVariant?.certifications?.map((x) => ({ ...x })),
       extras: { ...source.extras },
     };
     setProfile((p) => ({ ...p, variants: [...p.variants, variant] }));
@@ -163,7 +169,7 @@ export function ApplicationProfileCard({
   const setVariant = (patch: Partial<ProfileVariant>) =>
     setProfile((p) => ({ ...p, variants: p.variants.map((v) => (v.id === active ? { ...v, ...patch } : v)) }));
 
-  function updateSection<K extends "awards" | "campus" | "skills" | "languages">(
+  function updateSection<K extends "awards" | "campus" | "skills" | "languages" | "papers" | "certifications">(
     key: K,
     updater: (current: NonNullable<ApplicationProfile[K]>) => NonNullable<ApplicationProfile[K]>
   ) {
@@ -180,7 +186,7 @@ export function ApplicationProfileCard({
     });
   }
 
-  function listOf<K extends "awards" | "campus" | "skills" | "languages">(key: K): { rows: NonNullable<ApplicationProfile[K]>; custom: boolean } {
+  function listOf<K extends "awards" | "campus" | "skills" | "languages" | "papers" | "certifications">(key: K): { rows: NonNullable<ApplicationProfile[K]>; custom: boolean } {
     if (activeVariant && activeVariant[key] !== undefined) {
       return { rows: activeVariant[key] as NonNullable<ApplicationProfile[K]>, custom: true };
     }
@@ -191,6 +197,8 @@ export function ApplicationProfileCard({
   const campusView = listOf("campus");
   const skillsView = listOf("skills");
   const languagesView = listOf("languages");
+  const papersView = listOf("papers");
+  const certificationsView = listOf("certifications");
 
   async function handleSave() {
     setSaving(true);
@@ -221,6 +229,8 @@ export function ApplicationProfileCard({
           campus: activeVariant?.campus !== undefined ? (p.campus ?? []) : mergeFactRows("campus", p.campus ?? [], res.data.campus ?? [], 20),
           skills: activeVariant?.skills !== undefined ? (p.skills ?? []) : mergeFactRows("skill", p.skills ?? [], res.data.skills ?? [], 30),
           languages: activeVariant?.languages !== undefined ? (p.languages ?? []) : mergeFactRows("language", p.languages ?? [], res.data.languages ?? [], 10),
+          papers: activeVariant?.papers !== undefined ? (p.papers ?? []) : mergeFactRows("paper", p.papers ?? [], res.data.papers ?? [], 30),
+          certifications: activeVariant?.certifications !== undefined ? (p.certifications ?? []) : mergeFactRows("certification", p.certifications ?? [], res.data.certifications ?? [], 30),
         };
         if (!activeVariant) return nextBase;
         return {
@@ -234,6 +244,8 @@ export function ApplicationProfileCard({
                   campus: v.campus !== undefined ? mergeFactRows("campus", v.campus, res.data.campus ?? [], 20) : undefined,
                   skills: v.skills !== undefined ? mergeFactRows("skill", v.skills, res.data.skills ?? [], 30) : undefined,
                   languages: v.languages !== undefined ? mergeFactRows("language", v.languages, res.data.languages ?? [], 10) : undefined,
+                  papers: v.papers !== undefined ? mergeFactRows("paper", v.papers, res.data.papers ?? [], 30) : undefined,
+                  certifications: v.certifications !== undefined ? mergeFactRows("certification", v.certifications, res.data.certifications ?? [], 30) : undefined,
                 }
           ),
         };
@@ -503,6 +515,115 @@ export function ApplicationProfileCard({
           {languagesView.rows.map((row, i) => <RecordShell key={i} className="sm:grid-cols-4" startOpen={!row.name} summary={[row.language, row.name, row.score, row.date].filter(Boolean).join(" · ")} onDelete={activeVariant && !languagesView.custom ? undefined : () => updateSection("languages", (rows) => rows.filter((_, j) => j !== i))}>
             {([["name", "考试 / 证书", "CET-6 / 雅思"], ["score", "分数", "580 / 7.0"], ["language", "语种", "英语（可不填）"], ["date", "考试时间", "2023-06"]] as const).map(([key, label, hint]) => <Field key={key} label={label}><Input value={row[key]} disabled={!!activeVariant && !languagesView.custom} placeholder={hint} onChange={(event) => updateSection("languages", (rows) => rows.map((item, j) => j === i ? { ...item, [key]: event.target.value } : item))} /></Field>)}
           </RecordShell>)}
+        </section>
+
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">学术论文 / 专利{activeVariant ? (papersView.custom ? `（${activeVariant.name} · 独立）` : "（跟随默认资料）") : ""}</p>
+            <div className="flex items-center gap-1.5">
+              {activeVariant && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setVariant({
+                      papers: papersView.custom ? undefined : (profile.papers ?? []).map((item) => ({ ...item })),
+                    })
+                  }
+                >
+                  {papersView.custom ? "恢复跟随默认" : "本方案单独设置"}
+                </Button>
+              )}
+              <Button size="sm" variant="outline" disabled={papersView.rows.length >= 30 || (!!activeVariant && !papersView.custom)} onClick={() => updateSection("papers", (rows) => [...rows, { ...emptyPaper }])}><Plus className="size-4" />添加成果</Button>
+            </div>
+          </div>
+          {!papersView.rows.length && (
+            <p className="text-xs text-muted-foreground">
+              论文、专著、发明专利、软件著作权等，一项一条。北森、央国企和高校研究所网申的「论文/专著」「学术成果」重复块会按这里自动添加并逐项填写；留空时仍会兼容回退下方「毕业论文」。
+            </p>
+          )}
+          {papersView.rows.map((row, i) => (
+            <RecordShell
+              key={i}
+              className="sm:grid-cols-3"
+              startOpen={!row.title}
+              summary={[row.type, row.title, row.journal, row.publishDate].filter(Boolean).join(" · ")}
+              onDelete={activeVariant && !papersView.custom ? undefined : () => updateSection("papers", (rows) => rows.filter((_, j) => j !== i))}
+            >
+              <Field label="题目 / 名称" className="sm:col-span-2">
+                <Input value={row.title} disabled={!!activeVariant && !papersView.custom} placeholder="如 基于多传感器融合的机器人控制研究" onChange={(event) => updateSection("papers", (rows) => rows.map((item, j) => (j === i ? { ...item, title: event.target.value } : item)))} />
+              </Field>
+              <Field label="类型">
+                <Input value={row.type} disabled={!!activeVariant && !papersView.custom} placeholder="论文 / 专利 / 专著" onChange={(event) => updateSection("papers", (rows) => rows.map((item, j) => (j === i ? { ...item, type: event.target.value } : item)))} />
+              </Field>
+              <Field label="期刊 / 会议 / 公开号">
+                <Input value={row.journal} disabled={!!activeVariant && !papersView.custom} placeholder="如 IEEE ICRA / CN118000000A" onChange={(event) => updateSection("papers", (rows) => rows.map((item, j) => (j === i ? { ...item, journal: event.target.value } : item)))} />
+              </Field>
+              <Field label="发表 / 公开时间">
+                <Input value={row.publishDate} disabled={!!activeVariant && !papersView.custom} placeholder="2025-06" onChange={(event) => updateSection("papers", (rows) => rows.map((item, j) => (j === i ? { ...item, publishDate: event.target.value } : item)))} />
+              </Field>
+              <Field label="作者顺序">
+                <Input value={row.authorOrder} disabled={!!activeVariant && !papersView.custom} placeholder="第一作者 / 第二作者 / 发明人" onChange={(event) => updateSection("papers", (rows) => rows.map((item, j) => (j === i ? { ...item, authorOrder: event.target.value } : item)))} />
+              </Field>
+              <Field label="简介 / 个人贡献" className="sm:col-span-3">
+                <Textarea rows={2} value={row.summary} disabled={!!activeVariant && !papersView.custom} placeholder="核心研究内容、创新点或个人主要贡献" onChange={(event) => updateSection("papers", (rows) => rows.map((item, j) => (j === i ? { ...item, summary: event.target.value } : item)))} />
+              </Field>
+            </RecordShell>
+          ))}
+        </section>
+
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">资格 / 技能证书{activeVariant ? (certificationsView.custom ? `（${activeVariant.name} · 独立）` : "（跟随默认资料）") : ""}</p>
+            <div className="flex items-center gap-1.5">
+              {activeVariant && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setVariant({
+                      certifications: certificationsView.custom ? undefined : (profile.certifications ?? []).map((item) => ({ ...item })),
+                    })
+                  }
+                >
+                  {certificationsView.custom ? "恢复跟随默认" : "本方案单独设置"}
+                </Button>
+              )}
+              <Button size="sm" variant="outline" disabled={certificationsView.rows.length >= 30 || (!!activeVariant && !certificationsView.custom)} onClick={() => updateSection("certifications", (rows) => [...rows, { ...emptyCertification }])}><Plus className="size-4" />添加证书</Button>
+            </div>
+          </div>
+          {!certificationsView.rows.length && (
+            <p className="text-xs text-muted-foreground">
+              计算机等级、软考、教资、注会、驾照等职业资格或技能证书，一本一条。网申里的「技能证书」「资格证书」重复块会自动逐条填表；留空时仍会兼容回退下方「职业资格 / 技能证书」文本。
+            </p>
+          )}
+          {certificationsView.rows.map((row, i) => (
+            <RecordShell
+              key={i}
+              className="sm:grid-cols-3"
+              startOpen={!row.name}
+              summary={[row.name, row.score, row.issuer, row.date].filter(Boolean).join(" · ")}
+              onDelete={activeVariant && !certificationsView.custom ? undefined : () => updateSection("certifications", (rows) => rows.filter((_, j) => j !== i))}
+            >
+              <Field label="证书名称" className="sm:col-span-2">
+                <Input value={row.name} disabled={!!activeVariant && !certificationsView.custom} placeholder="如 全国计算机二级证书 / 软件设计师" onChange={(event) => updateSection("certifications", (rows) => rows.map((item, j) => (j === i ? { ...item, name: event.target.value } : item)))} />
+              </Field>
+              <Field label="等级 / 成绩">
+                <Input value={row.score} disabled={!!activeVariant && !certificationsView.custom} placeholder="如 优秀 / 中级 / 85" onChange={(event) => updateSection("certifications", (rows) => rows.map((item, j) => (j === i ? { ...item, score: event.target.value } : item)))} />
+              </Field>
+              <Field label="颁发 / 发证机构">
+                <Input value={row.issuer} disabled={!!activeVariant && !certificationsView.custom} placeholder="如 教育部教育考试院" onChange={(event) => updateSection("certifications", (rows) => rows.map((item, j) => (j === i ? { ...item, issuer: event.target.value } : item)))} />
+              </Field>
+              <Field label="获得 / 发证时间">
+                <Input value={row.date} disabled={!!activeVariant && !certificationsView.custom} placeholder="2024-05" onChange={(event) => updateSection("certifications", (rows) => rows.map((item, j) => (j === i ? { ...item, date: event.target.value } : item)))} />
+              </Field>
+              <Field label="证书编号（可选）">
+                <Input value={row.number} disabled={!!activeVariant && !certificationsView.custom} placeholder="仅存本机用于填表" onChange={(event) => updateSection("certifications", (rows) => rows.map((item, j) => (j === i ? { ...item, number: event.target.value } : item)))} />
+              </Field>
+            </RecordShell>
+          ))}
         </section>
 
         <section className="space-y-3">

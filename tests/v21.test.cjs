@@ -27,7 +27,8 @@ test("专业技能 rows: name, level, category; language levels and certificates
   // A language's level is the language row's (v1.37), never a skill's.
   assert.equal(kind(core.resolveRepeatField(field("熟练程度", "语言能力", { tag: "select", options: ["一般", "良好"] }), new Map())), "language:level");
   assert.equal(core.resolveRepeatField(field("使用时长", "专业技能"), new Map()), null);
-  assert.equal(core.sectionGroup("技能证书"), null);
+  // v2.8.0: 技能证书 has its own repeatable certification group, staying out of skill.
+  assert.equal(core.sectionGroup("技能证书"), "certification");
   assert.equal(core.fieldModule(field("技能名称", "专业技能"), core.resolveRepeatField(field("技能名称", "专业技能"), new Map())), "skill");
   // A saved level finds the nearest step among the page's own words.
   assert.equal(core.skillLevelOption({ options: ["一般", "良好", "熟练", "精通"] }, "熟悉"), "良好");

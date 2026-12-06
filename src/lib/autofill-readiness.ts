@@ -6,9 +6,11 @@ import {
   parseApplicationProfile,
   type ApplicationProfile,
   type AwardRow,
+  type CertificationRow,
   type EducationRow,
   type ExperienceRow,
   type LanguageRow,
+  type PaperRow,
   type ProjectRow,
   type SkillRow,
 } from "./application-profile";
@@ -20,11 +22,11 @@ import { semanticMemoryLabel } from "./autofill-answer-scope";
 // ============================================================================
 
 export const PROFILE_REF_REGEX =
-  /^(?:name|phone|email|gender|birthDate|currentCity|preferredCities|country|nationality|englishName|exchange|targetRole|recruitmentType|acceptConvert|selfIntro|politics|hometown|ethnicity|english|wechat|qq|expectedSalary|availableFrom|internshipDuration|address|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|idType|idNumber|passportNumber|custom:[^:]{1,120}|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|relativeInCompany|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|emergencyName|emergencyRelation|emergencyPhone|employmentStatus|workYears|currentSalary|noticePeriod|leaveReason|managementScale|nonCompete|summary:(?:education|experience|project|award|campus|skill|language)(?::memory:[^:]+:[^:]+)?|row:(?:education|experience|project|award|campus|skill|language):(?:memory:[^:]+:[^:]+|[^:]+):(?:school|major|department|degree|gpa|start|end|company|role|name|description|responsibilities|link|teamSize|issuer|level|category|date|language|score|range|summary))$/;
+  /^(?:name|phone|email|gender|birthDate|currentCity|preferredCities|country|nationality|englishName|exchange|targetRole|recruitmentType|acceptConvert|selfIntro|politics|hometown|ethnicity|english|wechat|qq|expectedSalary|availableFrom|internshipDuration|address|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|idType|idNumber|passportNumber|custom:[^:]{1,120}|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|relativeInCompany|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|emergencyName|emergencyRelation|emergencyPhone|employmentStatus|workYears|currentSalary|noticePeriod|leaveReason|managementScale|nonCompete|summary:(?:education|experience|project|award|campus|skill|language|paper|certification)(?::memory:[^:]+:[^:]+)?|row:(?:education|experience|project|award|campus|skill|language|paper|certification):(?:memory:[^:]+:[^:]+|[^:]+):(?:school|major|department|degree|gpa|start|end|company|role|name|title|type|journal|publishDate|authorOrder|number|description|responsibilities|link|teamSize|issuer|level|category|date|language|score|range|summary))$/;
 
 /** Canonical profile slots safe for portable packs / multi-profile mapping sync (excludes custom:* and memory:* IDs). */
 export const PORTABLE_MAPPING_REF_REGEX =
-  /^(?:name|phone|email|gender|birthDate|currentCity|preferredCities|country|nationality|englishName|exchange|targetRole|recruitmentType|acceptConvert|selfIntro|politics|hometown|ethnicity|english|wechat|qq|expectedSalary|availableFrom|internshipDuration|address|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|idType|idNumber|passportNumber|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|relativeInCompany|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|emergencyName|emergencyRelation|emergencyPhone|employmentStatus|workYears|currentSalary|noticePeriod|leaveReason|managementScale|nonCompete|summary:(?:education|experience|project|award|campus|skill|language)|row:(?:education|experience|project|award|campus|skill|language):\d+:(?:school|major|department|degree|gpa|start|end|company|role|name|description|responsibilities|link|teamSize|issuer|level|category|date|language|score|range|summary))$/;
+  /^(?:name|phone|email|gender|birthDate|currentCity|preferredCities|country|nationality|englishName|exchange|targetRole|recruitmentType|acceptConvert|selfIntro|politics|hometown|ethnicity|english|wechat|qq|expectedSalary|availableFrom|internshipDuration|address|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|idType|idNumber|passportNumber|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|relativeInCompany|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|emergencyName|emergencyRelation|emergencyPhone|employmentStatus|workYears|currentSalary|noticePeriod|leaveReason|managementScale|nonCompete|summary:(?:education|experience|project|award|campus|skill|language|paper|certification)|row:(?:education|experience|project|award|campus|skill|language|paper|certification):\d+:(?:school|major|department|degree|gpa|start|end|company|role|name|title|type|journal|publishDate|authorOrder|number|description|responsibilities|link|teamSize|issuer|level|category|date|language|score|range|summary))$/;
 
 export const FORBIDDEN_MEMORY_LABEL_RE =
   /密码|验证码|口令|动态码|password|passcode|captcha|one.?time.?code|\botp\b|\bpin\b/i;
@@ -74,6 +76,8 @@ const ROW_CATEGORY_LABELS: Record<string, string> = {
   campus: "校园经历",
   skill: "专业技能",
   language: "语言成绩",
+  paper: "学术成果",
+  certification: "技能证书",
 };
 
 const ROW_FIELD_LABELS: Record<string, string> = {
@@ -87,6 +91,12 @@ const ROW_FIELD_LABELS: Record<string, string> = {
   company: "公司",
   role: "岗位/角色",
   name: "名称",
+  title: "题目/名称",
+  type: "类型",
+  journal: "期刊/公开号",
+  publishDate: "发表时间",
+  authorOrder: "作者顺序",
+  number: "证书编号",
   description: "描述",
   responsibilities: "职责",
   link: "链接",
@@ -320,6 +330,8 @@ export type ReadinessProfileInput = {
   campus?: ApplicationProfile["campus"];
   profileSkills?: SkillRow[];
   languages?: LanguageRow[];
+  papers?: PaperRow[];
+  certifications?: CertificationRow[];
   family?: ApplicationProfile["family"];
   extras?: Record<string, string | null | undefined>;
   customFields?: ApplicationProfile["customFields"];
@@ -457,6 +469,8 @@ export function evaluateAutofillReadiness(
   const awards = input.awards ?? parsedApp.awards ?? [];
   const profileSkills = input.profileSkills ?? parsedApp.skills ?? [];
   const languages = input.languages ?? parsedApp.languages ?? [];
+  const papers = input.papers ?? parsedApp.papers ?? [];
+  const certifications = input.certifications ?? parsedApp.certifications ?? [];
   const family = input.family ?? parsedApp.family ?? [];
   const extras: Record<string, string> = {
     ...parsedApp.extras,
@@ -741,22 +755,33 @@ export function evaluateAutofillReadiness(
 
   {
     const structuredSkillCount = profileSkills.filter((s) => cleanText(s.name)).length;
+    const structuredCertCount = certifications.filter((c) => cleanText(c.name)).length;
     const textSkillTokens = parseSkillTokens(userSkillsRaw);
     const totalSkillCount = Math.max(structuredSkillCount, textSkillTokens.length);
-    const status: ReadinessStatus = totalSkillCount >= 3 ? "ready" : totalSkillCount >= 1 ? "partial" : "missing";
+    const effectiveSkillAndCertCount = totalSkillCount + structuredCertCount;
+    const status: ReadinessStatus = effectiveSkillAndCertCount >= 3 ? "ready" : effectiveSkillAndCertCount >= 1 ? "partial" : "missing";
     const displaySkills = structuredSkillCount > 0
       ? profileSkills.filter((s) => cleanText(s.name)).map((s) => s.name).slice(0, 5).join("、")
       : textSkillTokens.slice(0, 5).join("、");
+    const certNote = structuredCertCount > 0 ? ` · 证书 ${structuredCertCount} 项` : "";
+    const summaryText = totalSkillCount > 0
+      ? `${displaySkills}${totalSkillCount > 5 ? ` 等 ${totalSkillCount} 项` : ""}${certNote}`
+      : structuredCertCount > 0
+        ? `已维护 ${structuredCertCount} 项资格/技能证书（${certifications.filter((c) => cleanText(c.name)).slice(0, 2).map((c) => c.name).join("、")}）`
+        : "未填写技能标签";
     pushItem({
       id: "skills_tags",
       category: "academics",
-      title: "专业技能标签",
+      title: "专业技能标签与资格证书",
       status,
       priority: "high",
       weight: 4,
-      atsExamples: "Moka / 飞书招聘 / Workday / 实习僧技能栏",
-      currentSummary: totalSkillCount > 0 ? `${displaySkills}${totalSkillCount > 5 ? ` 等 ${totalSkillCount} 项` : ""}` : "未填写技能标签",
-      tip: status === "ready" ? `已维护 ${totalSkillCount} 项核心技能` : "建议填写至少 3 个核心技能标签（用逗号分隔），提升技能模块自动匹配率",
+      atsExamples: "Moka / 飞书招聘 / Workday / 北森技能与证书栏",
+      currentSummary: summaryText,
+      tip:
+        status === "ready"
+          ? `已维护 ${totalSkillCount} 项核心技能${structuredCertCount > 0 ? `、${structuredCertCount} 项结构化证书` : ""}`
+          : "建议填写至少 3 个核心技能标签（或在网申资料补充结构化资格/技能证书），提升自动匹配率",
       quickFill: {
         mode: "inline",
         fields: [
@@ -852,21 +877,28 @@ export function evaluateAutofillReadiness(
   {
     const nonEmptyAwards = awards.filter((a) => cleanText(a.name));
     const completeAwards = nonEmptyAwards.filter((a) => cleanText(a.level) || cleanText(a.date));
+    const nonEmptyPapers = papers.filter((p) => cleanText(p.title));
+    const completePapers = nonEmptyPapers.filter((p) => cleanText(p.journal) || cleanText(p.publishDate) || cleanText(p.type));
+    const totalItemsCount = nonEmptyAwards.length + nonEmptyPapers.length;
     const status: ReadinessStatus =
-      nonEmptyAwards.length === 0 ? "missing" : completeAwards.length > 0 ? "ready" : "partial";
+      totalItemsCount === 0
+        ? "missing"
+        : completeAwards.length > 0 || completePapers.length > 0
+          ? "ready"
+          : "partial";
+    const summaryParts: string[] = [];
+    if (nonEmptyAwards.length > 0) summaryParts.push(`奖项 ${nonEmptyAwards.length} 项（如 ${nonEmptyAwards[0].name}）`);
+    if (nonEmptyPapers.length > 0) summaryParts.push(`学术成果 ${nonEmptyPapers.length} 项（如 ${nonEmptyPapers[0].title}）`);
     pushItem({
       id: "awards_honors",
       category: "experience",
-      title: "荣誉奖项 / 竞赛经历",
+      title: "荣誉奖项 / 学术成果（论文与专利）",
       status,
       priority: "nice",
       weight: 4,
-      atsExamples: "校招 / 央国企 / 华为 / 研究所 / 银行高频加分栏",
-      currentSummary:
-        nonEmptyAwards.length === 0
-          ? "暂无荣誉奖项"
-          : `${nonEmptyAwards.length} 项（如 ${nonEmptyAwards[0].name}）`,
-      tip: status === "ready" ? "荣誉奖项已录入" : "录入 1-3 项代表性奖学金或竞赛奖项，含级别与获奖时间",
+      atsExamples: "校招 / 央国企 / 华为 / 研究所 / 北森高频加分栏",
+      currentSummary: summaryParts.length > 0 ? summaryParts.join(" · ") : "暂无荣誉奖项或学术成果",
+      tip: status === "ready" ? "荣誉奖项或学术成果已结构化录入" : "录入 1-3 项代表性奖学金、竞赛奖项，或在网申资料补充学术论文/专利条目",
       quickFill: {
         mode: "inline",
         fields: [

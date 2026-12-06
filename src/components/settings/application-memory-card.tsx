@@ -11,8 +11,8 @@ import { updateApplicationMemory, deleteApplicationMemory, mergeApplicationMemor
 import { MEMORY_CATEGORIES, type MemoryView, type MemoryContent } from "@/lib/application-memory";
 import { cn } from "@/lib/utils";
 
-const columns: Record<string, string> = { name: "名称", company: "公司 / 单位", school: "学校", role: "职位 / 角色", major: "专业", degree: "学历", gpa: "GPA", start: "开始时间", end: "结束时间", date: "获奖时间", issuer: "颁发单位", level: "奖项等级", description: "描述 / 成果", responsibilities: "个人职责与成果", link: "项目链接", teamSize: "参加人数", text: "整段原文", score: "分数", language: "语种" };
-const memoryTitle = (row: MemoryView) => row.content.name || row.content.company || row.content.school || `${MEMORY_CATEGORIES[row.category]}（整段原文）`;
+const columns: Record<string, string> = { name: "名称", title: "题目 / 名称", type: "类型", journal: "期刊 / 公开号", publishDate: "发表时间", authorOrder: "作者顺序", summary: "简介", number: "证书编号", company: "公司 / 单位", school: "学校", role: "职位 / 角色", major: "专业", degree: "学历", gpa: "GPA", start: "开始时间", end: "结束时间", date: "获得时间", issuer: "颁发单位", level: "等级 / 级别", description: "描述 / 成果", responsibilities: "个人职责与成果", link: "项目链接", teamSize: "参加人数", text: "整段原文", score: "分数 / 成绩", language: "语种" };
+const memoryTitle = (row: MemoryView) => row.content.title || row.content.name || row.content.company || row.content.school || `${MEMORY_CATEGORIES[row.category]}（整段原文）`;
 type Draft = { content: MemoryContent; enabled: boolean; revision: number };
 
 export function ApplicationMemoryCard({ initial }: { initial: MemoryView[] }) {

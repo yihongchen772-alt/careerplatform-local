@@ -87,9 +87,9 @@ async function syncPendingToResumeTemplate(
     }
     (profile as Record<string, unknown>)[list] = rows;
     await tx.user.update({ where: { id: userId }, data: { applicationProfile: profile as Prisma.InputJsonValue } });
-    const title = change.content.name || change.content.company || change.content.school || MEMORY_CATEGORIES[change.category];
-    const meta = [change.content.role || change.content.major || change.content.level, [change.content.start || change.content.date, change.content.end].filter(Boolean).join(" - ")].filter(Boolean).join(" | ");
-    const body = [change.content.description, change.content.responsibilities, change.content.text].filter(Boolean).join("\n");
+    const title = change.content.title || change.content.name || change.content.company || change.content.school || MEMORY_CATEGORIES[change.category];
+    const meta = [change.content.role || change.content.major || change.content.level || change.content.journal || change.content.issuer, [change.content.start || change.content.date || change.content.publishDate, change.content.end].filter(Boolean).join(" - ")].filter(Boolean).join(" | ");
+    const body = [change.content.description, change.content.responsibilities, change.content.summary, change.content.text].filter(Boolean).join("\n");
     snippet = `【${MEMORY_CATEGORIES[change.category]}】${title}${meta ? `（${meta}）` : ""}${body ? `\n${body}` : ""}`;
   } else {
     await answerToProfile(tx, userId, { questionLabel: change.label, profileKey: change.profileKey }, change.value);

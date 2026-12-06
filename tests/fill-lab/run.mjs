@@ -888,6 +888,98 @@ Object.assign(suites, {
     { label: "语言能力 成绩", read: hj("vm.lang[0] && vm.lang[0].score"), expect: /560/ },
     { label: "弹窗都已关闭", read: hj("vm.modal.open ? 'open' : 'closed'"), expect: "closed" },
   ], { wait: 800, options: { expandBlocks: true }, profile: (p) => { p.rank = "前 20%"; p.expectedSalary = "30"; p.education[0].major = "统计学 · 因果推断方向"; } }],
+  "v280-guidance-papers-certs": [[
+    { label: "姓名", read: val("#b-name"), expect: "林晓舟" },
+    { label: "教育部一级学科", read: sel("#b-disc"), expect: "统计学" },
+    { label: "现月薪(税前)", read: val("#b-salary"), expect: "18000" },
+    { label: "亲属任职合规单选", read: `document.querySelector("input[name='rel_co']:checked")?.value || ""`, expect: "否" },
+    { label: "亲属姓名留空不误填", read: val("#b-rel-name"), expect: "" },
+    { label: "亲属联系方式留空不误填", read: val("#b-rel-phone"), expect: "" },
+    { label: "长引导语教育1 学校", read: val("#e0-school"), expect: "复旦大学" },
+    { label: "长引导语教育1 专业", read: val("#e0-major"), expect: "统计学" },
+    { label: "其他学校留空", read: val("#e0-other-school"), expect: "" },
+    { label: "其他专业留空", read: val("#e0-other-major"), expect: "" },
+    { label: "第二专业留空", read: val("#e0-second-major"), expect: "" },
+    { label: "本专业学生人数留空", read: val("#e0-major-count"), expect: "" },
+    { label: "专业描述留空", read: val("#e0-major-desc"), expect: "" },
+    { label: "教育1 毕业论文/设计/作品", read: val("#e0-thesis"), expect: "基于因果推断的用户增长归因研究" },
+    { label: "教育2 学校", read: val("#e1-school"), expect: "南京大学" },
+    { label: "教育2 毕业论文不复制硕士论文", read: val("#e1-thesis"), expect: "" },
+    { label: "长引导语校外实习 公司", read: val("#x0-company"), expect: "字节跳动" },
+    { label: "长引导语校外实习 职位", read: val("#x0-role"), expect: "数据分析实习生" },
+    { label: "证明人留空", read: val("#x0-ref"), expect: "" },
+    { label: "证明人联系方式留空", read: val("#x0-ref-phone"), expect: "" },
+    { label: "课题项目经验(无项目名) 描述", read: val("#p0-desc"), expect: "基于协同过滤的推荐系统" },
+    { label: "课题项目经验 职责", read: val("#p0-resp"), expect: "负责模型设计与评估" },
+    { label: "在校实践 组织名称", read: val("#cp0-name"), expect: "复旦大学研究生会" },
+    { label: "在校实践 组织层级(不串到名称)", read: sel("#cp0-level"), expect: "校级" },
+    { label: "在校实践 担任职务", read: val("#cp0-role"), expect: "学术部部长" },
+    { label: "是否发表核心期刊论文", read: `document.querySelector("input[name='has_core_paper']:checked")?.value || ""`, expect: "是" },
+    { label: "论文1 自动填名称", read: val("#pp0-title"), expect: "Adaptive Causal Attribution in Growth Systems" },
+    { label: "论文1 所属期刊", read: val("#pp0-journal"), expect: "Journal of Data Science (SCI一区)" },
+    { label: "论文1 作者顺序", read: sel("#pp0-author"), expect: "第一作者" },
+    { label: "论文2 自动添加并填专利", read: val("#pp1-title"), expect: "一种基于时序分层的异常检测方法" },
+    { label: "论文2 成果类型(专利)", read: sel("#pp1-type"), expect: "专利" },
+    { label: "技能证书1 名称", read: val("#ct0-name"), expect: "软件设计师（中级）" },
+    { label: "技能证书1 发证机构", read: val("#ct0-issuer"), expect: "软考办" },
+    { label: "技能证书1 编号", read: val("#ct0-number"), expect: "DEMO-SOFT-01" },
+    { label: "技能证书1 其他资质留空", read: val("#ct0-other"), expect: "" },
+    { label: "技能证书2 自动添加", read: val("#ct1-name"), expect: "数据分析师（高级）" },
+    { label: "获奖1 奖项名称(双锚点不跳行)", read: val("#aw0-name"), expect: "全国大学生数学建模竞赛一等奖" },
+    { label: "获奖2 奖项名称(双锚点不跳行)", read: val("#aw1-name"), expect: "国家奖学金" },
+  ], { options: { expandBlocks: true }, profile: (p) => {
+    p.currentSalary = "18000";
+    p.relativeInCompany = "无";
+    p.awards = [
+      ...p.awards,
+      { name: "国家奖学金", issuer: "教育部", level: "国家级", date: "2024-10", description: "" },
+    ];
+    p.papers = [
+      { title: "Adaptive Causal Attribution in Growth Systems", type: "论文", journal: "Journal of Data Science (SCI一区)", publishDate: "2025-04", authorOrder: "第一作者", summary: "提出面向大规模实验数据的因果归因估计框架。" },
+      { title: "一种基于时序分层的异常检测方法", type: "专利", journal: "CN118000999A", publishDate: "2025-01", authorOrder: "第二作者", summary: "发明专利，显著降低误报率。" },
+    ];
+    p.certifications = [
+      { name: "软件设计师（中级）", issuer: "软考办", date: "2024-05", score: "合格", number: "DEMO-SOFT-01" },
+      { name: "数据分析师（高级）", issuer: "示例认证协会", date: "2025-02", score: "优秀", number: "DEMO-DA-02" },
+    ];
+  } }],
+  "v280-nolabel-feishu-workday": [[
+    { label: "飞书 atsx-form-item-control 姓名", read: val("#fs-name"), expect: "林晓舟" },
+    { label: "隐藏代理字段不被填写", read: val("#formControlChangeFlag"), expect: "" },
+    { label: "aria-labelledby 电子邮箱", read: val("#fs-email"), expect: "linxz@example.invalid" },
+    { label: "data-automation-id 手机号", read: val("#fs-phone"), expect: "13812345678" },
+    { label: "data-testid 所在城市", read: val("#fs-city"), expect: "上海" },
+    { label: "省略号截断标签还原 现月薪(税前)", read: val("#fs-salary"), expect: "18000" },
+    { label: "明确 placeholder 推断微信号", read: val("#fs-wechat"), expect: "linxz_demo" },
+    { label: "未知泛化占位符不串台", read: val("#fs-unknown"), expect: "" },
+    { label: "LinkedIn 不误填 GitHub 主页", read: val("#wd-linkedin"), expect: "" },
+    { label: "ARIA 表格证书1 名称", read: val("#ac0-name"), expect: "软件设计师（中级）" },
+    { label: "ARIA 表格证书1 机构", read: val("#ac0-issuer"), expect: "软考办" },
+    { label: "ARIA 表格证书1 时间", read: val("#ac0-date"), expect: "2024-05" },
+    { label: "ARIA 表格证书2 名称", read: val("#ac1-name"), expect: "数据分析师（高级）" },
+    { label: "单框论文发表情况 详细描述", read: val("#hj-paper-summary"), expect: /Adaptive Causal Attribution.*异常检测方法/s },
+    { label: "Workday 专业经验1 公司", read: val("#wd-exp-co"), expect: "字节跳动" },
+    { label: "Workday 专业经验1 职位", read: val("#wd-exp-role"), expect: "数据分析实习生" },
+    { label: "Workday 自* 年", read: val("#wd-exp-start-y"), expect: "2025" },
+    { label: "Workday 自* 月", read: val("#wd-exp-start-m"), expect: "06" },
+    { label: "Workday 至* 年", read: val("#wd-exp-end-y"), expect: "2025" },
+    { label: "Workday 至* 月", read: val("#wd-exp-end-m"), expect: "09" },
+    { label: "Workday 教育1 Institution", read: val("#wd-e0-school"), expect: "复旦大学" },
+    { label: "Workday 教育1 Degree", read: sel("#wd-e0-degree"), expect: "Master" },
+    { label: "Workday 教育2 Institution(删除后缀不干扰序数)", read: val("#wd-e1-school"), expect: "南京大学" },
+    { label: "Workday 教育2 Degree", read: sel("#wd-e1-degree"), expect: "Bachelor" },
+  ], { profile: (p) => {
+    p.currentSalary = "18000";
+    p.wechat = "linxz_demo";
+    p.papers = [
+      { title: "Adaptive Causal Attribution in Growth Systems", type: "论文", journal: "Journal of Data Science (SCI一区)", publishDate: "2025-04", authorOrder: "第一作者", summary: "因果归因估计框架" },
+      { title: "一种基于时序分层的异常检测方法", type: "专利", journal: "CN118000999A", publishDate: "2025-01", authorOrder: "第二作者", summary: "发明专利" },
+    ];
+    p.certifications = [
+      { name: "软件设计师（中级）", issuer: "软考办", date: "2024-05", score: "合格", number: "DEMO-SOFT-01" },
+      { name: "数据分析师（高级）", issuer: "示例认证协会", date: "2025-02", score: "优秀", number: "DEMO-DA-02" },
+    ];
+  } }],
 });
 
 const browser = await chromium.launch({ headless: true });
