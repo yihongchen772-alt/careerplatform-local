@@ -561,3 +561,183 @@ test("v2.8.0 Anonymized multi-ATS structural replay achieves high deterministic 
     assert.equal(resolved.get(`u${i}`), undefined, `Unsafe/conditional field u${i} must stay empty`);
   }
 });
+
+test("v2.8.0 integration: suggestValidationRepair cleans postcode, full-width email, and existing 18-digit ID without fabricating", () => {
+  const { suggestValidationRepair } = core;
+
+  assert.deepEqual(
+    suggestValidationRepair({ label: "邮政编码", tag: "input", type: "text" }, { value: "200-433", source: "profile" }, ""),
+    { value: "200433", reason: "邮编格式" }
+  );
+  assert.deepEqual(
+    suggestValidationRepair({ label: "邮政编码", tag: "input", type: "text" }, { value: "２００ ４３３", source: "profile" }, ""),
+    { value: "200433", reason: "邮编格式" }
+  );
+  assert.equal(
+    suggestValidationRepair({ label: "邮政编码", tag: "input", type: "text" }, { value: "20043", source: "profile" }, ""),
+    null
+  );
+
+  assert.deepEqual(
+    suggestValidationRepair({ label: "电子邮箱", tag: "input", type: "email" }, { value: "lin ＠ example 。 com", source: "profile" }, ""),
+    { value: "lin@example.com", reason: "邮箱格式" }
+  );
+  assert.equal(
+    suggestValidationRepair({ label: "邮箱验证码", tag: "input", type: "text" }, { value: "lin＠example。com", source: "profile" }, ""),
+    null
+  );
+
+  assert.deepEqual(
+    suggestValidationRepair({ label: "身份证号", tag: "input", type: "text" }, { value: "310104 20010819 002x", source: "profile" }, ""),
+    { value: "31010420010819002X", reason: "证件号格式" }
+  );
+  assert.equal(
+    suggestValidationRepair({ label: "身份证号", tag: "input", type: "text" }, { value: "310104 20010819 002x", source: "ai" }, ""),
+    null
+  );
+  assert.equal(
+    suggestValidationRepair({ label: "身份证号", tag: "input", type: "text" }, { value: "31010420010819002", source: "profile" }, ""),
+    null
+  );
+  assert.equal(
+    suggestValidationRepair({ label: "身份证号", maxLength: 18 }, { value: "110101199901011234 ", source: "profile" }, ""),
+    null
+  );
+});
+
+test("v2.8.0 integration: installFieldInspector updates document.__cpInspectorNonce dynamically across re-injections", () => {
+  const vm = require("node:vm");
+  const posted = [];
+  const listeners = new Map();
+  const mkNode = (tag) => {
+    const attrs = new Map();
+    const classes = new Set();
+    const children = [];
+    const nodeListeners = new Map();
+    const node = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      style: { cssText: "", display: "", top: "", left: "", setProperty() {} },
+      dataset: {},
+      className: "",
+      textContent: "",
+      value: "",
+      checked: false,
+      isConnected: true,
+      shadowRoot: null,
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        toggle: (c, v) => (v ? classes.add(c) : classes.delete(c)),
+        contains: (c) => classes.has(c),
+      },
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      hasAttribute: (k) => attrs.has(k),
+      append: (...ns) => { ns.forEach((n) => { if (n && typeof n === "object") { n.parentElement = node; children.push(n); } }); },
+      appendChild: (n) => { if (n && typeof n === "object") { n.parentElement = node; children.push(n); } return n; },
+      attachShadow: () => { node.shadowRoot = mkNode("shadow"); return node.shadowRoot; },
+      addEventListener: (ev, fn) => {
+        if (!nodeListeners.has(ev)) nodeListeners.set(ev, []);
+        nodeListeners.get(ev).push(fn);
+      },
+      dispatchEvent: (ev) => {
+        for (const fn of nodeListeners.get(ev.type) || []) fn(ev);
+      },
+      getBoundingClientRect: () => ({ top: 100, left: 50, width: 120, height: 32 }),
+      focus() {},
+      select() {},
+      closest(sel) {
+        if (sel === "button[data-action]" && node.tagName === "BUTTON" && node.dataset.action) return node;
+        return null;
+      },
+      querySelector(sel) {
+        for (const c of children) {
+          if (matches(c, sel)) return c;
+          const deep = c.querySelector?.(sel);
+          if (deep) return deep;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        for (const c of children) {
+          if (matches(c, sel)) out.push(c);
+          if (c.querySelectorAll) out.push(...c.querySelectorAll(sel));
+        }
+        return out;
+      },
+    };
+    return node;
+  };
+  function matches(node, sel) {
+    if (!node || node.nodeType !== 1) return false;
+    if (sel === "*") return true;
+    const attrM = /^\[data-cp-fill-id="([^"]+)"\]$/.exec(sel);
+    if (attrM) return node.getAttribute("data-cp-fill-id") === attrM[1];
+    const actM = /^\[data-action="([^"]+)"\]$/.exec(sel);
+    if (actM) return node.dataset.action === actM[1];
+    if (sel.startsWith(".")) {
+      const cls = sel.slice(1);
+      return node.classList.contains(cls) || String(node.className || "").split(/\s+/).includes(cls);
+    }
+    return false;
+  }
+
+  const input = mkNode("input");
+  input.setAttribute("data-cp-fill-id", "f-1");
+  input.value = "林知远";
+  const docEl = mkNode("html");
+  docEl.append(input);
+  let hostNode = null;
+  const doc = {
+    documentElement: docEl,
+    createElement: (tag) => mkNode(tag),
+    createTextNode: (t) => ({ nodeType: 3, textContent: t }),
+    getElementById: (id) => (hostNode && hostNode.id === id ? hostNode : null),
+    querySelector: (sel) => docEl.querySelector(sel),
+    querySelectorAll: (sel) => docEl.querySelectorAll(sel),
+    addEventListener: (ev, fn) => {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+  };
+  const origAppend = docEl.appendChild;
+  docEl.appendChild = (n) => { if (n.id === "jobcompass-field-inspector") hostNode = n; return origAppend(n); };
+
+  const win = {
+    innerWidth: 1200,
+    dispatchEvent() {},
+    postMessage: (msg) => posted.push(msg),
+  };
+  const sandbox = vm.createContext({
+    document: doc,
+    window: win,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    Event: class { constructor(type) { this.type = type; } },
+    setTimeout,
+    clearTimeout,
+  });
+
+  const installer = vm.runInContext(`(${core.installFieldInspector.toString()})`, sandbox);
+  const meta = { "f-1": { id: "f-1", label: "姓名", source: "profile", confidence: "high", mappingKey: "name" } };
+
+  // First install with nonce-A
+  installer(meta, "nonce-A");
+  assert.equal(doc.__cpInspectorNonce, "nonce-A");
+
+  // Re-install on the SAME document with rotated nonce-B (simulating SW restart / re-fill)
+  installer(meta, "nonce-B");
+  assert.equal(doc.__cpInspectorNonce, "nonce-B");
+
+  // Hover field, then click "撤回此项" (undo-field) and assert postMessage uses rotated nonce-B
+  for (const fn of listeners.get("pointerover") || []) fn({ composedPath: () => [input] });
+  const pill = hostNode.shadowRoot.querySelector(".jc-hud-pill");
+  const undoBtn = hostNode.shadowRoot.querySelector('[data-action="undo-field"]');
+  pill.dispatchEvent({ type: "click", target: undoBtn, preventDefault() {}, stopPropagation() {} });
+
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].__cpInspectorAction, true);
+  assert.equal(posted[0].nonce, "nonce-B");
+  assert.equal(posted[0].detail.action, "undo-field");
+});

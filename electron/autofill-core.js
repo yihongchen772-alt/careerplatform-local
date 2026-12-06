@@ -7076,6 +7076,9 @@ function showPageStatus(payload) {
 // `jobcompass:inspector-action` (caught safely by browser-guest-preload.js).
 function installFieldInspector(metaById = {}, nonce = "") {
   const _nonce = typeof nonce === "string" ? nonce : "";
+  if (_nonce || typeof document.__cpInspectorNonce !== "string") {
+    document.__cpInspectorNonce = _nonce;
+  }
   const HOST_ID = "jobcompass-field-inspector";
   const roots = [document];
   for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
@@ -7408,7 +7411,8 @@ function installFieldInspector(metaById = {}, nonce = "") {
       window.__jcInspectorAction = detail;
       window.dispatchEvent(new CustomEvent("jobcompass:inspector-action", { detail }));
       if (typeof window.postMessage === "function") {
-        window.postMessage({ __cpInspectorAction: true, nonce: _nonce, detail }, "*");
+        const activeNonce = typeof document.__cpInspectorNonce === "string" ? document.__cpInspectorNonce : _nonce;
+        window.postMessage({ __cpInspectorAction: true, nonce: activeNonce, detail }, "*");
       }
       closeEditor();
       pill.style.display = "none";
@@ -7476,7 +7480,8 @@ function installFieldInspector(metaById = {}, nonce = "") {
       window.__jcInspectorAction = detail;
       window.dispatchEvent(new CustomEvent("jobcompass:inspector-action", { detail }));
       if (typeof window.postMessage === "function") {
-        window.postMessage({ __cpInspectorAction: true, nonce: _nonce, detail }, "*");
+        const activeNonce = typeof document.__cpInspectorNonce === "string" ? document.__cpInspectorNonce : _nonce;
+        window.postMessage({ __cpInspectorAction: true, nonce: activeNonce, detail }, "*");
       }
       closeEditor();
       pill.style.display = "none";
@@ -8046,12 +8051,17 @@ function buildAiProfile(profile) {
 }
 
 function suggestValidationRepair(field, pair, issueMessage) {
-  if (!field || !pair || !pair.value || (isNeverGuessField(field) && pair.source !== "profile") || isThirdPartyField(field) || field.readonlyPicker) return null;
+  if (!field || !pair || !pair.value || field.agreement || field.type === "password" || field.type === "file" || (isNeverGuessField(field) && pair.source !== "profile") || isThirdPartyField(field) || field.readonlyPicker) return null;
   const value = String(pair.value).trim();
   if (!value) return null;
   const issue = String(issueMessage || "");
   const hint = `${issue} ${field.placeholder || ""}`;
   const haystack = `${field.label || ""} ${field.name || ""} ${hint}`;
+  const toHalf = (s) =>
+    String(s || "")
+      .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+      .replace(/\u3000/g, " ")
+      .replace(/。/g, ".");
 
   // 1. Dynamic length limit from validation message or field maxLength
   const limitMatch = /(?:不超过|最多(?:可?输入|可?填写|填)?|少于|以内)\D*(\d{1,4})\s*(?:个?字|字符|char)?|(\d{1,4})\s*字以内|(?:max(?:imum)?(?:\s*length)?|at\s*most)\D*(\d{1,4})/i.exec(issue);
@@ -8098,6 +8108,24 @@ function suggestValidationRepair(field, pair, issueMessage) {
     if (pct && pct !== value) return { value: pct, reason: "百分比数值" };
     const plainNum = /^\s*(\d+(?:\.\d+)?)\s*(?:分|年|个月|月|天|人|万元|万|k|K)?\s*$/.exec(value)?.[1];
     if (plainNum && plainNum !== value) return { value: plainNum, reason: "纯数字格式" };
+  }
+
+  // 5. Postcode / 邮编: strip spaces/hyphens to 6 digits (never fabricates)
+  if (/邮编|邮政编码|postal|zip/i.test(haystack)) {
+    const digits = toHalf(value).replace(/[\s-]+/g, "");
+    if (/^\d{6}$/.test(digits) && digits !== value) return { value: digits, reason: "邮编格式" };
+  }
+
+  // 6. Email: normalize full-width ＠/。 and strip whitespace (never fabricates)
+  if ((/邮箱|电子邮件|email|e-mail/i.test(haystack) || field.type === "email") && !/验证码|校验码|动态码|captcha|otp/i.test(haystack)) {
+    const cleaned = toHalf(value).replace(/\s+/g, "");
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned) && cleaned !== value) return { value: cleaned, reason: "邮箱格式" };
+  }
+
+  // 7. Existing 18-digit ID card cleanup: strip spaces/hyphens & uppercase trailing x -> X (never fabricates)
+  if (/身份证|证件号|id.?card|id.?num/i.test(haystack)) {
+    const cleaned = toHalf(value).replace(/[\s-]+/g, "").toUpperCase();
+    if (/^\d{17}[\dX]$/.test(cleaned) && cleaned !== value) return { value: cleaned, reason: "证件号格式" };
   }
 
   return null;
