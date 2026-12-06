@@ -19,6 +19,8 @@ button.primary { border-color: var(--accent); background: var(--accent); color: 
 .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .row.row-2 { grid-template-columns: repeat(2, 1fr); }
 .row button { padding: 6px 4px; font-size: 12px; }
+#locate-unfilled { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+#unfilled-badge { padding: 0 6px; font-size: 10.5px; line-height: 1.4; }
 form { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--line); border-radius: 8px; }
 .hint { margin: 0; color: var(--muted); font-size: 11.5px; }
 .error { margin: 0; color: var(--err); }

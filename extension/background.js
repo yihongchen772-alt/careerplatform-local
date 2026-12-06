@@ -11,6 +11,338 @@ const tasks = new Map();
 const plans = new Map();
 const running = new Set(); // tabIds with an autofill in progress
 const remembering = new Set();
+const inspectorNonces = new Map(); // tabId -> per-document secret nonce
+const unfilledCursors = new Map(); // tabId -> next index for cycling unfilled fields
+const pickingTabs = new Set(); // tabIds currently picking a page region
+const ALLOWED_INSPECTOR_ACTIONS = new Set(["undo-field", "remember-field", "ask-xiaoou"]);
+
+function newInspectorNonce() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqualString(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length === 0 || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function getOrCreateInspectorNonce(tabId) {
+  const cached = inspectorNonces.get(tabId);
+  if (cached) return cached;
+  const key = `inspector-nonce:${tabId}`;
+  const stored = (await chrome.storage.session.get(key).catch(() => ({})))[key];
+  if (typeof stored === "string" && stored.length >= 16) {
+    inspectorNonces.set(tabId, stored);
+    return stored;
+  }
+  const nonce = newInspectorNonce();
+  inspectorNonces.set(tabId, nonce);
+  await chrome.storage.session.set({ [key]: nonce }).catch(() => {});
+  return nonce;
+}
+
+async function readInspectorNonce(tabId) {
+  const cached = inspectorNonces.get(tabId);
+  if (cached) return cached;
+  const key = `inspector-nonce:${tabId}`;
+  const stored = (await chrome.storage.session.get(key).catch(() => ({})))[key];
+  if (typeof stored === "string" && stored.length >= 16) {
+    inspectorNonces.set(tabId, stored);
+    return stored;
+  }
+  return "";
+}
+
+function clearInspectorNonce(tabId) {
+  inspectorNonces.delete(tabId);
+  chrome.storage.session.remove(`inspector-nonce:${tabId}`).catch(() => {});
+}
+
+function sanitizeInspectorPayload(data) {
+  if (!data || typeof data !== "object") return null;
+  let detail = null;
+  if (data.__cpInspectorAction === true && data.detail && typeof data.detail === "object") {
+    detail = data.detail;
+  } else if (data.source === "jobcompass-hud") {
+    detail = data.detail && typeof data.detail === "object" ? data.detail : data;
+  } else if (typeof data.action === "string") {
+    detail = data;
+  } else {
+    return null;
+  }
+  const action = String(detail.action || "");
+  if (!ALLOWED_INSPECTOR_ACTIONS.has(action)) return null;
+  return {
+    nonce: typeof data.nonce === "string" ? data.nonce.slice(0, 128) : "",
+    action,
+    fieldId: String(detail.fieldId || "").slice(0, 160),
+    mappingKey: String(detail.mappingKey || "").slice(0, 400),
+    label: String(detail.label || "").slice(0, 200),
+    value: String(detail.value || "").trim().slice(0, 2000),
+    crossSite: Boolean(detail.crossSite),
+    isChoice: Boolean(detail.isChoice),
+    source: String(detail.source || "").slice(0, 40),
+    confidence: String(detail.confidence || "").slice(0, 20),
+  };
+}
+
+// Isolated-world content bridge for the floating field inspector HUD.
+// Validates per-tab nonce + action allowlist before relaying to background.js,
+// and renders in-page Shadow-DOM toast feedback once the App persists the memory.
+function installInspectorBridge(nonce) {
+  window.__cpInspectorBridgeNonce = typeof nonce === "string" ? nonce : "";
+  if (window.__cpInspectorBridgeInstalled) return true;
+  window.__cpInspectorBridgeInstalled = true;
+  const ALLOWED = new Set(["undo-field", "remember-field", "ask-xiaoou"]);
+  const sanitize = (data) => {
+    if (!data || typeof data !== "object") return null;
+    let detail = null;
+    if (data.__cpInspectorAction === true && data.detail && typeof data.detail === "object") {
+      detail = data.detail;
+    } else if (data.source === "jobcompass-hud") {
+      detail = data.detail && typeof data.detail === "object" ? data.detail : data;
+    } else {
+      return null;
+    }
+    const action = String(detail.action || "");
+    if (!ALLOWED.has(action)) return null;
+    return {
+      nonce: typeof data.nonce === "string" ? data.nonce.slice(0, 128) : "",
+      action,
+      fieldId: String(detail.fieldId || "").slice(0, 160),
+      mappingKey: String(detail.mappingKey || "").slice(0, 400),
+      label: String(detail.label || "").slice(0, 200),
+      value: String(detail.value || "").trim().slice(0, 2000),
+      crossSite: Boolean(detail.crossSite),
+      isChoice: Boolean(detail.isChoice),
+      source: String(detail.source || "").slice(0, 40),
+      confidence: String(detail.confidence || "").slice(0, 20),
+    };
+  };
+  const findFieldNode = (fieldId) => {
+    if (!fieldId) return null;
+    const esc = (s) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, "\\$&"));
+    const sel = `[data-cp-hud-id="${esc(fieldId)}"], [data-cp-fill-id="${esc(fieldId)}"], [data-cp-fill-id="${esc(fieldId)}:0"]`;
+    const roots = [document];
+    for (let i = 0; i < roots.length; i++) {
+      const hit = roots[i].querySelector?.(sel);
+      if (hit) return hit;
+      Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => {
+        if (node.shadowRoot) roots.push(node.shadowRoot);
+      });
+    }
+    return null;
+  };
+  const markFieldFeedback = (fieldId, ok) => {
+    const el = findFieldNode(fieldId);
+    if (!el || !el.style) return;
+    el.style.setProperty("outline", ok ? "2px solid #16a34a" : "2px solid #ef4444", "important");
+  };
+  let toastTimer = null;
+  const showHudToast = (kind, text) => {
+    const feedback = { kind: kind || "info", message: String(text || ""), at: Date.now() };
+    window.__jcInspectorLastFeedback = feedback;
+    try { window.dispatchEvent(new CustomEvent("jobcompass:inspector-feedback", { detail: feedback })); } catch {}
+    let host = document.getElementById("jobcompass-field-inspector");
+    if (!host || !host.shadowRoot) {
+      host = document.getElementById("jobcompass-hud-toast");
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "jobcompass-hud-toast";
+        host.style.cssText = "position:fixed;top:0;left:0;z-index:2147483647;pointer-events:none;";
+        host.attachShadow({ mode: "open" });
+        document.documentElement.appendChild(host);
+      }
+    }
+    const shadow = host.shadowRoot;
+    if (!shadow) return;
+    if (!shadow.querySelector("style[data-jc-toast]")) {
+      const st = document.createElement("style");
+      st.setAttribute("data-jc-toast", "1");
+      st.textContent =
+        ".jc-hud-toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:center;gap:8px;max-width:min(420px,calc(100vw - 24px));padding:8px 12px;border-radius:999px;background:rgba(24,24,27,.95);color:#fafafa;border:1px solid rgba(255,255,255,.18);box-shadow:0 8px 24px rgba(0,0,0,.32);font:12.5px/1.35 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;pointer-events:auto}" +
+        ".jc-hud-toast.ok{border-color:rgba(34,197,94,.65)}" +
+        ".jc-hud-toast.error{border-color:rgba(239,68,68,.75);background:rgba(69,10,10,.95)}" +
+        ".jc-hud-toast.info{border-color:rgba(167,139,250,.65)}" +
+        ".jc-hud-toast-dot{width:7px;height:7px;border-radius:999px;flex:none;background:#a78bfa}" +
+        ".jc-hud-toast.ok .jc-hud-toast-dot{background:#4ade80}" +
+        ".jc-hud-toast.error .jc-hud-toast-dot{background:#f87171}" +
+        ".jc-hud-toast-msg{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+        ".jc-hud-toast-close{cursor:pointer;border:0;background:none;color:rgba(255,255,255,.7);font-size:14px;line-height:1;padding:0 2px}";
+      shadow.appendChild(st);
+    }
+    let toast = shadow.querySelector(".jc-hud-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.setAttribute("role", "status");
+      const dot = document.createElement("span");
+      dot.className = "jc-hud-toast-dot";
+      const msg = document.createElement("span");
+      msg.className = "jc-hud-toast-msg";
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "jc-hud-toast-close";
+      close.textContent = "×";
+      close.addEventListener("click", () => { toast.style.display = "none"; });
+      toast.append(dot, msg, close);
+      shadow.appendChild(toast);
+    }
+    toast.className = `jc-hud-toast ${feedback.kind}`;
+    const msgEl = toast.querySelector(".jc-hud-toast-msg");
+    if (msgEl) msgEl.textContent = feedback.message;
+    toast.style.display = "flex";
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.style.display = "none"; }, feedback.kind === "error" ? 5000 : 3600);
+  };
+  window.addEventListener("message", (event) => {
+    if (event.source !== window) return;
+    const sanitized = sanitize(event.data);
+    if (!sanitized) return;
+    const expected = typeof window.__cpInspectorBridgeNonce === "string" ? window.__cpInspectorBridgeNonce : "";
+    if (!expected || !sanitized.nonce || sanitized.nonce !== expected) return;
+    if (sanitized.action === "remember-field") showHudToast("info", "正在记住该字段到求职罗盘…");
+    Promise.resolve(chrome.runtime.sendMessage({ type: "inspector-action", ...sanitized, frameUrl: location.href }))
+      .then((res) => {
+        if (res && res.ok) {
+          const data = res.data || {};
+          showHudToast(data.kind || "ok", data.message || "已保存到求职罗盘");
+          if (sanitized.action === "remember-field" && sanitized.fieldId) markFieldFeedback(sanitized.fieldId, true);
+        } else {
+          showHudToast("error", (res && res.error) || "保存失败，请确认求职罗盘 App 已打开");
+          if (sanitized.action === "remember-field" && sanitized.fieldId) markFieldFeedback(sanitized.fieldId, false);
+        }
+      })
+      .catch(() => {
+        showHudToast("error", "插件后台未响应，请刷新页面后重试");
+        if (sanitized.action === "remember-field" && sanitized.fieldId) markFieldFeedback(sanitized.fieldId, false);
+      });
+  });
+  return true;
+}
+
+async function mountFieldInspector(tabId, result) {
+  if (typeof core.installFieldInspector !== "function") return;
+  const nonce = await getOrCreateInspectorNonce(tabId);
+  const metaById = {};
+  for (const d of result?.details || []) {
+    if (!d?.id) continue;
+    metaById[d.id] = {
+      id: d.id,
+      label: d.label || "字段",
+      source: d.source || "profile",
+      confidence: d.confidence || (d.source === "ai" ? "low" : "high"),
+      mappingKey: d.mappingKey || "",
+    };
+  }
+  for (const frameId of await tabFrames(tabId).catch(() => [])) {
+    await runInFrame(tabId, frameId, installInspectorBridge, [nonce]).catch(() => {});
+    await runInFrame(tabId, frameId, core.installFieldInspector, [metaById, nonce]).catch(() => {});
+  }
+}
+
+async function handleInspectorAction(sender, message) {
+  const tabId = sender.tab?.id;
+  if (!tabId) throw new Error("找不到当前标签页");
+  const sanitized = sanitizeInspectorPayload(message);
+  if (!sanitized) throw new Error("不支持的字段检查器操作");
+  const expectedNonce = await readInspectorNonce(tabId);
+  if (!expectedNonce || !timingSafeEqualString(sanitized.nonce, expectedNonce)) {
+    throw new Error("安全校验未通过，请重新填写页面后再试");
+  }
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  const pageUrl = String(tab?.url || sender.url || "").slice(0, 2000);
+  let host = "";
+  if (pageUrl) {
+    try { host = new URL(pageUrl).hostname.toLowerCase(); } catch {}
+  }
+  const positionId = (await chrome.storage.session.get(`job:${tabId}`).catch(() => ({})))[`job:${tabId}`] || "";
+
+  if (sanitized.action === "undo-field") {
+    let undone = false;
+    if (sanitized.fieldId && typeof core.undoSingleField === "function") {
+      for (const frameId of await tabFrames(tabId).catch(() => [])) {
+        const res = await runInFrame(tabId, frameId, core.undoSingleField, [sanitized.fieldId]).catch(() => null);
+        if (res && res.undone) { undone = true; break; }
+      }
+    }
+    const feedback = {
+      action: sanitized.action,
+      fieldId: sanitized.fieldId,
+      label: sanitized.label,
+      undone,
+      ok: true,
+      kind: undone ? "ok" : "info",
+      message: undone ? `已撤回「${sanitized.label || "该字段"}」` : `未能撤回「${sanitized.label || "该字段"}」`,
+    };
+    chrome.runtime.sendMessage({ type: "inspector-feedback", tabId, ...feedback }).catch(() => {});
+    return feedback;
+  }
+
+  if (sanitized.action === "ask-xiaoou") {
+    const prompt = `网申页面上的「${sanitized.label || "这个字段"}」${sanitized.value ? `（当前内容：「${sanitized.value.slice(0, 120)}」）` : ""}应该怎么填更合适？请结合我的简历给出直接可填入的建议。`;
+    runAgentTurn(tabId, prompt).catch(() => {});
+    const feedback = {
+      action: sanitized.action,
+      fieldId: sanitized.fieldId,
+      label: sanitized.label,
+      ok: true,
+      kind: "info",
+      message: `已发给小欧分析「${sanitized.label || "该字段"}」，请在插件侧栏查看建议`,
+    };
+    chrome.runtime.sendMessage({ type: "inspector-feedback", tabId, ...feedback }).catch(() => {});
+    return feedback;
+  }
+
+  if (sanitized.action === "remember-field") {
+    if (sanitized.value) {
+      const saved = await jsonOrThrow(await api("remember-field", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: sanitized.label || "字段",
+          value: sanitized.value,
+          mappingKey: sanitized.mappingKey,
+          fieldId: sanitized.fieldId,
+          host,
+          pageUrl,
+          ...(positionId ? { contextKey: `job:v1:${positionId}` } : {}),
+          crossSite: sanitized.crossSite,
+        }),
+      }));
+      const preview = sanitized.value.length > 24 ? `${sanitized.value.slice(0, 24)}…` : sanitized.value;
+      const scopeText = sanitized.crossSite ? "跨站通用" : "当前网站";
+      const feedback = {
+        ...saved,
+        action: sanitized.action,
+        fieldId: sanitized.fieldId,
+        ok: true,
+        kind: "ok",
+        message: `已记住「${sanitized.label || saved.label || "该字段"}」= ${preview}（${scopeText}）`,
+      };
+      chrome.runtime.sendMessage({ type: "inspector-feedback", tabId, ...feedback }).catch(() => {});
+      return feedback;
+    }
+    const res = await saveTab(tabId, true, { flushImmediately: true });
+    const savedAny = (res?.saved || 0) > 0 || (res?.handTyped || 0) > 0 || (res?.pending || 0) > 0;
+    const feedback = {
+      action: sanitized.action,
+      fieldId: sanitized.fieldId,
+      label: sanitized.label,
+      ok: true,
+      kind: savedAny ? "ok" : "info",
+      message: savedAny
+        ? `已记住「${sanitized.label || "该字段"}」的新内容，后续网申自动复用`
+        : `请先在网页上修改「${sanitized.label || "该字段"}」后再点击「修正并记住」`,
+    };
+    chrome.runtime.sendMessage({ type: "inspector-feedback", tabId, ...feedback }).catch(() => {});
+    return feedback;
+  }
+
+  throw new Error("不支持的字段检查器操作");
+}
 
 async function settings() {
   const stored = await chrome.storage.local.get(["token", "appBase", "resumeVersionId", "variantId", "expandBlocks", "saveBlocks", "fillModules", "fillModulesVersion", "positionId", "autoRemember", "autoRecord"]);
@@ -177,6 +509,45 @@ async function adapterFor(tabId, task) {
         return { count, labels };
       },
       jobId: () => task?.positionId ?? boundJob,
+      // Where a child frame sits in the top frame's viewport: used by 框选局部填写 across iframes.
+      frameOffset: async (frameId) => {
+        if (frameId === 0) return { x: 0, y: 0 };
+        if (typeof core.iframeOffsets !== "function") return null;
+        const all = (await chrome.webNavigation.getAllFrames({ tabId }).catch(() => [])) || [];
+        const byId = new Map(all.map((f) => [f.frameId, f]));
+        let x = 0;
+        let y = 0;
+        let current = byId.get(frameId);
+        const seen = new Set();
+        while (current && current.frameId !== 0 && !seen.has(current.frameId)) {
+          seen.add(current.frameId);
+          const parentId = current.parentFrameId;
+          if (parentId == null || parentId < 0) return null;
+          const parent = byId.get(parentId);
+          const frames = (await runInFrame(tabId, parentId, core.iframeOffsets).catch(() => [])) || [];
+          let match = frames.filter((item) => item.src && item.src === current.url);
+          if (!match.length && current.url) {
+            try {
+              const targetUrl = new URL(current.url);
+              match = frames.filter((item) => {
+                if (!item.src) return false;
+                try {
+                  const candidateUrl = new URL(item.src, parent?.url || liveUrl);
+                  return candidateUrl.origin === targetUrl.origin && candidateUrl.pathname === targetUrl.pathname;
+                } catch {
+                  return false;
+                }
+              });
+            } catch {}
+          }
+          const only = match.length === 1 ? match[0] : frames.length === 1 ? frames[0] : null;
+          if (!only) return null;
+          x += only.x;
+          y += only.y;
+          current = parent;
+        }
+        return { x, y };
+      },
       archiveScope: () => (task?.positionId ?? boundJob) ? `job:v1:${task?.positionId ?? boundJob}` : core.portalContext(liveUrl),
       getPlan: () => plans.get(tabId),
       setPlan: async (plan) => { if (plan) { plans.set(tabId, plan); await chrome.storage.session.set({ [`plan:${tabId}`]: { ...plan, frameById: [...plan.frameById] } }); } else { plans.delete(tabId); await chrome.storage.session.remove(`plan:${tabId}`); } },
@@ -239,6 +610,12 @@ async function fillTab(tabId, options) {
     if (options.mode === "apply") {
       const applied = await core.applyAutofillPlan(adapter, options);
       await installArchiveWatchers(tabId, adapter.archiveScope());
+      if (applied?.phase === "done" && applied.summary) {
+        chrome.storage.session.set({ [`filled-at:${tabId}`]: Date.now() }).catch(() => {});
+        chrome.storage.session.remove(`typed:${tabId}`).catch(() => {});
+        api("fill-stats", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: adapter.url(), fills: 1, filled: applied.summary.filled || 0, manual: applied.summary.manual || 0 }) }).catch(() => {});
+        await mountFieldInspector(tabId, applied);
+      }
       return applied;
     }
     const prevArchive = session[`archive:${tabId}`] || {};
@@ -248,10 +625,11 @@ async function fillTab(tabId, options) {
     const result = await core.runAutofillCore(adapter, resumeVersionId || undefined, {
       mode: options.mode, questionIds: options.questionIds, previewEdits: options.previewEdits, positionId: task.positionId, regenerate: options.regenerate, answerLength: options.answerLength,
       variantId: options.variantId ?? prefs.variantId ?? undefined,
-      expandBlocks: options.expandBlocks ?? !!prefs.expandBlocks,
+      expandBlocks: options.region ? false : (options.expandBlocks ?? !!prefs.expandBlocks),
       // 只有在弹出窗口/快捷键显式触发时才按设置逐段保存。
-      saveBlocks: !!options.saveBlocks,
+      saveBlocks: options.region ? false : !!options.saveBlocks,
       modules: options.modules ?? prefs.fillModules,
+      ...(options.region ? { region: options.region } : {}),
     });
     await installArchiveWatchers(tabId, contextKey);
     // 填写统计: what this fill did, and when (a later hand-typed page saves a sample).
@@ -259,16 +637,7 @@ async function fillTab(tabId, options) {
       chrome.storage.session.set({ [`filled-at:${tabId}`]: Date.now() }).catch(() => {});
       chrome.storage.session.remove(`typed:${tabId}`).catch(() => {});
       api("fill-stats", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: adapter.url(), fills: 1, filled: result.summary.filled || 0, manual: result.summary.manual || 0 }) }).catch(() => {});
-      if (typeof core.installFieldInspector === "function") {
-        const metaById = {};
-        for (const d of result.details || []) {
-          if (!d?.id) continue;
-          metaById[d.id] = { id: d.id, label: d.label || "字段", source: d.source || "profile", confidence: d.confidence || (d.source === "ai" ? "low" : "high"), mappingKey: d.mappingKey || "" };
-        }
-        for (const frameId of await tabFrames(tabId).catch(() => [])) {
-          runInFrame(tabId, frameId, core.installFieldInspector, [metaById, ""]).catch(() => {});
-        }
-      }
+      await mountFieldInspector(tabId, result);
     }
     return result;
   } catch (err) {
@@ -367,11 +736,176 @@ async function fillField(tabId, label, value, overwrite) {
 }
 
 function cancelFill(tabId, reason = "已停止填写，已填入的内容保留") {
+  if (pickingTabs.has(tabId)) {
+    pickingTabs.delete(tabId);
+    runInFrame(tabId, 0, () => {
+      const layer = document.getElementById("cp-region-picker");
+      if (layer) window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    }).catch(() => {});
+  }
   const task = tasks.get(tabId);
   if (!task || task.controller.signal.aborted) return;
   task.reason = reason;
   task.controller.abort();
   tabFrames(tabId).then((frames) => Promise.all(frames.map((frameId) => runInFrame(tabId, frameId, () => document.documentElement.removeAttribute("data-cp-task")).catch(() => {})))).catch(() => {});
+}
+
+async function locateUnfilledFields(tabId, options = {}) {
+  const tab = await chrome.tabs.get(tabId);
+  if (!/^https?:/i.test(tab.url || "")) throw new Error("请在网申网页中使用定位未填项");
+  if (typeof core.highlightUnfilledFields !== "function") throw new Error("当前扩展核心版本不支持高亮未填项");
+  const frames = await tabFrames(tabId);
+  let targetIds = [];
+  let requiredIds = [];
+  let allEmptyCount = 0;
+  const labelById = new Map();
+  let items = [];
+
+  if (Array.isArray(options.ids) && options.ids.length > 0) {
+    targetIds = [...new Set(options.ids.filter((id) => typeof id === "string" && id.trim()).map((id) => id.trim()))].slice(0, 200);
+    allEmptyCount = targetIds.length;
+  } else {
+    const run = Date.now().toString(36).slice(-4);
+    const scanned = [];
+    if (typeof core.scanPageFields === "function") {
+      for (let i = 0; i < frames.length; i++) {
+        const found = (await runInFrame(tabId, frames[i], core.scanPageFields, [`u${i}${run}-`, false, true]).catch(() => [])) || [];
+        for (const f of found) scanned.push(f);
+      }
+    }
+    const emptyFields = scanned.filter((f) => f && f.id && !f.hasValue && f.type !== "file" && f.type !== "password" && f.type !== "hidden");
+    const requiredFields = emptyFields.filter((f) => f.required);
+    const lastStatus = (await chrome.storage.session.get(`status:${tabId}`).catch(() => ({})))[`status:${tabId}`] || null;
+    for (const d of lastStatus?.details || []) {
+      if (d?.id && d.label) labelById.set(d.id, d.label);
+    }
+    for (const f of emptyFields) {
+      const cleanLabel = f.section && f.label && !f.label.includes(f.section) ? `${f.section} · ${f.label}` : (f.label || f.placeholder || f.name || "未命名字段");
+      labelById.set(f.id, cleanLabel);
+    }
+
+    if (emptyFields.length > 0) {
+      allEmptyCount = emptyFields.length;
+      requiredIds = requiredFields.map((f) => f.id);
+      const chosen = requiredFields.length > 0 ? requiredFields : emptyFields;
+      targetIds = chosen.map((f) => f.id).slice(0, 200);
+      items = chosen.slice(0, 30).map((f) => ({ id: f.id, label: labelById.get(f.id) || "未命名字段", required: !!f.required }));
+    } else if (lastStatus) {
+      const statusReq = Array.isArray(lastStatus.summary?.unfilledRequiredIds) ? lastStatus.summary.unfilledRequiredIds.filter(Boolean) : [];
+      const statusAll = Array.isArray(lastStatus.summary?.unfilledIds)
+        ? lastStatus.summary.unfilledIds.filter(Boolean)
+        : (lastStatus.details || []).filter((d) => d.source === "manual" && !d.deliberate && d.id).map((d) => d.id);
+      requiredIds = statusReq;
+      targetIds = (statusReq.length > 0 ? statusReq : statusAll).slice(0, 200);
+      allEmptyCount = Math.max(statusAll.length, targetIds.length);
+      items = targetIds.slice(0, 30).map((id) => ({ id, label: labelById.get(id) || "未命名字段", required: statusReq.includes(id) }));
+    }
+  }
+
+  if (!targetIds.length) {
+    unfilledCursors.delete(tabId);
+    chrome.storage.session.remove(`unfilled-cursor:${tabId}`).catch(() => {});
+    return { total: 0, allEmptyCount: 0, requiredCount: 0, highlighted: 0, focused: false, focusId: "", focusIndex: -1, focusLabel: "", ids: [], requiredIds: [], items: [] };
+  }
+
+  const cursorKey = `unfilled-cursor:${tabId}`;
+  let cursor = unfilledCursors.get(tabId);
+  if (typeof cursor !== "number") {
+    const storedCursor = (await chrome.storage.session.get(cursorKey).catch(() => ({})))[cursorKey];
+    cursor = typeof storedCursor === "number" ? storedCursor : 0;
+  }
+  const desiredIndex = Number.isInteger(options.index)
+    ? ((options.index % targetIds.length) + targetIds.length) % targetIds.length
+    : cursor % targetIds.length;
+  const focusId = typeof options.focusId === "string" && options.focusId && targetIds.includes(options.focusId)
+    ? options.focusId
+    : targetIds[desiredIndex];
+  const focusIndex = targetIds.indexOf(focusId);
+  const nextCursor = (focusIndex + 1) % targetIds.length;
+  unfilledCursors.set(tabId, nextCursor);
+  chrome.storage.session.set({ [cursorKey]: nextCursor }).catch(() => {});
+
+  let highlighted = 0;
+  let focused = false;
+  for (const frameId of frames) {
+    const res = await runInFrame(tabId, frameId, core.highlightUnfilledFields, [targetIds, focusId]).catch(() => null);
+    if (res) {
+      highlighted += res.highlighted || 0;
+      if (res.focused) focused = true;
+    }
+  }
+
+  return {
+    total: targetIds.length,
+    allEmptyCount: allEmptyCount || targetIds.length,
+    requiredCount: requiredIds.length,
+    highlighted,
+    focused,
+    focusId,
+    focusIndex,
+    focusLabel: labelById.get(focusId) || "",
+    ids: targetIds,
+    requiredIds,
+    items,
+  };
+}
+
+async function regionFillTab(tabId, options = {}) {
+  if (running.has(tabId)) return { phase: "error", message: "这页正在填写中" };
+  if (pickingTabs.has(tabId)) return { phase: "error", message: "正在框选区域，请在页面上拖动或按 Esc 取消" };
+  const tab = await chrome.tabs.get(tabId);
+  if (!/^https?:/i.test(tab.url || "")) {
+    const status = { phase: "error", message: "请在网申网页中使用框选局部填写" };
+    broadcast(tabId, status);
+    return status;
+  }
+  if (typeof core.pickPageRegion !== "function") {
+    const status = { phase: "error", message: "当前扩展核心版本不支持框选局部填写" };
+    broadcast(tabId, status);
+    return status;
+  }
+  pickingTabs.add(tabId);
+  const stop = keepAlive();
+  const initialUrl = tab.url;
+  let navigated = false;
+  const onUpdated = (id, info) => {
+    if (id === tabId && (info.url || info.status === "loading")) navigated = true;
+  };
+  chrome.tabs.onUpdated.addListener(onUpdated);
+  const pickingStatus = { phase: "picking", message: "请在网页上拖动鼠标框选要填写的区域（按 Esc 取消）…" };
+  chrome.storage.session.set({ [`status:${tabId}`]: { ...pickingStatus, at: Date.now() } }).catch(() => {});
+  chrome.runtime.sendMessage({ type: "status", tabId, status: pickingStatus }).catch(() => {});
+  let rect = null;
+  try {
+    rect = await runInFrame(tabId, 0, core.pickPageRegion).catch(() => null);
+  } finally {
+    chrome.tabs.onUpdated.removeListener(onUpdated);
+    pickingTabs.delete(tabId);
+    stop();
+  }
+  const currentTab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!rect || navigated || !currentTab || currentTab.url !== initialUrl || !["x", "y", "width", "height"].every((k) => Number.isFinite(rect[k]))) {
+    const cancelledStatus = {
+      phase: "done",
+      cancelled: true,
+      message: navigated ? "页面已变化，框选填写已取消" : "已取消框选填写",
+      details: [],
+      summary: { filled: 0, manual: 0, preserved: 0, excluded: 0, uploaded: 0 },
+    };
+    chrome.storage.session.set({ [`status:${tabId}`]: { ...cancelledStatus, at: Date.now() } }).catch(() => {});
+    chrome.runtime.sendMessage({ type: "status", tabId, status: cancelledStatus }).catch(() => {});
+    return cancelledStatus;
+  }
+  const nonFileModules = Array.isArray(options.modules)
+    ? options.modules.filter((m) => m !== "resume" && m !== "attachment")
+    : undefined;
+  return fillTab(tabId, {
+    ...options,
+    modules: nonFileModules && nonFileModules.length > 0 ? nonFileModules : undefined,
+    region: rect,
+    expandBlocks: false,
+    saveBlocks: false,
+  });
 }
 
 async function saveTab(tabId, onlyUserEdited = false, opts = {}) {
@@ -747,6 +1281,17 @@ const handlers = {
   async bind({ tabId, positionId }) { await chrome.storage.session.set({ [`job:${tabId}`]: positionId || "" }); plans.delete(tabId); await chrome.storage.session.remove(`plan:${tabId}`); },
   async profile({ resumeVersionId, variantId }) { return jsonOrThrow(await api(`profile?${new URLSearchParams({ resumeVersionId: resumeVersionId || "", variantId: variantId || "" })}`)); },
   async focus({ tabId, id }) { for (const frame of await tabFrames(tabId)) if (await runInFrame(tabId, frame, core.focusFormField, [id]).catch(() => false)) break; },
+  async locateUnfilled({ tabId, ids, focusId, index }) { return locateUnfilledFields(tabId, { ids, focusId, index }); },
+  async regionFill({ tabId, ...options }) {
+    if (running.has(tabId)) throw new Error("这页正在填写中");
+    if (pickingTabs.has(tabId)) throw new Error("正在框选区域，请在页面上拖动或按 Esc 取消");
+    const tab = await chrome.tabs.get(tabId);
+    if (!/^https?:/i.test(tab.url || "")) throw new Error("请在网申网页中使用框选局部填写");
+    if (typeof core.pickPageRegion !== "function") throw new Error("当前扩展核心版本不支持框选局部填写");
+    // Fire and forget: the toolbar popup closes as soon as the applicant drags on the page.
+    regionFillTab(tabId, options);
+    return { started: true };
+  },
   async sidepanel({ tabId }) { await chrome.sidePanel.open({ tabId }); },
   async status() {
     return jsonOrThrow(await api("status"));
@@ -921,6 +1466,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     rememberAutomatically(sender, message).then((data) => sendResponse({ ok: true, data })).catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
+  if (sender.id === chrome.runtime.id && sender.tab?.id && /^https?:/.test(sender.url || "") && message?.type === "inspector-action") {
+    handleInspectorAction(sender, message).then((data) => sendResponse({ ok: true, data })).catch((error) => sendResponse({ ok: false, error: error.message || "操作失败", code: error.code }));
+    return true;
+  }
   // All other operations are restricted to our own extension UI.
   if (sender.id !== chrome.runtime.id || !(sender.url || "").startsWith(chrome.runtime.getURL(""))) return false;
   const handler = handlers[message && message.type];
@@ -967,12 +1516,20 @@ async function tryAutoRecordOnSuccess(tabId, tab) {
 
 chrome.webNavigation.onHistoryStateUpdated.addListener(({ tabId, url }) => {
   plans.delete(tabId);
-  chrome.storage.session.remove(`plan:${tabId}`).catch(() => {});
+  unfilledCursors.delete(tabId);
+  chrome.storage.session.remove([`plan:${tabId}`, `unfilled-cursor:${tabId}`]).catch(() => {});
   cancelFill(tabId, "页面已变化，填写已停止");
   if (url) chrome.tabs.get(tabId).then((t) => trackTabVisit(tabId, t.url || url, t.title)).catch(() => {});
 });
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-  if (info.url || info.status === "loading") { plans.delete(tabId); chrome.storage.session.remove([`plan:${tabId}`, `memory-status:${tabId}`, `draft-signature:${tabId}`]).catch(() => {}); }
+  if (info.url || info.status === "loading") {
+    plans.delete(tabId);
+    unfilledCursors.delete(tabId);
+    chrome.storage.session.remove([`plan:${tabId}`, `memory-status:${tabId}`, `draft-signature:${tabId}`, `unfilled-cursor:${tabId}`]).catch(() => {});
+  }
+  if (info.status === "loading") {
+    clearInspectorNonce(tabId);
+  }
   if (info.status === "complete" && tab?.url) {
     trackTabVisit(tabId, tab.url, tab.title).catch(() => {});
     tryAutoRecordOnSuccess(tabId, tab).catch(() => {});
@@ -987,7 +1544,10 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   cancelFill(tabId, "标签页已关闭，填写已停止");
   drafts.delete(tabId);
   plans.delete(tabId);
-  chrome.storage.session.remove([`status:${tabId}`, `drafts:${tabId}`, `plan:${tabId}`, `job:${tabId}`, `archive:${tabId}`, `memory:${tabId}`, `memory-status:${tabId}`, `history:${tabId}`, `jd:${tabId}`, `agent:${tabId}`, `agent-state:${tabId}`]).catch(() => {});
+  unfilledCursors.delete(tabId);
+  pickingTabs.delete(tabId);
+  clearInspectorNonce(tabId);
+  chrome.storage.session.remove([`status:${tabId}`, `drafts:${tabId}`, `plan:${tabId}`, `job:${tabId}`, `archive:${tabId}`, `memory:${tabId}`, `memory-status:${tabId}`, `history:${tabId}`, `jd:${tabId}`, `agent:${tabId}`, `agent-state:${tabId}`, `unfilled-cursor:${tabId}`, `inspector-nonce:${tabId}`]).catch(() => {});
   const nextQueue = (await readBatchQueue().catch(() => [])).filter((item) => item.tabId !== tabId);
   await writeBatchQueue(nextQueue).catch(() => {});
 });

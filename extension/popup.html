@@ -64,6 +64,10 @@
     <button id="fill" class="primary">一键填写这一页</button>
     <button id="cancel" hidden>停止填写</button>
     <div class="row row-2">
+      <button id="region-fill" type="button" title="在网页上拖动框选一块区域（如一条教育/实习经历），只填写框内字段">框选局部填写</button>
+      <button id="locate-unfilled" type="button" title="红框高亮并滚动定位当前页尚未填写的必填或漏填字段，连续点击可逐项切换">定位未填项 <span id="unfilled-badge" class="pill warn" hidden>0</span></button>
+    </div>
+    <div class="row row-2">
       <button id="undo-fill" type="button" title="撤回刚才自动填入的内容，保留你手动填的">撤销刚填</button>
       <button id="refill" type="button" title="清掉上次自动填入的内容后重新扫描填写">清掉重填</button>
     </div>

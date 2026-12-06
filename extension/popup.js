@@ -8,6 +8,35 @@ function fillModules() {
   return Array.from(document.querySelectorAll("[data-module]:checked"), (input) => input.dataset.module);
 }
 
+function updateUnfilledBadge(count, requiredCount = 0) {
+  const badge = $("unfilled-badge");
+  if (!badge) return;
+  const n = Number(count) || 0;
+  badge.hidden = n <= 0;
+  if (n > 0) badge.textContent = requiredCount > 0 ? `${requiredCount} 必填` : `${n}`;
+}
+
+function syncUnfilledBadgeFromStatus(status) {
+  if (!status) { updateUnfilledBadge(0); return; }
+  const req = Array.isArray(status.summary?.unfilledRequiredIds) ? status.summary.unfilledRequiredIds.length : 0;
+  const all = Array.isArray(status.summary?.unfilledIds)
+    ? status.summary.unfilledIds.length
+    : (status.details || []).filter((d) => d.source === "manual" && !d.deliberate).length;
+  updateUnfilledBadge(req || all, req);
+}
+
+async function closeIfPopup() {
+  try {
+    if (typeof chrome.runtime?.getContexts === "function") {
+      const popups = await chrome.runtime.getContexts({ contextTypes: ["POPUP"] }).catch(() => []);
+      const panels = await chrome.runtime.getContexts({ contextTypes: ["SIDE_PANEL"], ...(tab ? { tabIds: [tab.id] } : {}) }).catch(() => []);
+      if (popups.length > 0 && !panels.length) { window.close(); return; }
+      if (panels.length > 0 && !popups.length) return;
+    }
+  } catch {}
+  if (typeof window !== "undefined" && window.innerHeight <= 600) window.close();
+}
+
 function updateScope() {
   const selected = fillModules();
   const total = document.querySelectorAll("[data-module]").length;
@@ -15,6 +44,7 @@ function updateScope() {
   $("scope-summary").textContent = `填写范围：${selected.length === total ? "全部模块" : single || `${selected.length} 个模块`}`;
   $("fill").textContent = selected.length === total ? "一键填写这一页" : "填写所选模块";
   $("fill").disabled = filling || !selected.length;
+  if ($("region-fill")) $("region-fill").disabled = filling;
   $("cancel").hidden = !filling;
 }
 
@@ -197,9 +227,12 @@ async function load() {
   if (last && Date.now() - last.at < 10 * 60 * 1000) {
     renderDetails(last.details || []);
     renderPlan(last.plan);
+    syncUnfilledBadgeFromStatus(last);
     message(last.message, last.phase === "error" ? "error" : "");
     filling = last.phase !== "done" && last.phase !== "error" && last.phase !== "preview";
     updateScope();
+  } else {
+    updateUnfilledBadge(0);
   }
   await loadAssistant();
   $("auto-remember").checked = prefs.autoRemember !== false;
@@ -287,6 +320,53 @@ $("fill").addEventListener("click", async () => {
     message(err.message, "error");
     filling = false;
     updateScope();
+  }
+});
+
+$("region-fill").addEventListener("click", async () => {
+  await chrome.permissions.request({ origins: ["https://*/*", "http://*/*"] }).catch(() => false);
+  filling = true;
+  updateScope();
+  message("请在网页上拖动鼠标框选要填写的区域（按 Esc 取消）…");
+  try {
+    await send("regionFill", {
+      resumeVersionId: $("resume").value || undefined,
+      variantId: $("variant").value || undefined,
+      modules: fillModules(),
+      answerLength: Number($("answer-length").value),
+    });
+    await closeIfPopup();
+  } catch (err) {
+    message(err.message, "error");
+    filling = false;
+    updateScope();
+  }
+});
+
+$("locate-unfilled").addEventListener("click", async () => {
+  const btn = $("locate-unfilled");
+  btn.disabled = true;
+  try {
+    const res = await send("locateUnfilled");
+    if (!res || !res.total) {
+      updateUnfilledBadge(0);
+      message("当前页面没有检测到未填项，提交前请再通览核对");
+      return;
+    }
+    updateUnfilledBadge(res.total, res.requiredCount);
+    const pos = `${res.focusIndex + 1}/${res.total}`;
+    const labelPart = res.focusLabel ? `：「${res.focusLabel}」` : "";
+    const shown = res.highlighted || res.total;
+    if (res.requiredCount > 0) {
+      const extra = res.allEmptyCount > res.requiredCount ? `（共 ${res.allEmptyCount} 处空字段）` : "";
+      message(`已高亮 ${shown} 处未填必填项${extra}，当前定位第 ${pos} 项${labelPart}（再点切换下一项）`);
+    } else {
+      message(`已高亮 ${shown} 处未填项，当前定位第 ${pos} 项${labelPart}（再点切换下一项）`);
+    }
+  } catch (err) {
+    message(err.message, "error");
+  } finally {
+    btn.disabled = false;
   }
 });
 
@@ -395,8 +475,17 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === "batch-update") { renderBatchQueue(msg.queue || []); return; }
   if (msg.type === "agent-state" && tab && msg.tabId === tab.id) { applyAgentEvent(msg); return; }
   if (msg.type === "memory-status" && tab && msg.tabId === tab.id) { renderMemoryStatus(msg.status); return; }
+  if (msg.type === "inspector-feedback" && tab && msg.tabId === tab.id) {
+    if (msg.message) message(msg.message, msg.ok === false ? "error" : "");
+    if (msg.action === "ask-xiaoou") {
+      $("agent").open = true;
+      loadAgent();
+    }
+    return;
+  }
   if (msg.type !== "status" || !tab || msg.tabId !== tab.id) return;
   renderDetails(msg.status.details || []);
+  syncUnfilledBadgeFromStatus(msg.status);
   if (["done", "error", "preview"].includes(msg.status.phase)) renderPlan(msg.status.plan);
   message(msg.status.message, msg.status.phase === "error" ? "error" : "");
   filling = msg.status.phase !== "done" && msg.status.phase !== "error" && msg.status.phase !== "preview";
