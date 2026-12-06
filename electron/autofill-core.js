@@ -4066,12 +4066,12 @@ const BASIC_FIELD_RULES = [
   // 「推荐方式：无 / 内推 / 大使推荐」: nobody referred the applicant unless they type a code themselves.
   { keys: ["推荐方式", "内推方式", "推荐渠道", "推荐类型"], when: (field) => (field.options || []).some((option) => NO_REFERRAL.test(String(option).trim())), get: () => "无", noReferral: true },
   { keys: ["qq", "qq号", "qq号码"], get: (p) => p.qq, learn: "qq" },
-  { keys: ["期望薪资", "期望月薪", "期望年薪", "期望薪酬", "期望待遇", "薪资要求", "薪资期望", "期望税前年薪", "税前期望年薪", "期望税前月薪", "期望税前薪资", "期望收入", "期望年收入", "期望月收入", "期望工资", "薪酬期望", "期望薪水", "期望年包", "期望总包", "期望薪酬待遇", "expected salary", "salary expectation"], get: (p) => p.expectedSalary, learn: "expectedSalary" },
+  { keys: ["期望薪资", "期望月薪", "期望年薪", "期望薪酬", "期望待遇", "薪资要求", "薪资期望", "期望税前年薪", "税前期望年薪", "期望税前月薪", "期望税前薪资", "期望收入", "期望年收入", "期望月收入", "期望工资", "薪酬期望", "期望薪水", "期望年包", "期望总包", "期望薪酬待遇", "要求待遇", "待遇要求", "薪酬要求", "期望待遇（年）", "expected salary", "salary expectation"], get: (p) => p.expectedSalary, learn: "expectedSalary" },
   { keys: ["到岗时间", "到岗日期", "可入职", "最早入职", "available from", "availability date", "earliest start"], get: (p) => p.availableFrom, date: true, learn: "availableFrom" },
   // 「可实习时间」 with a date placeholder (e.g. Moka 日期（年月日）) asks for a start date, not a duration.
   { keys: ["可实习时间", "最早实习时间", "可到岗时间"], when: (field) => !!(field.sdCalendar || field.antCalendar || field.type === "date" || /日期|年月日|yyyy/i.test(field.placeholder || "")), get: (p) => p.availableFrom, date: true, learn: "availableFrom" },
   { keys: ["实习时长", "实习周期", "可实习时长", "可实习时间", "每周实习", "每周可实习", "实习天数", "internship duration"], when: (field) => !(field.sdCalendar || field.antCalendar || field.type === "date" || /日期|年月日|yyyy/i.test(field.placeholder || "")), get: (p) => p.internshipDuration, learn: "internshipDuration" },
-  { keys: ["通讯地址", "通信地址", "联系地址", "家庭住址", "现住址", "居住地址", "详细地址", "邮寄地址", "mailing address", "home address", "street address", "address line"], not: /e-?mail|邮箱|户口|户籍|原籍/i, get: (p) => p.address, learn: "address" },
+  { keys: ["通讯地址", "通信地址", "联系地址", "家庭住址", "家庭地址", "现住址", "居住地址", "详细地址", "邮寄地址", "mailing address", "home address", "street address", "address line"], not: /e-?mail|邮箱|户口|户籍|原籍/i, get: (p) => p.address, learn: "address" },
   // Preferred cities first: a bare English "City" (address blocks) is where
   // the applicant lives, not where they'd like to work.
   { keys: ["意向城市", "期望城市", "工作城市", "意向工作地", "期望工作地", "工作地点", "意向地点", "期望地点", "工作地区", "preferred city", "preferred location", "desired location", "work location"], not: /是否|可否|能否|接受|现工作|当前工作|目前工作/, get: (p) => p.preferredCities, cities: true },
@@ -4678,6 +4678,8 @@ const NOT_A_DATE = /原因|理由|说明|契机|部门|证明|方式/;
 function educationFieldKind(haystack, inSection, bare = "") {
   if (/院系|所在学院|学院名称|系别|^学院$|研究所/.test(bare || haystack) && !/学校|院校|大学|university|school/i.test(haystack)) return "department";
   if (inSection && /^是否为?第一学历$/.test(bare)) return "firstDegree";
+  // 「是否最高学历」 asks it of each row (京东 puts the rows in 基本信息, 中车 in 教育经历).
+  if (/^是否为?最高学历$/.test(bare)) return "highest";
   if (/^(?:教育经历|教育背景|学习经历|education(?:background|experience)?)$/.test(bare)) return "summary";
   if (/英语|外语|cet|toefl|ielts|托福|雅思|语言/i.test(haystack)) return null;
   if (/最高(?:学历|学位)|highest/i.test(haystack)) return null;
@@ -4742,6 +4744,8 @@ function awardFieldKind(haystack, bare, inSection) {
   if (/^(?:获得?)?奖学金(?:获得)?(?:情况|经历)?$/.test(bare)) return "summary";
   if (!inSection && !/获奖|奖项|荣誉|奖励|颁奖|award/i.test(haystack)) return null;
   if (/颁发|颁奖|授予|单位|机构|issuer|organi[sz]ation/i.test(haystack)) return "issuer";
+  // 「奖项类型」: 奖学金 / 竞赛 / 荣誉称号, read off the award's name.
+  if (/(?:奖项|获奖|奖励|荣誉)?(?:类型|类别|种类)$|award\s*type/i.test(bare) && !/等级|级别|证书/.test(bare)) return "type";
   if (/等级|级别|奖级|奖等|名次|level|grade/i.test(haystack)) return "level";
   if (/日期|时间|年月|年度|获得时间|date|year/i.test(haystack)) return "date";
   if (/描述|说明|介绍|内容|description|details/i.test(haystack)) return "description";
@@ -4871,7 +4875,7 @@ function resolveRepeatField(field, rowIndexes) {
   // the list lacks (51job), not a second copy of the one just picked.
   if (/^(?:本科|硕士|博士|研究生|最高|第一)?学历(?:类型|性质)$|^培养方式$/.test(bare)) return null;
   if (isOtherChoiceBox(field)) return null;
-  const isFirstDegreeQ = /^是否为?第一学历$/.test(bare);
+  const isFirstDegreeQ = /^是否为?(?:第一|最高)学历$/.test(bare);
   if (!isFirstDegreeQ && (/^(?:是否|有无|是不是)/.test(bare) || (field.options?.length && field.options.every((option) => /^(?:是|否|有|无|yes|no)$/i.test(String(option).trim()))))) return null;
   const haystack = fieldHaystack(field);
   const section = String(field.section || "");
@@ -5174,7 +5178,13 @@ function repeatFieldValue(field, info, profile) {
     if (!row) return null;
     if (info.kind === "summary") return rows.map((item) => [item.name, item.score].filter(Boolean).join(" ")).join("；");
     if (info.kind === "date") return formatDateForField(field, row.date) || null;
-    if (info.kind === "score") return field.options ? matchFieldOption(field, row.score) : row.score || null;
+    if (info.kind === "score") {
+      if (field.options) return matchFieldOption(field, row.score);
+      if (!row.score) return null;
+      // A lone 「英语成绩」 outside a 语言 block, for a 雅思 / 托福 score: 「6」 alone means nothing.
+      const bareScore = info.exam || sectionGroup(field.section || "") === "language" || !/英语|外语|english/i.test(bareLabel(field)) || /cet|[四六八]级|专[四八]|tem/i.test(row.name || "");
+      return bareScore ? row.score : `${row.name} ${row.score}`.trim();
+    }
     if (info.kind === "language") {
       const language = row.language || (examKey(row.name) && examKey(row.name) !== "jlpt" ? "英语" : "");
       if (!language) return null;
@@ -5233,6 +5243,15 @@ function repeatFieldValue(field, info, profile) {
       const m = /(特等奖|一等奖|二等奖|三等奖|金奖|银奖|铜奖|优秀奖|优胜奖|一等|二等|三等|第[一二三四五六七八九十\d]+名)/.exec(String(award.name || ""));
       return m ? m[1] : (award.level || null);
     };
+    if (info.kind === "type") {
+      const name = String(award.name || "");
+      const kinds = SCHOLARSHIP_AWARD.test(name) ? ["奖学金"]
+        : /竞赛|比赛|大赛|挑战杯|建模|杯|competition|contest/i.test(name) ? ["竞赛", "比赛", "学科竞赛", "竞赛获奖"]
+          : /优秀|三好|标兵|先进|称号|荣誉|团员|干部/.test(name) ? ["荣誉称号", "荣誉", "评优", "称号"]
+            : ["其他", "其它"];
+      if (!field.options) return kinds[0];
+      return field.options.find((option) => kinds.some((k) => String(option).includes(k))) || null;
+    }
     const value = info.kind === "date" ? formatDateForField(field, award.date)
       : isGradeBox ? awardGrade()
       : info.kind === "summary" ? [award.name, award.level, award.issuer, award.date, award.description].filter(Boolean).join("；")
@@ -5286,6 +5305,13 @@ function repeatFieldValue(field, info, profile) {
     const lowest = Math.min(...levels);
     const ans = lv === lowest && (lv === 1 || lv === 2) ? "是" : lv > lowest ? "否" : null;
     return ans ? (yesNoAnswer(field, ans, true) || matchFieldOption(field, ans)) : null;
+  }
+  if (info.kind === "highest") {
+    const lv = degreeLevel(row.degree);
+    const levels = rows.map((item) => degreeLevel(item.degree)).filter(Boolean);
+    if (!lv || !levels.length) return null;
+    const ans = lv === Math.max(...levels) ? "是" : "否";
+    return yesNoAnswer(field, ans, true) || matchFieldOption(field, ans);
   }
   if (info.kind === "gpa") {
     const adaptedGpa = deriveGpaForField(field, row.gpa, profile.rank);
@@ -6225,8 +6251,14 @@ const ENGLISH_LEVELS = [
 function englishValue(field, value) {
   const text = fieldHaystack(field);
   if (/成绩|分数|得分|score|marks?\b/i.test(text)) {
-    const score = (/\d{2,3}(?:\.\d)?/.exec(String(value)) || [null])[0];
-    return field.options ? scoreBand(field.options, score) : score;
+    // 「CET-6 560」→ 560, 「雅思 6.5」→ 6.5: the exam's own number is not the score.
+    const rest = String(value).replace(/cet\s*-?\s*[46]|[四六八]级|专[四八]|tem\s*-?\s*[48]|n[1-5]\b/gi, " ");
+    const score = (/\d{1,3}(?:\.\d)?/.exec(rest) || [null])[0];
+    if (field.options) return scoreBand(field.options, score);
+    if (!score) return null;
+    // A box asking the level too (「英语等级成绩」), or a score that means nothing without its exam (雅思 6), keeps the name.
+    const named = /等级|水平|级别|证书|level/i.test(text) || (/雅思|ielts|托福|toefl|gre|gmat|多邻国|duolingo|托业|toeic|pte/i.test(value) && !/cet|[四六]级/i.test(value));
+    return named ? String(value).trim() : score;
   }
   if (/语种|language/i.test(text) && !/水平|等级|能力|level|proficiency|skill/i.test(text)) {
     if (field.options) return field.options.find((option) => /^(?:英语|english)$/i.test(option)) || null;
@@ -6309,6 +6341,19 @@ function matchFlatField(field, rawProfile) {
   const haystack = fieldHaystack(field);
   // Broad English tokens often occur inside a different question's label.
   if (/company.?name|employer.?name|school.?name|岗位名称|公司名称|企业名称/.test(haystack)) return null;
+  // 「是否获得国家奖学金」「是否获得过校级荣誉」: answered from the saved awards, once there are any.
+  const awardQ = /^是否(?:曾)?(?:获得|获|荣获)过?(.{2,12}?)(?:奖励)?$/.exec(bareLabel(field) || "");
+  if (awardQ && /奖|荣誉|称号|三好|优秀|标兵|竞赛/.test(awardQ[1]) && (profile.awards || []).some((item) => item?.name)) {
+    const wanted = awardQ[1].replace(/^(?:过|的)/, "");
+    const tier = /(国家|国际|省|市|校|院)级/.exec(wanted)?.[0];
+    const generic = /^(?:任何|相关)?(?:奖项|奖励|荣誉|获奖)$/.test(wanted);
+    // 「国家级奖项」 is about the level, not a name: 「全国大学生…竞赛一等奖」 with level 国家级 counts.
+    const has = (profile.awards || []).some((item) => {
+      const text = `${item?.name || ""} ${item?.level || ""}`;
+      return generic || (tier ? text.includes(tier) || (tier === "国家级" && /全国|国家/.test(item?.name || "")) : text.includes(wanted));
+    });
+    return yesNoAnswer(field, has ? "是" : "否", true) || matchFieldOption(field, has ? "是" : "否");
+  }
   const phoneChoice = matchPhoneChoice(field, profile);
   if (phoneChoice) return phoneChoice;
   // Inside a 语言能力 module the bare 语种 / 等级 / 证书 boxes are about English.
@@ -7818,7 +7863,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       const memKey = fieldMemoryKey(field);
       const allowRepeatMemory = !repeat || (!repeat.unmatched && (
         (repeat.group === "education" && repeat.row === 0 && !repeat.degreeHint) ||
-        (["mode", "level", "category", "years", "firstDegree"].includes(repeat.kind)) ||
+        (["mode", "level", "category", "years", "firstDegree", "highest"].includes(repeat.kind)) ||
         (memKey && !rowUniqueMemoryKeys.has(memKey))
       ));
       const rememberedValue = allowRepeatMemory ? matchRememberedField(field, profile.fieldMemories, pageContext) : null;
