@@ -472,42 +472,563 @@ test("v2.8.0 High-frequency gap fields, collision fixes & conditional/third-part
   );
 });
 
-test("v2.8.0 Label-less DOM context inference (Feishu atsx, aria-labelledby, ARIA table, truncated label, zero cross-bleed)", async () => {
-  const { chromium } = require("playwright");
-  const html = fs.readFileSync(path.join(ROOT, "tests/fill-lab/pages/v280-nolabel-feishu-workday.html"), "utf8");
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await browser.newPage();
-    await page.setContent(html);
-    const scanned = await page.evaluate(`(${core.scanPageFields.toString()})("t-", true)`);
+function parseMiniHtmlDocument(html) {
+  const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+  const RAW_TAGS = new Set(["script", "style", "title"]);
+  const NON_RENDERED_TAGS = new Set(["HEAD", "STYLE", "SCRIPT", "META", "TITLE", "LINK"]);
+  const decodeEntities = (s) =>
+    String(s || "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&");
 
-    const byDomId = new Map();
-    const idList = await page.evaluate(() => Array.from(document.querySelectorAll("input, textarea, select")).map((el) => el.id));
-    // Match scanned fields cleanly via label/placeholder/name and verify hidden proxies are excluded
-    assert.ok(idList.includes("formControlChangeFlag"));
-    assert.equal(scanned.some((f) => f.name === "formControlChangeFlag" || f.label === "formControlChangeFlag"), false, "Feishu hidden proxy fields must be skipped");
+  const splitTopLevel = (str, sep) => {
+    const out = [];
+    let cur = "";
+    let sq = 0;
+    let pr = 0;
+    let quote = "";
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (quote) {
+        cur += ch;
+        if (ch === "\\" && i + 1 < str.length) { cur += str[++i]; continue; }
+        if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+      if (ch === "[") { sq++; cur += ch; continue; }
+      if (ch === "]") { sq = Math.max(0, sq - 1); cur += ch; continue; }
+      if (ch === "(") { pr++; cur += ch; continue; }
+      if (ch === ")") { pr = Math.max(0, pr - 1); cur += ch; continue; }
+      if (ch === sep && sq === 0 && pr === 0) {
+        if (cur.trim()) out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  };
 
-    const nameField = scanned.find((f) => f.label === "姓名");
-    const emailField = scanned.find((f) => f.label === "电子邮箱");
-    const phoneField = scanned.find((f) => /phone|手机/i.test(f.label));
-    const cityField = scanned.find((f) => /现居|城市|city/i.test(f.label));
-    const salaryField = scanned.find((f) => f.label === "现月薪(税前)");
-    const wechatField = scanned.find((f) => /微信/.test(f.label));
-    const unknownField = scanned.find((f) => !f.label && f.placeholder === "请输入" && f.section === "基本信息");
-    const certCols = scanned.filter((f) => f.section === "技能证书").map((f) => f.label);
+  const tokenizeComplex = (sel) => {
+    const parts = [];
+    let cur = "";
+    let sq = 0;
+    let pr = 0;
+    let quote = "";
+    let pendingComb = null;
+    for (let i = 0; i < sel.length; i++) {
+      const ch = sel[i];
+      if (quote) {
+        cur += ch;
+        if (ch === "\\" && i + 1 < sel.length) { cur += strChar(sel, ++i); continue; }
+        if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+      if (ch === "[") { sq++; cur += ch; continue; }
+      if (ch === "]") { sq = Math.max(0, sq - 1); cur += ch; continue; }
+      if (ch === "(") { pr++; cur += ch; continue; }
+      if (ch === ")") { pr = Math.max(0, pr - 1); cur += ch; continue; }
+      if (sq === 0 && pr === 0 && (ch === ">" || /\s/.test(ch))) {
+        if (cur) {
+          parts.push({ compound: cur, combinator: pendingComb });
+          cur = "";
+          pendingComb = ch === ">" ? ">" : " ";
+        } else if (ch === ">") {
+          pendingComb = ">";
+        }
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur) parts.push({ compound: cur, combinator: pendingComb });
+    return parts;
+  };
+  const strChar = (s, idx) => s[idx] || "";
 
-    assert.ok(nameField, "atsx-form-item-control-wrapper resolves 姓名");
-    assert.ok(emailField, "aria-labelledby resolves 电子邮箱");
-    assert.ok(phoneField, "data-automation-id=phoneNumber resolves phone label");
-    assert.ok(cityField, "data-testid=current-city resolves city label");
-    assert.ok(salaryField, "ellipsis truncated 现月薪… recovers title=现月薪(税前)");
-    assert.ok(wechatField, "concrete placeholder 请输入微信号 resolves label");
-    assert.ok(unknownField, "generic placeholder 请输入 must remain unlabeled without bleeding from siblings");
-    assert.deepEqual(certCols, ["证书名称", "颁发机构", "获得时间", "证书名称", "颁发机构", "获得时间"], "ARIA role=table columnheaders resolve all 6 label-less cells");
-    void byDomId;
-  } finally {
-    await browser.close();
+  const matchCompound = (el, compound, scopeNode) => {
+    if (!el || el.nodeType !== 1) return false;
+    let i = 0;
+    while (i < compound.length) {
+      const ch = compound[i];
+      if (ch === "*") { i++; continue; }
+      if (compound.startsWith(":scope", i)) {
+        if (el !== scopeNode) return false;
+        i += 6;
+        continue;
+      }
+      if (compound.startsWith(":not(", i)) {
+        let depth = 0;
+        let quote = "";
+        let j = i + 4;
+        for (; j < compound.length; j++) {
+          const c = compound[j];
+          if (quote) { if (c === quote) quote = ""; continue; }
+          if (c === '"' || c === "'") { quote = c; continue; }
+          if (c === "(") depth++;
+          else if (c === ")") { depth--; if (depth === 0) break; }
+        }
+        const inner = compound.slice(i + 5, j);
+        if (matchesSelectorList(el, inner, scopeNode)) return false;
+        i = j + 1;
+        continue;
+      }
+      if (ch === "#") {
+        const m = /^#((?:\\.|[a-zA-Z0-9_-])+)/.exec(compound.slice(i));
+        if (!m) return false;
+        const id = m[1].replace(/\\(.)/g, "$1");
+        if (el.id !== id) return false;
+        i += m[0].length;
+        continue;
+      }
+      if (ch === ".") {
+        const m = /^\.([a-zA-Z0-9_-]+)/.exec(compound.slice(i));
+        if (!m) return false;
+        if (!el.classList.contains(m[1])) return false;
+        i += m[0].length;
+        continue;
+      }
+      if (ch === "[") {
+        let quote = "";
+        let j = i + 1;
+        for (; j < compound.length; j++) {
+          const c = compound[j];
+          if (quote) { if (c === quote) quote = ""; continue; }
+          if (c === '"' || c === "'") { quote = c; continue; }
+          if (c === "]") break;
+        }
+        const expr = compound.slice(i + 1, j);
+        const m = /^\s*([a-zA-Z0-9_:-]+)(?:\s*([*^$|~]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))(?:\s+([iIsS]))?)?\s*$/.exec(expr);
+        if (!m) return false;
+        const attrName = m[1].toLowerCase();
+        const op = m[2];
+        if (!op) {
+          if (!el.hasAttribute(attrName)) return false;
+        } else {
+          const raw = el.getAttribute(attrName);
+          if (raw === null) return false;
+          const expectedRaw = m[3] ?? m[4] ?? m[5] ?? "";
+          const ci = (m[6] || "").toLowerCase() === "i";
+          const actual = ci ? raw.toLowerCase() : raw;
+          const expected = ci ? expectedRaw.toLowerCase() : expectedRaw;
+          if (op === "=" && actual !== expected) return false;
+          if (op === "*=" && (!expected || !actual.includes(expected))) return false;
+          if (op === "^=" && (!expected || !actual.startsWith(expected))) return false;
+          if (op === "$=" && (!expected || !actual.endsWith(expected))) return false;
+          if (op === "~=" && !actual.split(/\s+/).includes(expected)) return false;
+          if (op === "|=" && actual !== expected && !actual.startsWith(`${expected}-`)) return false;
+        }
+        i = j + 1;
+        continue;
+      }
+      if (ch === ":") {
+        const m = /^:([a-zA-Z-]+)/.exec(compound.slice(i));
+        if (!m) return false;
+        if (m[1] === "checked" && !el.checked) return false;
+        else if (m[1] === "disabled" && !el.disabled) return false;
+        else if (m[1] !== "checked" && m[1] !== "disabled") return false;
+        i += m[0].length;
+        continue;
+      }
+      const tagM = /^[a-zA-Z][a-zA-Z0-9-]*/.exec(compound.slice(i));
+      if (!tagM) return false;
+      if (el.tagName !== tagM[0].toUpperCase()) return false;
+      i += tagM[0].length;
+    }
+    return true;
+  };
+
+  const matchComplex = (el, parts, idx, scopeNode) => {
+    if (!matchCompound(el, parts[idx].compound, scopeNode)) return false;
+    if (idx === 0) return true;
+    const comb = parts[idx].combinator;
+    if (comb === ">") {
+      return !!el.parentElement && matchComplex(el.parentElement, parts, idx - 1, scopeNode);
+    }
+    for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+      if (matchComplex(cur, parts, idx - 1, scopeNode)) return true;
+    }
+    return false;
+  };
+
+  const matchesSelectorList = (el, selectorList, scopeNode) => {
+    for (const sel of splitTopLevel(selectorList, ",")) {
+      const parts = tokenizeComplex(sel);
+      if (parts.length && matchComplex(el, parts, parts.length - 1, scopeNode)) return true;
+    }
+    return false;
+  };
+
+  const doc = {
+    nodeType: 9,
+    documentElement: null,
+    body: null,
+    childNodes: [],
+    getElementById(id) {
+      const want = String(id || "");
+      let found = null;
+      const walk = (n) => {
+        for (const c of n.childNodes) {
+          if (found) return;
+          if (c.nodeType === 1) {
+            if (c.id === want) { found = c; return; }
+            walk(c);
+          }
+        }
+      };
+      walk(doc);
+      return found;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 1) {
+            if (matchesSelectorList(c, sel, doc)) out.push(c);
+            walk(c);
+          }
+        }
+      };
+      walk(doc);
+      return out;
+    },
+    querySelector(sel) { return doc.querySelectorAll(sel)[0] || null; },
+  };
+
+  const makeText = (text) => {
+    const t = {
+      nodeType: 3,
+      textContent: text,
+      parentNode: null,
+      get parentElement() { return t.parentNode && t.parentNode.nodeType === 1 ? t.parentNode : null; },
+      get nextSibling() {
+        const list = t.parentNode?.childNodes;
+        if (!list) return null;
+        const idx = list.indexOf(t);
+        return idx >= 0 ? (list[idx + 1] || null) : null;
+      },
+      remove() {
+        const list = t.parentNode?.childNodes;
+        if (!list) return;
+        const idx = list.indexOf(t);
+        if (idx >= 0) list.splice(idx, 1);
+        t.parentNode = null;
+      },
+      cloneNode() { return makeText(t.textContent); },
+    };
+    return t;
+  };
+
+  const makeElement = (tagName, initialAttrs = new Map()) => {
+    const attrs = new Map(initialAttrs);
+    const upperTag = tagName.toUpperCase();
+    let propValue = null;
+    let propChecked = attrs.has("checked");
+    const el = {
+      nodeType: 1,
+      tagName: upperTag,
+      parentNode: null,
+      childNodes: [],
+      shadowRoot: null,
+      selectedIndex: 0,
+      get parentElement() { return el.parentNode && el.parentNode.nodeType === 1 ? el.parentNode : null; },
+      get children() { return el.childNodes.filter((c) => c.nodeType === 1); },
+      get nextSibling() {
+        const list = el.parentNode?.childNodes;
+        if (!list) return null;
+        const idx = list.indexOf(el);
+        return idx >= 0 ? (list[idx + 1] || null) : null;
+      },
+      get previousElementSibling() {
+        const list = el.parentNode?.childNodes;
+        if (!list) return null;
+        for (let i = list.indexOf(el) - 1; i >= 0; i--) if (list[i].nodeType === 1) return list[i];
+        return null;
+      },
+      get nextElementSibling() {
+        const list = el.parentNode?.childNodes;
+        if (!list) return null;
+        for (let i = list.indexOf(el) + 1; i < list.length; i++) if (list[i].nodeType === 1) return list[i];
+        return null;
+      },
+      get id() { return attrs.get("id") || ""; },
+      set id(v) { attrs.set("id", String(v)); },
+      get name() { return attrs.get("name") || ""; },
+      set name(v) { attrs.set("name", String(v)); },
+      get type() {
+        const explicit = attrs.get("type");
+        if (explicit) return explicit.toLowerCase();
+        if (upperTag === "INPUT") return "text";
+        if (upperTag === "TEXTAREA") return "textarea";
+        if (upperTag === "SELECT") return "select-one";
+        return "";
+      },
+      get className() { return attrs.get("class") || ""; },
+      set className(v) { attrs.set("class", String(v)); },
+      classList: {
+        contains: (c) => (attrs.get("class") || "").split(/\s+/).filter(Boolean).includes(c),
+        add: (...cs) => {
+          const set = new Set((attrs.get("class") || "").split(/\s+/).filter(Boolean));
+          cs.forEach((c) => set.add(c));
+          attrs.set("class", [...set].join(" "));
+        },
+        remove: (...cs) => {
+          const set = new Set((attrs.get("class") || "").split(/\s+/).filter(Boolean));
+          cs.forEach((c) => set.delete(c));
+          attrs.set("class", [...set].join(" "));
+        },
+      },
+      get value() {
+        if (propValue !== null) return propValue;
+        if (upperTag === "OPTION") return attrs.has("value") ? attrs.get("value") : el.textContent;
+        return attrs.get("value") || "";
+      },
+      set value(v) { propValue = String(v); },
+      get checked() { return propChecked; },
+      set checked(v) { propChecked = !!v; },
+      get disabled() { return attrs.has("disabled"); },
+      get readOnly() { return attrs.has("readonly"); },
+      get required() { return attrs.has("required"); },
+      get hidden() { return attrs.has("hidden"); },
+      get maxLength() { return attrs.has("maxlength") ? Number(attrs.get("maxlength")) : -1; },
+      get isContentEditable() { return attrs.get("contenteditable") === "true" || attrs.get("contenteditable") === ""; },
+      get options() { return upperTag === "SELECT" ? el.querySelectorAll("option") : []; },
+      get textContent() { return el.childNodes.map((c) => c.textContent).join(""); },
+      set textContent(v) { el.childNodes = v ? [makeText(String(v))] : []; el.childNodes.forEach((c) => { c.parentNode = el; }); },
+      get innerText() { return el.textContent; },
+      getAttribute: (k) => { const v = attrs.get(String(k).toLowerCase()); return v === undefined ? null : v; },
+      setAttribute: (k, v) => { attrs.set(String(k).toLowerCase(), String(v)); },
+      hasAttribute: (k) => attrs.has(String(k).toLowerCase()),
+      removeAttribute: (k) => { attrs.delete(String(k).toLowerCase()); },
+      appendChild(child) {
+        if (child.parentNode && child.parentNode.childNodes) {
+          const oldIdx = child.parentNode.childNodes.indexOf(child);
+          if (oldIdx >= 0) child.parentNode.childNodes.splice(oldIdx, 1);
+        }
+        child.parentNode = el;
+        el.childNodes.push(child);
+        return child;
+      },
+      remove() {
+        const list = el.parentNode?.childNodes;
+        if (!list) return;
+        const idx = list.indexOf(el);
+        if (idx >= 0) list.splice(idx, 1);
+        el.parentNode = null;
+      },
+      contains(target) {
+        for (let cur = target; cur; cur = cur.parentNode) if (cur === el) return true;
+        return false;
+      },
+      getRootNode: () => doc,
+      matches: (sel) => matchesSelectorList(el, sel, null),
+      closest(sel) {
+        for (let cur = el; cur; cur = cur.parentElement) if (matchesSelectorList(cur, sel, null)) return cur;
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.childNodes) {
+            if (c.nodeType === 1) {
+              if (matchesSelectorList(c, sel, el)) out.push(c);
+              walk(c);
+            }
+          }
+        };
+        walk(el);
+        return out;
+      },
+      querySelector: (sel) => el.querySelectorAll(sel)[0] || null,
+      cloneNode(deep = false) {
+        const copy = makeElement(upperTag, attrs);
+        if (propValue !== null) copy.value = propValue;
+        copy.checked = propChecked;
+        copy.selectedIndex = el.selectedIndex;
+        if (deep) {
+          for (const ch of el.childNodes) copy.appendChild(ch.cloneNode(true));
+        }
+        return copy;
+      },
+      getBoundingClientRect() {
+        for (let cur = el; cur; cur = cur.parentElement) {
+          if (NON_RENDERED_TAGS.has(cur.tagName)) return { width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 };
+          const st = cur.getAttribute("style") || "";
+          if (/display\s*:\s*none/i.test(st)) return { width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 };
+        }
+        const style = attrs.get("style") || "";
+        const w = /(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?)px/i.exec(style);
+        const h = /(?:^|;)\s*height\s*:\s*(\d+(?:\.\d+)?)px/i.exec(style);
+        const width = w ? Number(w[1]) : 120;
+        const height = h ? Number(h[1]) : 32;
+        return { width, height, left: 0, top: 0, right: width, bottom: height };
+      },
+    };
+    return el;
+  };
+
+  const stack = [doc];
+  let pos = 0;
+  const len = html.length;
+  while (pos < len) {
+    const parent = stack[stack.length - 1];
+    if (parent.nodeType === 1 && RAW_TAGS.has(parent.tagName.toLowerCase())) {
+      const closeRe = new RegExp(`</${parent.tagName.toLowerCase()}\\s*>`, "i");
+      const m = closeRe.exec(html.slice(pos));
+      if (!m) break;
+      if (m.index > 0) parent.appendChild(makeText(html.slice(pos, pos + m.index)));
+      pos += m.index + m[0].length;
+      stack.pop();
+      continue;
+    }
+    const lt = html.indexOf("<", pos);
+    if (lt === -1) {
+      const tail = decodeEntities(html.slice(pos));
+      if (tail && parent.nodeType === 1) parent.appendChild(makeText(tail));
+      break;
+    }
+    if (lt > pos) {
+      const txt = decodeEntities(html.slice(pos, lt));
+      if (txt && parent.nodeType === 1) parent.appendChild(makeText(txt));
+      pos = lt;
+    }
+    if (html.startsWith("<!--", pos)) {
+      const end = html.indexOf("-->", pos + 4);
+      pos = end === -1 ? len : end + 3;
+      continue;
+    }
+    if (/^<!doctype/i.test(html.slice(pos))) {
+      const end = html.indexOf(">", pos);
+      pos = end === -1 ? len : end + 1;
+      continue;
+    }
+    if (html.startsWith("</", pos)) {
+      const end = html.indexOf(">", pos + 2);
+      const closeTag = html.slice(pos + 2, end === -1 ? len : end).trim().toUpperCase();
+      pos = end === -1 ? len : end + 1;
+      for (let k = stack.length - 1; k >= 1; k--) {
+        if (stack[k].tagName === closeTag) { stack.length = k; break; }
+      }
+      continue;
+    }
+    const tagMatch = /^<([a-zA-Z][a-zA-Z0-9-]*)/.exec(html.slice(pos));
+    if (!tagMatch) { pos++; continue; }
+    const tagName = tagMatch[1].toLowerCase();
+    pos += tagMatch[0].length;
+    const attrs = new Map();
+    let selfClosing = false;
+    while (pos < len) {
+      while (pos < len && /\s/.test(html[pos])) pos++;
+      if (html.startsWith("/>", pos)) { selfClosing = true; pos += 2; break; }
+      if (html[pos] === ">") { pos++; break; }
+      const nameM = /^([a-zA-Z0-9_:-]+)/.exec(html.slice(pos));
+      if (!nameM) { pos++; continue; }
+      const attrName = nameM[1].toLowerCase();
+      pos += nameM[0].length;
+      while (pos < len && /\s/.test(html[pos])) pos++;
+      let val = "";
+      if (html[pos] === "=") {
+        pos++;
+        while (pos < len && /\s/.test(html[pos])) pos++;
+        if (html[pos] === '"' || html[pos] === "'") {
+          const q = html[pos++];
+          const endQ = html.indexOf(q, pos);
+          val = decodeEntities(html.slice(pos, endQ === -1 ? len : endQ));
+          pos = endQ === -1 ? len : endQ + 1;
+        } else {
+          const valM = /^[^\s"'=<>`]+/.exec(html.slice(pos));
+          val = decodeEntities(valM ? valM[0] : "");
+          pos += valM ? valM[0].length : 0;
+        }
+      }
+      attrs.set(attrName, val);
+    }
+    const el = makeElement(tagName, attrs);
+    if (parent === doc) {
+      el.parentNode = doc;
+      doc.childNodes.push(el);
+    } else {
+      parent.appendChild(el);
+    }
+    if (tagName === "html" && !doc.documentElement) doc.documentElement = el;
+    if (tagName === "body" && !doc.body) doc.body = el;
+    if (!selfClosing && !VOID_TAGS.has(tagName)) stack.push(el);
   }
+
+  const getComputedStyle = (el) => {
+    if (!el || NON_RENDERED_TAGS.has(el.tagName)) return { display: "none", visibility: "visible" };
+    const style = el.getAttribute("style") || "";
+    const disp = /(?:^|;)\s*display\s*:\s*([^;]+)/i.exec(style)?.[1]?.trim().toLowerCase() || "block";
+    const vis = /(?:^|;)\s*visibility\s*:\s*([^;]+)/i.exec(style)?.[1]?.trim().toLowerCase() || "visible";
+    return { display: disp, visibility: vis };
+  };
+
+  return { document: doc, window: { getComputedStyle } };
+}
+
+test("v2.8.0 Label-less DOM context inference (Feishu atsx, aria-labelledby, ARIA table, truncated label, zero cross-bleed)", () => {
+  // Runs core.scanPageFields directly in pure Node DOM (no Playwright Chromium binary needed in CI);
+  // full live Chromium fill verification of the same fixture lives in tests/fill-lab/pages/v280-nolabel-feishu-workday.html.
+  const vm = require("node:vm");
+  const { webcrypto } = require("node:crypto");
+  const html = fs.readFileSync(path.join(ROOT, "tests/fill-lab/pages/v280-nolabel-feishu-workday.html"), "utf8");
+  const dom = parseMiniHtmlDocument(html);
+  const sandbox = vm.createContext({
+    document: dom.document,
+    window: dom.window,
+    location: { hostname: "example.invalid", pathname: "/v280-nolabel-feishu-workday.html" },
+    CSS: { escape: (s) => String(s).replace(/([^\w-])/g, "\\$1") },
+    crypto: webcrypto,
+  });
+
+  const scanFn = vm.runInContext(`(${core.scanPageFields.toString()})`, sandbox);
+  const scanned = JSON.parse(JSON.stringify(scanFn("t-", true)));
+
+  const allControls = dom.document.querySelectorAll("input, textarea, select");
+  const idList = allControls.map((el) => el.id);
+  // Verify Feishu hidden proxies exist in DOM (even with 1x1 box rect) and are excluded by scanPageFields
+  assert.ok(idList.includes("id"));
+  assert.ok(idList.includes("formControlChangeFlag"));
+  assert.ok(dom.document.querySelector(".atsx-date-picker-period-hidden-input"));
+  assert.equal(scanned.some((f) => f.name === "formControlChangeFlag" || f.label === "formControlChangeFlag"), false, "Feishu hidden proxy fields must be skipped");
+  assert.equal(scanned.length, allControls.length - 3, "all 3 hidden proxy inputs (#id, #formControlChangeFlag, .atsx-date-picker-period-hidden-input) must be filtered out");
+
+  // Also verify writable scan tags visible inputs and never tags hidden proxies, and map exact DOM ids
+  const tagged = JSON.parse(JSON.stringify(scanFn("w-", false)));
+  assert.equal(tagged.length, scanned.length);
+  const byFillId = new Map(tagged.map((f) => [f.id, f]));
+  assert.ok(dom.document.getElementById("fs-name").getAttribute("data-cp-fill-id"), "visible #fs-name receives data-cp-fill-id");
+  assert.equal(dom.document.getElementById("id").getAttribute("data-cp-fill-id"), null, "hidden proxy #id must never be tagged");
+  assert.equal(dom.document.getElementById("formControlChangeFlag").getAttribute("data-cp-fill-id"), null, "hidden proxy #formControlChangeFlag must never be tagged");
+  assert.equal(dom.document.querySelector(".atsx-date-picker-period-hidden-input").getAttribute("data-cp-fill-id"), null, "hidden period proxy must never be tagged");
+  const unknownTagged = byFillId.get(dom.document.getElementById("fs-unknown").getAttribute("data-cp-fill-id"));
+  assert.equal(unknownTagged?.label, "", "#fs-unknown must have zero cross-bleed from adjacent controls");
+
+  const nameField = scanned.find((f) => f.label === "姓名");
+  const emailField = scanned.find((f) => f.label === "电子邮箱");
+  const phoneField = scanned.find((f) => /phone|手机/i.test(f.label));
+  const cityField = scanned.find((f) => /现居|城市|city/i.test(f.label));
+  const salaryField = scanned.find((f) => f.label === "现月薪(税前)");
+  const wechatField = scanned.find((f) => /微信/.test(f.label));
+  const unknownField = scanned.find((f) => !f.label && f.placeholder === "请输入" && f.section === "基本信息");
+  const linkedinField = scanned.find((f) => f.label === "LinkedIn");
+  const certCols = scanned.filter((f) => f.section === "技能证书").map((f) => f.label);
+
+  assert.ok(nameField, "atsx-form-item-control-wrapper resolves 姓名");
+  assert.ok(emailField, "aria-labelledby resolves 电子邮箱");
+  assert.ok(phoneField, "data-automation-id=phoneNumber resolves phone label");
+  assert.ok(cityField, "data-testid=current-city resolves city label");
+  assert.ok(salaryField, "ellipsis truncated 现月薪… recovers title=现月薪(税前)");
+  assert.ok(wechatField, "concrete placeholder 请输入微信号 resolves label");
+  assert.ok(unknownField, "generic placeholder 请输入 must remain unlabeled without bleeding from siblings");
+  assert.ok(linkedinField, "ellipsis truncated Linked… recovers title=LinkedIn");
+  assert.deepEqual(certCols, ["证书名称", "颁发机构", "获得时间", "证书名称", "颁发机构", "获得时间"], "ARIA role=table columnheaders resolve all 6 label-less cells");
 });
 
 test("v2.8.0 Anonymized multi-ATS structural replay achieves high deterministic coverage with zero unsafe fills", () => {
