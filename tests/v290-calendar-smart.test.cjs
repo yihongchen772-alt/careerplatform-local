@@ -195,8 +195,8 @@ test("日/月/年 写法：19/11/2026", () => {
 });
 
 test("「收到邮件3个工作日内」跳过周末", () => {
-  // Friday 2026-11-13 → Mon, Tue, Wed → 11-18.
-  const draft = read("测评通知", "完成时间：收到邮件3个工作日内完成；时区：(GMT+08:00) 中国标准时间", "2026-11-13T02:00:00Z");
+  // Friday 2026-11-13 → Mon, Tue, Wed → 11-18. Noon UTC is Friday in every zone from UTC−11 to UTC+11.
+  const draft = read("测评通知", "完成时间：收到邮件3个工作日内完成；时区：(GMT+08:00) 中国标准时间", "2026-11-13T12:00:00Z");
   assert.equal(draft.deadline, "2026-11-18");
 });
 

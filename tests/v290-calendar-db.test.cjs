@@ -64,6 +64,9 @@ function modules(db) {
 }
 
 const utcDay = (key) => new Date(`${key}T00:00:00.000Z`);
+// Mail times are wall times in the mail's zone; the fixtures use this machine's
+// zone so `new Date(y, m, d, h)` is the expected instant on any runner (CI is UTC).
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 let mailSeq = 0;
 const mailTask = (db, title, draft, extra = {}) =>
   db.personalTask.create({
@@ -72,7 +75,7 @@ const mailTask = (db, title, draft, extra = {}) =>
       title,
       sourceMailKey: `acc1:${++mailSeq}`,
       note: `${extra.summary ?? "摘要"}\n\n邮件主题：${extra.subject ?? title}\n来自：${extra.from ?? "hr@example.com"}`,
-      mailEventDraft: draft ? { title: "", localStart: "", localEnd: "", timeZone: "Asia/Shanghai", location: "", meetingUrl: "", evidence: "", deadline: "", windowStart: "", booking: false, ...draft } : undefined,
+      mailEventDraft: draft ? { title: "", localStart: "", localEnd: "", timeZone: ZONE, location: "", meetingUrl: "", evidence: "", deadline: "", windowStart: "", booking: false, ...draft } : undefined,
       ...(extra.data ?? {}),
     },
   });
