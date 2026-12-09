@@ -20,11 +20,12 @@ import { alreadyRecorded, createApplicationFromMail, type KnownApplication } fro
 import { resolveCompanyId } from "@/lib/company-resolver";
 import { rereadMailTimes } from "@/lib/mail-reread";
 import { parseActionDeadlineDate } from "@/lib/mail-time";
-import { completeMailDraft, extractMailAccessCode, extractMailActionItem, mailIsAfterthought } from "@/lib/mail-time-extract";
+import { EXAM_OR_INTERVIEW, completeMailDraft, extractMailAccessCode, extractMailActionItem, mailIsAfterthought } from "@/lib/mail-time-extract";
 import { resolveMailApplication, type MatchableApplication } from "@/lib/mail-application-match";
 import { localStamp, mailBeforeStage } from "@/lib/dates";
 import { rescueMail } from "@/lib/mail-rescue";
 import { effectiveRecruitmentType, resolveRecruitmentType } from "@/lib/recruitment-track";
+import { mailRuleFor, parseMailRules } from "@/lib/mail-rules";
 
 const TERMINAL_STAGES: ApplicationStage[] = ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"];
 // What an email can tell us. Offers and rejections included; accepting,
@@ -209,7 +210,10 @@ async function runScan(
   let conflicts = 0;
   const failedAccounts: string[] = [];
   const failures: string[] = [];
-  const autoApply = (await db.user.findUnique({ where: { id: userId }, select: { autoApplyProgress: true } }))?.autoApplyProgress ?? false;
+  const settings = await db.user.findUnique({ where: { id: userId }, select: { autoApplyProgress: true, mailRules: true } });
+  const autoApply = settings?.autoApplyProgress ?? false;
+  // 我的邮件规则: mail the applicant said to ignore is not read at all (no AI call either).
+  const rules = parseMailRules(settings?.mailRules);
   // Always load active & closed applications so recognized emails stay linked to the right record
   // even when auto-advancing stages/schedules is turned off.
   // Single query for all applications (active + closed); derive activeApplications in memory.
@@ -312,7 +316,7 @@ async function runScan(
             continue;
           }
           if (msgId) seenMessageIds.add(msgId);
-          if (isObviousNonJobNoise(email)) {
+          if (isObviousNonJobNoise(email) || mailRuleFor(rules, email)?.action === "ignore") {
             judged.add(offset + j);
             continue;
           }
@@ -379,6 +383,10 @@ async function runScan(
           extractedCode ? `口令：${extractedCode}` : "",
         ].filter(Boolean);
         const stage = AUTO_STAGES.find((value) => value === c.stage) ?? null;
+        // 「只记待办，不自动进日历」: the time waits in 「邮件里的安排」 for one click.
+        const keepOffCalendar = mailRuleFor(rules, email)?.action === "no-calendar";
+        const title = `${c.type}${c.company ? `：${c.company}` : ""}`;
+        const firstOutcome = afterthought ? "afterthought" : !draft ? (EXAM_OR_INTERVIEW.test(title) ? "no-time" : null) : keepOffCalendar ? "rule" : autoApply ? null : "manual";
         let created = false;
         let taskId: string | null = null;
         try {
@@ -391,7 +399,8 @@ async function runScan(
               mailEventDraft: draft ?? undefined,
               dueDate,
               done: afterthought,
-              title: `${c.type}${c.company ? `：${c.company}` : ""}`,
+              title,
+              mailOutcome: firstOutcome,
               note: `${c.summary}\n\n邮件主题：${email.subject}\n来自：${email.from}\n收件箱：${account.label}${extraMeta.length ? `\n${extraMeta.join("\n")}` : ""}`,
             },
             select: { id: true },
@@ -444,7 +453,7 @@ async function runScan(
         // An interview / 笔试 time goes on the calendar right away (after the
         // stage, so it lands on the step the mail is about), with 撤销 in
         // the 自动更新 banner. With the switch off it waits in 接下来.
-        if (created && taskId && autoApply && draft) {
+        if (created && taskId && autoApply && draft && !keepOffCalendar) {
           const id = taskId;
           try {
             const placed = await db.$transaction((tx) => applyMailSchedule(tx, { taskId: id, userId, stage: matched ? stage : null }));

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, Link2, Mail, RefreshCw } from "lucide-react";
+import { AlertTriangle, Link2, ListChecks, Mail, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { MailEventDialog } from "@/components/dashboard/mail-event-dialog";
@@ -129,9 +129,14 @@ export function PendingMailPanel({ items }: { items: PendingMail[] }) {
           <h2 className="flex items-center gap-2.5 text-base font-semibold tracking-tight"><span className="section-chip flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Mail className="size-4" /></span>邮件里的安排，还没进日历{shown.length > 0 && <span className="text-sm font-normal text-muted-foreground">· {shown.length}</span>}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">读到了面试 / 笔试邮件，但时间要你确认或补上。处理完就会从这里消失。</p>
         </div>
-        <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" disabled={rereading} onClick={reread}>
-          <RefreshCw className={cn("size-3.5", rereading && "animate-spin")} />{rereading ? "正在读…" : "重新读一遍邮件"}
-        </Button>
+        <span className="flex flex-wrap gap-1.5">
+          <Link href="/calendar/mail" className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground" title="每封邮件读到了什么、为什么没进日历，以及你的邮件规则">
+            <ListChecks className="size-3.5" />识别记录 / 规则
+          </Link>
+          <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" disabled={rereading} onClick={reread}>
+            <RefreshCw className={cn("size-3.5", rereading && "animate-spin")} />{rereading ? "正在读…" : "重新读一遍邮件"}
+          </Button>
+        </span>
       </div>
       {shown.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border/70 px-3 py-4 text-xs text-muted-foreground">没有待处理的邮件安排。新邮件里的面试、笔试时间会自动写进日历；漏了的，点右上「重新读一遍邮件」。</p>

@@ -211,7 +211,7 @@ export function AutoProgressBanner({
                     <p className="flex flex-wrap items-center gap-x-1.5 text-sm">
                       {showApplication && item.applicationId ? <><Link href={`/applications/${item.applicationId}`} className="font-medium hover:text-primary">{item.companyName} · {item.title}</Link><span className="text-muted-foreground">→</span></> : !item.applicationId ? <span className="font-medium">{item.what}</span> : null}
                       {item.applicationId && <span className="text-muted-foreground">{item.hasTime === false ? "截止" : item.previousStartsAt ? "时间改为" : "时间"}</span>}
-                      {!item.applicationId && <span className="text-muted-foreground">→ 日历</span>}
+                      {!item.applicationId && <span className="text-muted-foreground">{item.previousStartsAt ? "改期到" : "→ 日历"}</span>}
                       <span className="font-medium">{item.hasTime === false ? (item.endsAt ? `${absoluteWhen(item.startsAt, false)}–${absoluteWhen(item.endsAt, false)}` : absoluteWhen(item.startsAt, false)) : `${absoluteWhen(item.startsAt)}${end ? `–${clock(end)}` : ""}`}</span>
                       {item.previousStartsAt && <span className="text-muted-foreground">（原 {absoluteWhen(item.previousStartsAt)}）</span>}
                       {item.clashWith && <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"><AlertTriangle className="size-3" />与「{item.clashWith}」时间冲突</span>}

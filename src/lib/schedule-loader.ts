@@ -7,6 +7,7 @@ import {
   isUpcoming,
   itemEndMs,
   kindFromText,
+  localDayKey,
   scheduleKindOf,
   type ScheduleItem,
   type ScheduleKind,
@@ -16,6 +17,7 @@ import { mailTime } from "@/lib/mail-time";
 import { RECRUIT_EVENT } from "@/lib/mail-time-extract";
 import { cancelNoticeFor } from "@/lib/pending-mail";
 import { recognizeSchedule } from "@/lib/schedule-recognize";
+import { loadMailSources } from "@/lib/mail-source";
 import type { ApplicationStage } from "@prisma/client";
 
 /**
@@ -55,7 +57,8 @@ export function eventItem(event: EventRow): ScheduleItem {
     sourceId: event.id,
     kind: kindFromText(`${event.title}\n${event.description}`),
     startsAt: event.allDay ? `${event.dateKey}T00:00:00.000Z` : event.startsAt.toISOString(),
-    endsAt: event.allDay ? null : event.endsAt?.toISOString() ?? null,
+    // An all-day item's end is the last day of its window (stored as that day's local midnight).
+    endsAt: event.allDay ? (event.endsAt && localDayKey(event.endsAt) > event.dateKey ? `${localDayKey(event.endsAt)}T00:00:00.000Z` : null) : event.endsAt?.toISOString() ?? null,
     hasTime: !event.allDay,
     title: event.title,
     applicationId: null,
@@ -141,7 +144,7 @@ function dedupe(items: ScheduleItem[]): ScheduleItem[] {
 export async function loadUpcomingSchedule(userId: string, now = new Date(), days = 7): Promise<ScheduleItem[]> {
   const nowMs = now.getTime();
   const horizon = new Date(nowMs + days * DAY);
-  const [apps, linkedEventIds, drafts, active] = await Promise.all([
+  const [apps, linkedEventIds, drafts, active, sources] = await Promise.all([
     db.application.findMany({
       where: { userId, currentStage: { notIn: TERMINAL }, stageHistory: { some: { nextDeadline: { not: null } } } },
       select: { id: true, title: true, currentStage: true, currentStageDate: true, company: { select: { name: true } }, stageHistory: { select: scheduleRowSelect } },
@@ -150,6 +153,7 @@ export async function loadUpcomingSchedule(userId: string, now = new Date(), day
     db.personalTask.findMany({ where: { userId, done: false, mailEventId: null, mailAppliedAt: null, mailUndoneAt: null }, select: draftTaskSelect }),
     // Every active 投递, for naming the company of an invitation not linked to one.
     db.application.findMany({ where: { userId, currentStage: { notIn: TERMINAL } }, select: { id: true, title: true, company: { select: { name: true, aliases: { select: { alias: true } } } } } }),
+    loadMailSources(userId, new Date(nowMs - 365 * DAY)),
   ]);
   const ids = linkedEventIds.map((task) => task.mailEventId!).filter(Boolean);
   // Only job-search items: the ones made from mail. The applicant's own
@@ -185,10 +189,12 @@ export async function loadUpcomingSchedule(userId: string, now = new Date(), day
   return upcoming.map((item) => {
     const cancelNotice = item.source === "mail" ? null : cancelNoticeFor(item, recent);
     const hasBrief = item.applicationId ? briefSet.has(item.applicationId) : false;
+    const mailSource = item.source === "stage" ? sources.stage.get(item.sourceId) : item.source === "event" ? sources.event.get(item.sourceId) : undefined;
     return {
       ...item,
       ...(cancelNotice ? { cancelNotice } : {}),
       ...(hasBrief ? { hasBrief: true } : {}),
+      ...(mailSource ? { mailSource } : {}),
     };
   });
 }

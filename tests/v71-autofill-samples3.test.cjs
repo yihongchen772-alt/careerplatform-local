@@ -475,8 +475,9 @@ test("v74 Batch 2: Outlook Windows TZID normalization, deadline timeZone propaga
   assert.match(scanSrc, /if \(scheduled > 0 \|\| found > 0\)/);
 
   // 4. Calendar multi-day dateEnd filter + company aliases + Kanban drag-drop + Resume delete cleanup
-  const deadlineCalSrc = fs.readFileSync(path.join(__dirname, "../src/components/calendar/deadline-calendar.tsx"), "utf8");
-  assert.match(deadlineCalSrc, /new Date\(e\.dateEnd \?\? e\.date\)\.getTime\(\) >= now - 86400000/);
+  // (日历表 since v2.9: a window stays in 近期事项 until its last day.)
+  const deadlineCalSrc = fs.readFileSync(path.join(__dirname, "../src/components/calendar/calendar-board.tsx"), "utf8");
+  assert.match(deadlineCalSrc, /entryDays\(entry\)\.end >= today/);
 
   const calPageSrc = fs.readFileSync(path.join(__dirname, "../src/app/(dashboard)/calendar/page.tsx"), "utf8");
   assert.match(calPageSrc, /aliases: a\.company\.aliases\.map/);

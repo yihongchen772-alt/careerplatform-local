@@ -91,8 +91,11 @@ export async function loadAutoScheduleItems(userId: string, applicationId?: stri
   return tasks.flatMap((task) => {
     const time = mailTime(task.mailEventDraft);
     if (!time) return [];
-    const undo = task.mailUndo as { kind?: string; previous?: { nextDeadline?: string | null; nextHasTime?: boolean } } | null;
-    const previous = undo?.kind === "stage" && undo.previous?.nextHasTime ? undo.previous.nextDeadline ?? null : null;
+    const undo = task.mailUndo as { kind?: string; previous?: { nextDeadline?: string | null; nextHasTime?: boolean; startsAt?: string; allDay?: boolean } } | null;
+    // 改期: where it was before (a 投递's step, or a calendar item an earlier mail made).
+    const previous = undo?.kind === "stage" && undo.previous?.nextHasTime ? undo.previous.nextDeadline ?? null
+      : undo?.kind === "move" && undo.previous && !undo.previous.allDay ? undo.previous.startsAt ?? null
+        : null;
     const subject = task.note?.match(/邮件主题：(.+)/)?.[1]?.trim();
     const meta = mailDraftMeta(task.mailEventDraft, task.note);
     const clash = time.hasTime ? overlapping(slots, time.startsAt, time.endsAt, task.mailEventId)[0]?.label ?? null : null;

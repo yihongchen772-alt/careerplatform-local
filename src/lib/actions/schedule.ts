@@ -358,7 +358,7 @@ export async function writeMailSchedule(taskId: string): Promise<ActionResult<{ 
     }
     if (result.status === "conflict") throw new UserFacingError("请刷新后重试");
     revalidate([result.status === "stage" ? result.applicationId : null]);
-    return { applicationId: result.status === "stage" ? result.applicationId : null, placed: result.status };
+    return { applicationId: result.status === "stage" ? result.applicationId : null, placed: result.status === "moved" ? "event" : result.status };
   });
 }
 
@@ -366,7 +366,7 @@ export async function writeMailSchedule(taskId: string): Promise<ActionResult<{ 
 export async function dismissMailDraft(taskId: string): Promise<ActionResult<null>> {
   return toActionResult(async () => {
     const user = await requireUser();
-    await db.personalTask.updateMany({ where: { id: taskId, userId: user.id }, data: { done: true } });
+    await db.personalTask.updateMany({ where: { id: taskId, userId: user.id }, data: { done: true, mailOutcome: "dismissed" } });
     revalidate();
     return null;
   });

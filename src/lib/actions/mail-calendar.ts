@@ -7,6 +7,7 @@ import { isTerminalStage, targetStageFor, SCHEDULE_STAGES } from "@/lib/intervie
 import { learnMailCompany, learnMailCompanyFromTask } from "@/lib/mail-schedule";
 import { STAGE_LABELS } from "@/lib/stage-labels";
 import { RECRUIT_EVENT } from "@/lib/mail-time-extract";
+import { joinMeetingInfo } from "@/lib/mail-time";
 import { rowForSchedule } from "@/lib/schedule-target";
 import { syncApplicationEvents } from "@/lib/stage-schedule";
 import { z } from "zod";
@@ -46,7 +47,7 @@ export async function confirmMailCalendar(taskId: string, draft: MailEventDraft,
     let startsAt: Date, endsAt: Date | null;
     try { startsAt = confirmedWallTime(data.localStart, data.timeZone); endsAt = data.localEnd ? confirmedWallTime(data.localEnd, data.timeZone) : null; } catch (e) { throw new UserFacingError(e instanceof Error ? e.message : "请核对日期和时区"); }
     if (endsAt && endsAt < startsAt) throw new UserFacingError("结束时间不能早于开始时间");
-    const meetingInfo = [data.location.trim(), data.meetingUrl.trim(), data.accessCode?.trim() ? `口令：${data.accessCode.trim()}` : ""].filter(Boolean).join(" ").slice(0, 2000) || null;
+    const meetingInfo = joinMeetingInfo(data.location, data.meetingUrl, data.accessCode);
     const result = await db.$transaction(async (tx) => {
       const task = await tx.personalTask.findFirst({
         where: { id: taskId, userId: user.id },
@@ -75,13 +76,13 @@ export async function confirmMailCalendar(taskId: string, draft: MailEventDraft,
         await tx.stageHistory.update({ where: { id: row.id }, data: { nextDeadline: startsAt, nextDeadlineEnd: endsAt && endsAt > startsAt ? endsAt : null, nextHasTime: true, meetingInfo: meetingInfo ?? row.meetingInfo, remindMinutes: offsetMinutes, scheduleSource: null } });
         await syncApplicationEvents(tx, app.id);
         const copy = await tx.calendarEvent.findUniqueOrThrow({ where: { stageHistoryId: row.id }, select: { id: true } });
-        await tx.personalTask.update({ where: { id: task.id }, data: { mailEventId: copy.id, mailEventDraft: data, done: true, ...(relinked ? { applicationId: app.id } : {}) } });
+        await tx.personalTask.update({ where: { id: task.id }, data: { mailEventId: copy.id, mailEventDraft: data, done: true, mailOutcome: "user", ...(relinked ? { applicationId: app.id } : {}) } });
         // 「这封是这家的」: the name the mail signs with is remembered for next time.
         if (relinked && task.sourceMailKey) await learnMailCompany(tx, user.id, copy.id, picked.companyId);
         return { id: copy.id, existing: false, applicationId: app.id };
       }
       const event = await tx.calendarEvent.create({ data: { userId: user.id, title: data.title, description: [data.location && `地点：${data.location}`, data.meetingUrl && `会议：${data.meetingUrl}`, data.evidence, task.note].filter(Boolean).join("\n"), startsAt, endsAt, timeZone: data.timeZone, dateKey: data.localStart.slice(0, 10), meetingInfo, source: "email", reminders: { create: { offsetMinutes, scheduledAt: new Date(startsAt.getTime() - offsetMinutes * 60000) } } } });
-      await tx.personalTask.update({ where: { id: task.id }, data: { mailEventId: event.id, mailEventDraft: data, done: true } });
+      await tx.personalTask.update({ where: { id: task.id }, data: { mailEventId: event.id, mailEventDraft: data, done: true, mailOutcome: "user" } });
       return { id: event.id, existing: false, applicationId: null };
     });
     revalidatePath("/dashboard"); revalidatePath("/calendar"); revalidatePath("/applications");

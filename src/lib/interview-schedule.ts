@@ -44,6 +44,8 @@ export type ScheduleItem = {
   suggestion?: { applicationId: string; label: string } | null;
   companyApplications?: number;
   hasBrief?: boolean;
+  /** The mail this time was read from, for 「看原邮件」 in the edit dialog. */
+  mailSource?: { taskId: string; subject: string; from: string; receivedAt: string; evidence: string | null } | null;
 };
 
 const TERMINAL: ApplicationStage[] = ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"];

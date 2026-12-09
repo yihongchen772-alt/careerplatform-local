@@ -6,6 +6,7 @@ import { matchMailApplication } from "@/lib/mail-application-match";
 import { inviteTitle } from "@/lib/mail-calendar";
 import { applyMailSchedule } from "@/lib/mail-schedule";
 import type { ApplicationStage } from "@prisma/client";
+import { mailRuleFor, parseMailRules } from "@/lib/mail-rules";
 
 /**
  * Reads mail a second time. A 面试 / 笔试 mail whose time the first reading
@@ -32,7 +33,9 @@ export async function rereadMailTimes(userId: string, options: { days?: number; 
   if (!tasks.length) return result;
 
   const accounts = new Map((await getUserScanAccounts(userId)).map((account) => [account.id, account]));
-  const autoApply = (await db.user.findUnique({ where: { id: userId }, select: { autoApplyProgress: true } }))?.autoApplyProgress ?? false;
+  const settings = await db.user.findUnique({ where: { id: userId }, select: { autoApplyProgress: true, mailRules: true } });
+  const autoApply = settings?.autoApplyProgress ?? false;
+  const rules = parseMailRules(settings?.mailRules);
   const apps = autoApply
     ? (await db.application.findMany({
         where: { userId, currentStage: { notIn: TERMINAL } },
@@ -71,10 +74,13 @@ export async function rereadMailTimes(userId: string, options: { days?: number; 
         : completeMailDraft({ ai: task.mailEventDraft as Record<string, string> | null, subject: email.subject, body: email.snippet, mailDate: email.date, type, company });
       if (!draft || !mailTime(draft)) continue;
       const matched = task.applicationId ?? matchMailApplication({ subject: email.subject, company, body: email.snippet }, apps);
-      await db.personalTask.update({ where: { id: task.id }, data: { mailEventDraft: draft, ...(matched && !task.applicationId ? { applicationId: matched } : {}) } });
+      const rule = mailRuleFor(rules, email);
+      if (rule?.action === "ignore") continue;
+      const keepOff = rule?.action === "no-calendar";
+      await db.personalTask.update({ where: { id: task.id }, data: { mailEventDraft: draft, mailOutcome: keepOff ? "rule" : autoApply ? null : "manual", ...(matched && !task.applicationId ? { applicationId: matched } : {}) } });
       result.filled += 1;
       if (matched && !task.applicationId) result.linked += 1;
-      if (!autoApply) continue;
+      if (!autoApply || keepOff) continue;
       try {
         const placed = await db.$transaction((tx) => applyMailSchedule(tx, { taskId: task.id, userId, stage: null, now }));
         if (placed.status === "stage" || placed.status === "event") result.scheduled += 1;

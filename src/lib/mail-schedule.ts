@@ -1,7 +1,7 @@
 import type { ApplicationStage, Prisma } from "@prisma/client";
 import { mailTime, mailTimeOver } from "@/lib/mail-time";
 import { isTerminalStage, kindFromText, nextInterviewRound, stageFromText, targetStageFor } from "@/lib/interview-schedule";
-import { EXAM_OR_INTERVIEW, RECRUIT_EVENT, mailIsAfterthought } from "@/lib/mail-time-extract";
+import { EXAM_OR_INTERVIEW, MAIL_RESCHEDULE, RECRUIT_EVENT, mailIsAfterthought } from "@/lib/mail-time-extract";
 import { fold, mentions } from "@/lib/mail-application-match";
 import { companyOf, sameMailCompany } from "@/lib/mail-company";
 import { rowForSchedule } from "@/lib/schedule-target";
@@ -24,15 +24,27 @@ import {
  * the 自动更新 banner can show it and 撤销 can put things back.
  */
 
+/** A calendar item's own time, as it was before a 改期 mail moved it. */
+export type StoredEventTime = { startsAt: string; endsAt: string | null; allDay: boolean; dateKey: string; meetingInfo: string | null };
+
 export type MailUndo =
   | { kind: "stage"; stageHistoryId: string; written: StoredSchedule; previous: StoredSchedule }
-  | { kind: "event"; eventId: string };
+  | { kind: "event"; eventId: string }
+  /** A 改期 mail moved a calendar item (not a 投递's step) to its new time. */
+  | { kind: "move"; eventId: string; written: StoredEventTime; previous: StoredEventTime };
 
 export type MailApplyResult =
-  | { status: "stage"; applicationId: string; stageHistoryId: string }
+  /** moved: the step had another time, and the mail says the time changed (改期). */
+  | { status: "stage"; applicationId: string; stageHistoryId: string; moved?: boolean }
   | { status: "event"; eventId: string }
-  /** Already there (a reminder or a second copy of the same invitation). */
-  | { status: "same" }
+  /** A 改期 mail moved a calendar item that an earlier mail made. */
+  | { status: "moved"; eventId: string }
+  /**
+   * Already there (a reminder or a second copy of the same invitation);
+   * decided: the applicant settled this slot before (撤销/删除/改了时间);
+   * booked: a slot is booked, so a 「预约截止」 reminder is not needed.
+   */
+  | { status: "same"; why?: "decided" | "booked" }
   /** The 投递 has a time the user typed; left for them to choose. */
   | { status: "conflict"; existing: Date }
   /** optional: a 宣讲会, which waits to be picked; it is not an appointment the applicant has. */
@@ -235,6 +247,65 @@ async function clearBookingReminders(tx: Prisma.TransactionClient, userId: strin
 }
 
 /**
+ * A 改期 mail about something an earlier mail put on the calendar as an item
+ * of its own (no 投递 to hang it on): that item moves to the new time instead
+ * of a second one appearing next to it. The newest such item of the same
+ * company and kind, not finished, not long past. Recorded for 撤销.
+ */
+async function moveEarlierMailEvent(
+  tx: Prisma.TransactionClient,
+  input: { userId: string; task: { id: string; title: string }; time: NonNullable<ReturnType<typeof mailTime>>; now: Date; dayKey: string; eventStart: Date }
+): Promise<MailApplyResult | null> {
+  const { task, time, now } = input;
+  const kind = kindFromText(task.title);
+  const candidates = await tx.calendarEvent.findMany({
+    where: { userId: input.userId, stageHistoryId: null, source: "email", completedAt: null, startsAt: { gte: new Date(now.getTime() - 86_400_000) } },
+    select: { id: true, title: true, startsAt: true, endsAt: true, allDay: true, dateKey: true, meetingInfo: true, timeZone: true, reminders: { select: { offsetMinutes: true } } },
+    orderBy: { createdAt: "desc" },
+    take: 60,
+  });
+  for (const event of candidates) {
+    if (event.startsAt.getTime() === input.eventStart.getTime()) continue;
+    const feeders = await tx.personalTask.findMany({ where: { userId: input.userId, mailEventId: event.id, id: { not: task.id } }, select: { title: true } });
+    if (!feeders.some((feeder) => sameMailCompany(feeder.title, task.title) && kindFromText(feeder.title) === kind)) continue;
+    const previous: StoredEventTime = { startsAt: event.startsAt.toISOString(), endsAt: event.endsAt?.toISOString() ?? null, allDay: event.allDay, dateKey: event.dateKey, meetingInfo: event.meetingInfo };
+    const written: StoredEventTime = {
+      startsAt: input.eventStart.toISOString(),
+      endsAt: time.hasTime ? time.endsAt?.toISOString() ?? null : null,
+      allDay: !time.hasTime,
+      dateKey: input.dayKey,
+      meetingInfo: time.meetingInfo ?? event.meetingInfo,
+    };
+    await tx.calendarEvent.update({
+      where: { id: event.id },
+      data: { startsAt: input.eventStart, endsAt: written.endsAt ? new Date(written.endsAt) : null, allDay: written.allDay, dateKey: written.dateKey, timeZone: time.timeZone, meetingInfo: written.meetingInfo, revision: { increment: 1 } },
+    });
+    await retimeReminder(tx, event.id, time.hasTime ? input.eventStart : null, event.reminders[0]?.offsetMinutes ?? DEFAULT_REMIND_MINUTES, now);
+    const undo: MailUndo = { kind: "move", eventId: event.id, written, previous };
+    await tx.personalTask.update({
+      where: { id: task.id },
+      data: { mailAppliedAt: now, mailUndo: undo, mailAppliedSeenAt: null, mailUndoneAt: null, mailEventId: event.id, done: true },
+    });
+    return { status: "moved", eventId: event.id };
+  }
+  return null;
+}
+
+/** A calendar item's reminder after its time changed: at the new time (not yet delivered), or none for a day-only item. */
+async function retimeReminder(tx: Prisma.TransactionClient, eventId: string, startsAt: Date | null, offsetMinutes: number, now: Date) {
+  if (!startsAt || startsAt.getTime() <= now.getTime()) {
+    await tx.eventReminder.deleteMany({ where: { eventId } });
+    return;
+  }
+  const scheduledAt = new Date(Math.max(startsAt.getTime() - offsetMinutes * 60_000, now.getTime()));
+  await tx.eventReminder.upsert({
+    where: { eventId },
+    create: { eventId, offsetMinutes, scheduledAt },
+    update: { offsetMinutes, scheduledAt, deliveredAt: null, claimUntil: null, claimToken: null },
+  });
+}
+
+/**
  * Puts one mail's time on the calendar.
  *
  * - `stage`: the email's own reading of the step. A time for a different
@@ -244,6 +315,35 @@ async function clearBookingReminders(tx: Prisma.TransactionClient, userId: strin
  *   replaced, and a past time is accepted.
  */
 export async function applyMailSchedule(
+  tx: Prisma.TransactionClient,
+  input: { taskId: string; userId: string; stage?: ApplicationStage | null; force?: boolean; now?: Date }
+): Promise<MailApplyResult> {
+  const result = await placeMailSchedule(tx, input);
+  const outcome = mailOutcomeOf(result, !!input.force);
+  if (outcome) await tx.personalTask.updateMany({ where: { id: input.taskId, userId: input.userId }, data: { mailOutcome: outcome } });
+  return result;
+}
+
+/** What 「邮件识别记录」 says this mail did. null: leave what it said before (an already-handled mail). */
+export function mailOutcomeOf(result: MailApplyResult, force: boolean): string | null {
+  if (force && (result.status === "stage" || result.status === "event" || result.status === "same")) return "user";
+  switch (result.status) {
+    case "stage":
+      return result.moved ? "moved" : "stage";
+    case "event":
+      return "event";
+    case "moved":
+      return "moved";
+    case "same":
+      return result.why ?? "same";
+    case "conflict":
+      return "conflict";
+    case "skipped":
+      return result.reason === "handled" || result.reason === "missing" ? null : result.reason;
+  }
+}
+
+async function placeMailSchedule(
   tx: Prisma.TransactionClient,
   input: { taskId: string; userId: string; stage?: ApplicationStage | null; force?: boolean; now?: Date }
 ): Promise<MailApplyResult> {
@@ -260,9 +360,12 @@ export async function applyMailSchedule(
     const decided = await decidedBefore(tx, task, time);
     if (decided) {
       await tx.personalTask.update({ where: { id: task.id }, data: { mailEventId: decided.eventId, done: true } });
-      return { status: "same" };
+      return { status: "same", why: "decided" };
     }
   }
+  // 「面试时间调整为…」「改期至…」: this time replaces the one the earlier mail gave.
+  const subjectLine = task.note?.match(/邮件主题：(.+)/)?.[1] ?? "";
+  const reschedule = MAIL_RESCHEDULE.test(`${task.title} ${subjectLine} ${(task.note ?? "").split("\n")[0]} ${time.title} ${time.evidence}`);
 
   const app = task.application && task.application.userId === input.userId ? task.application : null;
   // 「预约截止」 only matters until a slot is booked: once the 投递 (or that
@@ -273,7 +376,7 @@ export async function applyMailSchedule(
       || (!!company && (await tx.calendarEvent.count({ where: { userId: input.userId, allDay: false, startsAt: { gt: now }, title: { contains: company } } })) > 0);
     if (booked) {
       await tx.personalTask.update({ where: { id: task.id }, data: { done: true } });
-      return { status: "same" };
+      return { status: "same", why: "booked" };
     }
   }
   // The round the mail is about: as recognised, else as its words say. A
@@ -324,10 +427,12 @@ export async function applyMailSchedule(
     }
     // A time the user typed is theirs. A typed day without a time gives way
     // to a mail's exact time (the same 一面, now with its hour), but not to
-    // a mail's deadline.
-    if (current.nextDeadline && current.scheduleSource !== "email" && !input.force && (current.nextHasTime || !time.hasTime)) {
+    // a mail's deadline. A mail that says the time changed (改期) is newer
+    // than what was typed from the first invitation: it moves it, with 撤销.
+    if (current.nextDeadline && current.scheduleSource !== "email" && !input.force && (current.nextHasTime || !time.hasTime) && !(reschedule && time.startsAt.getTime() > now.getTime())) {
       return { status: "conflict", existing: current.nextDeadline };
     }
+    const moved = !!current.nextDeadline && current.nextDeadline.getTime() !== time.startsAt.getTime() && (reschedule || current.scheduleSource === "email");
     const written: StageSchedule = {
       nextDeadline: time.startsAt,
       nextDeadlineEnd: time.endsAt,
@@ -347,7 +452,7 @@ export async function applyMailSchedule(
       // Written at the user's own request: nothing to point out afterwards.
       data: { mailAppliedAt: now, mailUndo: undo, mailAppliedSeenAt: input.force ? now : null, mailUndoneAt: null, mailEventId: copy?.id ?? null, done: true, applicationId: app.id },
     });
-    return { status: "stage", applicationId: app.id, stageHistoryId: row.id };
+    return { status: "stage", applicationId: app.id, stageHistoryId: row.id, moved };
   }
 
   // Several mails about one slot (a notice, a reminder, a change of room)
@@ -370,6 +475,11 @@ export async function applyMailSchedule(
       await tx.personalTask.update({ where: { id: task.id }, data: { mailEventId: event.id, done: true } });
       return { status: "same" };
     }
+  }
+  // 改期: the item an earlier mail from this company made for the same kind of thing moves to the new time.
+  if (reschedule && !input.force) {
+    const moved = await moveEarlierMailEvent(tx, { userId: input.userId, task, time, now, dayKey, eventStart });
+    if (moved) return moved;
   }
   const remindAt = new Date(Math.max(time.startsAt.getTime() - DEFAULT_REMIND_MINUTES * 60_000, now.getTime()));
   const event = await tx.calendarEvent.create({
@@ -401,6 +511,9 @@ function parseUndo(value: unknown): MailUndo | null {
   if (!value || typeof value !== "object") return null;
   const undo = value as Record<string, unknown>;
   if (undo.kind === "event" && typeof undo.eventId === "string") return { kind: "event", eventId: undo.eventId };
+  if (undo.kind === "move" && typeof undo.eventId === "string" && undo.written && undo.previous) {
+    return { kind: "move", eventId: undo.eventId, written: undo.written as StoredEventTime, previous: undo.previous as StoredEventTime };
+  }
   if (undo.kind === "stage" && typeof undo.stageHistoryId === "string" && undo.written && undo.previous) {
     return { kind: "stage", stageHistoryId: undo.stageHistoryId, written: undo.written as StoredSchedule, previous: undo.previous as StoredSchedule };
   }
@@ -435,6 +548,19 @@ export async function undoMailScheduleWrite(tx: Prisma.TransactionClient, taskId
   } else if (undo?.kind === "event") {
     await tx.calendarEvent.deleteMany({ where: { id: undo.eventId, userId, stageHistoryId: null } });
     await tx.personalTask.updateMany({ where: { userId, mailEventId: undo.eventId }, data: { mailEventId: null } });
+  } else if (undo?.kind === "move") {
+    // Back to the time the earlier mail gave — unless the user has moved it since.
+    const event = await tx.calendarEvent.findFirst({ where: { id: undo.eventId, userId, stageHistoryId: null }, select: { id: true, startsAt: true, reminders: { select: { offsetMinutes: true } } } });
+    if (event && event.startsAt.toISOString() === undo.written.startsAt) {
+      const previousStart = new Date(undo.previous.startsAt);
+      await tx.calendarEvent.update({
+        where: { id: event.id },
+        data: { startsAt: previousStart, endsAt: undo.previous.endsAt ? new Date(undo.previous.endsAt) : null, allDay: undo.previous.allDay, dateKey: undo.previous.dateKey, meetingInfo: undo.previous.meetingInfo, revision: { increment: 1 } },
+      });
+      await retimeReminder(tx, event.id, undo.previous.allDay ? null : previousStart, event.reminders[0]?.offsetMinutes ?? DEFAULT_REMIND_MINUTES, now);
+    } else if (event) {
+      kept = true;
+    }
   }
   await tx.personalTask.update({ where: { id: task.id }, data: { mailUndoneAt: now, mailEventId: null, done: false } });
   return { kept };

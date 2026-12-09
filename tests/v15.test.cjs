@@ -234,7 +234,7 @@ test("待核对: fragments of an 经历 block, counters, placeholders and login 
 });
 
 test("personal 日程 open inside the main app, not the sidebar-less 日历 window page", () => {
-  for (const file of ["src/app/(dashboard)/calendar/page.tsx", "src/lib/todos.ts"]) {
+  for (const file of ["src/lib/calendar-loader.ts", "src/lib/todos.ts"]) {
     const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
     assert.equal(source.includes("/desktop/calendar?id="), false, file);
     assert.equal(source.includes("/calendar/events?id="), true, file);

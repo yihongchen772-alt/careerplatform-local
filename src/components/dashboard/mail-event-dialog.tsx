@@ -7,6 +7,9 @@ import { mailEventDraftSchema, type MailEventDraft } from "@/lib/mail-calendar";
 import { confirmMailCalendar, mailLinkChoices } from "@/lib/actions/mail-calendar";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Input } from "@/components/ui/input";
+import { SmartTimeBox } from "@/components/schedule/smart-time-box";
+import { MailSourcePanel } from "@/components/schedule/mail-source-panel";
+import type { SmartFields } from "@/lib/smart-time";
 
 type Choices = { applicationId: string | null; applications: { id: string; label: string; stage: string }[]; stages: { value: string; label: string }[] };
 const FIELD = "mt-1 h-8";
@@ -21,6 +24,9 @@ export function MailEventDialog({ taskId, initial, eventId, label = "核对邮�
   // Which 投递 and which step: loaded when the dialog opens; "" = as the mail was matched.
   const [choices, setChoices] = useState<Choices | null>(null); const [applicationId, setApplicationId] = useState<string | null>(null); const [stage, setStage] = useState(""); const [linkTouched, setLinkTouched] = useState(false);
   function patch(value: Partial<MailEventDraft>) { setDraft((d) => ({ ...d, ...value })); setConfirmed(false); if (value.localStart !== undefined || value.localEnd !== undefined) setTyped(true); }
+  // 「一句话改时间」 and a time picked from the original mail. A day alone is a cut-off: that day (or a window's last day) 23:59, as the hint below says.
+  const smartValue: SmartFields = { date: draft.localStart.slice(0, 10), time: draft.localStart.slice(11, 16), endTime: draft.localEnd && draft.localEnd.slice(0, 10) === draft.localStart.slice(0, 10) ? draft.localEnd.slice(11, 16) : "", endDate: "" };
+  function applyFields(fields: SmartFields) { if (!fields.date) return; if (fields.time) patch({ localStart: `${fields.date}T${fields.time}`, localEnd: fields.endTime ? `${fields.date}T${fields.endTime}` : "" }); else patch({ localStart: `${fields.endDate || fields.date}T23:59`, localEnd: "" }); }
   function changeOpen(next: boolean) {
     setOpen(next);
     if (next && !choices) void mailLinkChoices(taskId).then((r) => { if (r.ok) { setChoices(r.data); setApplicationId((current) => (linkTouched ? current : r.data.applicationId)); } });
@@ -37,6 +43,8 @@ export function MailEventDialog({ taskId, initial, eventId, label = "核对邮�
   const linked = choices?.applications.find((app) => app.id === applicationId);
   return <Dialog open={open} onOpenChange={changeOpen}><DialogTrigger render={<Button size="sm" variant={variant}>{label}</Button>} /><DialogContent className="max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>核对后加到日历和「接下来」</DialogTitle></DialogHeader>
     <p className="whitespace-pre-wrap rounded-md bg-muted/50 px-2.5 py-2 text-xs text-muted-foreground">邮件依据：{draft.evidence || "邮件里没有明确时间。约好后把日期和时间填在下面；只知道截止日的，填截止那天 23:59 即可。"}</p>
+    <MailSourcePanel compact source={{ taskId, subject: "", from: "", receivedAt: new Date(0).toISOString(), evidence: null }} onPick={(fields, text) => { applyFields(fields); toast.success(`已填入 ${text}`); }} />
+    <SmartTimeBox value={smartValue} onApply={applyFields} idPrefix={`mail-event-${taskId}`} />
     <div className="space-y-3">
       <label className={LABEL}>标题<Input className={FIELD} placeholder="例如：某公司 一面" value={draft.title} onChange={(e) => patch({ title: e.target.value })} /></label>
       <div className="grid gap-3 sm:grid-cols-2">

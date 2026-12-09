@@ -21,6 +21,18 @@ export type MailTime = {
 };
 
 const LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+
+/**
+ * 地点 + 链接 + 口令 as one line, each said once: a calendar invite often puts
+ * the Teams link in its location too, and it was shown twice.
+ */
+export function joinMeetingInfo(location: string | null | undefined, url: string | null | undefined, code?: string | null, extra = ""): string | null {
+  const place = (location ?? "").trim();
+  const link = (url ?? "").trim();
+  const pass = (code ?? "").trim();
+  const parts = [place, link && !place.includes(link) ? link : "", pass && !`${place} ${link}`.includes(pass) ? `口令：${pass}` : "", extra.trim()];
+  return parts.filter(Boolean).join(" ").slice(0, 2000) || null;
+}
 const DAY = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}))?$/;
 
 function utcDay(key: string): Date | null {
@@ -38,9 +50,7 @@ export function mailTime(draft: unknown, fallbackZone = systemTimeZone()): MailT
   if (!parsed.success) return null;
   const value = parsed.data;
   const code = value.accessCode.trim();
-  const baseText = `${value.location} ${value.meetingUrl}`;
-  const codeNote = code && !baseText.includes(code) ? `口令：${code}` : "";
-  const meetingInfoOf = (extra = "") => [value.location.trim(), value.meetingUrl.trim(), codeNote, extra].filter(Boolean).join(" ").slice(0, 2000) || null;
+  const meetingInfoOf = (extra = "") => joinMeetingInfo(value.location, value.meetingUrl, code, extra);
   if (!LOCAL_TIME.test(value.localStart)) {
     // A 笔试 / 测评 with a cut-off (and maybe an opening day) instead of a slot:
     // a date-only step, its window from windowStart to the deadline.
@@ -141,11 +151,7 @@ export function mailDraftMeta(
   const accessCode = val?.accessCode.trim() || codeLine;
   const actionRequired = val?.actionRequired.trim() || actionMatch?.[1]?.trim() || "";
   const actionDeadline = val?.actionDeadline.trim() || actionMatch?.[2]?.trim() || val?.deadline.trim() || "";
-  const meetingInfo =
-    [val?.location.trim(), val?.meetingUrl.trim(), accessCode ? `口令：${accessCode}` : ""]
-      .filter(Boolean)
-      .join(" ")
-      .slice(0, 2000) || null;
+  const meetingInfo = joinMeetingInfo(val?.location, val?.meetingUrl, accessCode);
   return { accessCode, actionRequired, actionDeadline, meetingInfo };
 }
 

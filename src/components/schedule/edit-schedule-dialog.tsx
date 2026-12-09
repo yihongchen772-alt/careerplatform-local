@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScheduleFields, scheduleDraftFrom, scheduleFromDraft, type ScheduleDraft } from "@/components/schedule/schedule-fields";
+import { SmartTimeBox } from "@/components/schedule/smart-time-box";
+import { MailSourcePanel } from "@/components/schedule/mail-source-panel";
 import { clearStageTime, deleteCalendarItem, moveStageSchedule, setStageSchedule, updateCalendarItem } from "@/lib/actions/schedule";
 import { matchApplication } from "@/lib/application-search";
 import type { ScheduleItem } from "@/lib/interview-schedule";
@@ -76,7 +78,7 @@ function EditBody({ item, applications, onClose }: { item: ScheduleItem; applica
     <DialogContent className="sm:max-w-xl [&>*]:min-w-0">
       <DialogHeader>
         <DialogTitle>修改这个安排</DialogTitle>
-        <DialogDescription>{isEvent ? "邮件读错了、或公司改了时间，在这里改。改过的不会被提醒邮件改回去。" : "改这一步的时间、链接和提醒，改过的不会被提醒邮件改回去。改轮次请到投递详情。"}</DialogDescription>
+        <DialogDescription>{isEvent ? "邮件读错了、或公司改了时间，在这里改：一句话说新时间，或看原邮件点选。改过的不会被提醒邮件改回去。" : "改这一步的时间、链接和提醒：一句话说新时间，或看原邮件点选。改过的不会被提醒邮件改回去；改轮次请到投递详情。"}</DialogDescription>
       </DialogHeader>
       <div className="min-w-0 space-y-3">
         {isEvent ? (
@@ -87,7 +89,17 @@ function EditBody({ item, applications, onClose }: { item: ScheduleItem; applica
         ) : (
           <p className="truncate text-sm font-medium">{[item.companyName, item.title].filter(Boolean).join(" · ")}</p>
         )}
+        <SmartTimeBox value={draft} onApply={(fields) => setDraft((current) => ({ ...current, ...fields }))} idPrefix="edit-schedule" autoFocus />
         <ScheduleFields value={draft} onChange={setDraft} idPrefix="edit-schedule" excludeRowId={isEvent ? null : item.sourceId} />
+        {item.mailSource && (
+          <MailSourcePanel
+            source={item.mailSource}
+            onPick={(fields, label) => {
+              setDraft((current) => ({ ...current, ...fields }));
+              toast.success(`已填入 ${label}，确认后点保存`);
+            }}
+          />
+        )}
         {!isEvent && (
           moving ? (
             <div className="space-y-1.5 rounded-xl border border-border/60 p-3">
