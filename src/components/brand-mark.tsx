@@ -2,38 +2,45 @@
 
 import { useId } from "react";
 
-/** Crisp in-app version of public/icon-source.svg. */
+const BODY =
+  "M1000 500L1000 668L998 721L996 760L993 791L989 818L984 840L979 861L972 879L964 895L956 910L946 923L935 935L923 946L910 956L895 964L879 972L861 979L840 984L818 989L791 993L760 996L721 998L668 1000L500 1000L332 1000L279 998L240 996L209 993L182 989L160 984L139 979L121 972L105 964L90 956L77 946L65 935L54 923L44 910L36 895L28 879L21 861L16 840L11 818L7 791L4 760L2 721L0 668L0 500L0 332L2 279L4 240L7 209L11 182L16 160L21 139L28 121L36 105L44 90L54 77L65 65L77 54L90 44L105 36L121 28L139 21L160 16L182 11L209 7L240 4L279 2L332 0L500 0L668 0L721 2L760 4L791 7L818 11L840 16L861 21L879 28L895 36L910 44L923 54L935 65L946 77L956 90L964 105L972 121L979 139L984 160L989 182L993 209L996 240L998 279L1000 332Z";
+const ROSE = "M500 148L583 417L852 500L583 583L500 852L417 583L148 500L417 417Z";
+const ROSE_SMALL = "M677 323L570 500L677 677L500 570L323 677L430 500L323 323L500 430Z";
+
+/** The app icon (public/icon-source.svg) drawn crisp at sidebar size: the glass compass rose and its needle, without the shadows. */
 export function BrandMark({ className }: { className?: string }) {
   const id = useId();
+  const ref = (name: string) => `url(#${id}-${name})`;
 
   return (
-    <svg
-      viewBox="0 0 512 512"
-      aria-hidden="true"
-      className={className}
-      role="presentation"
-    >
+    <svg viewBox="0 0 1000 1000" aria-hidden="true" className={className} role="presentation">
       <defs>
-        <linearGradient id={`${id}-canvas`} x1="42" y1="28" x2="476" y2="500" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#24354D" />
-          <stop offset="0.52" stopColor="#17243A" />
-          <stop offset="1" stopColor="#0D1729" />
+        <linearGradient id={`${id}-bg`} x1="150" y1="0" x2="850" y2="1000" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#4cc3ff" />
+          <stop offset="0.42" stopColor="#2f6cf4" />
+          <stop offset="1" stopColor="#2a36b6" />
         </linearGradient>
-        <linearGradient id={`${id}-needle`} x1="205" y1="117" x2="305" y2="370" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#FFFFFF" />
-          <stop offset="1" stopColor="#D8E9F9" />
+        <radialGradient id={`${id}-light`} cx="250" cy="60" r="760" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#ffffff" stopOpacity="0.42" />
+          <stop offset="0.62" stopColor="#ffffff" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={`${id}-rose`} x1="0" y1="150" x2="0" y2="850" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#ffffff" stopOpacity="0.55" />
+          <stop offset="1" stopColor="#ffffff" stopOpacity="0.18" />
         </linearGradient>
-        <linearGradient id={`${id}-tail`} x1="216" y1="276" x2="306" y2="391" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#B6D7F2" />
-          <stop offset="1" stopColor="#6DA4D4" />
+        <linearGradient id={`${id}-tail`} x1="430" y1="500" x2="570" y2="790" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#a8fbee" />
+          <stop offset="1" stopColor="#3cc4b6" />
         </linearGradient>
       </defs>
-      <rect width="512" height="512" rx="116" fill={`url(#${id}-canvas)`} />
-      <rect x="2" y="2" width="508" height="508" rx="114" fill="none" stroke="#FFFFFF" strokeOpacity="0.13" strokeWidth="4" />
-      <circle cx="256" cy="256" r="149" fill="none" stroke="#D5E9FB" strokeOpacity="0.28" strokeWidth="7" />
-      <path d="M256 113 328 345 256 303 184 345 256 113Z" fill={`url(#${id}-needle)`} />
-      <path d="m184 345 72-42 72 42-72 64-72-64Z" fill={`url(#${id}-tail)`} />
-      <path d="m256 303 72 42-72 64V303Z" fill="#7AADD8" />
+      <path d={BODY} fill={ref("bg")} />
+      <path d={BODY} fill={ref("light")} />
+      <path d={ROSE_SMALL} fill="#ffffff" fillOpacity="0.2" />
+      <path d={ROSE} fill={ref("rose")} />
+      <path d="M500 214L430 500L500 500Z" fill="#ffffff" />
+      <path d="M500 214L570 500L500 500Z" fill="#cfdcff" />
+      <path d="M500 786L430 500L570 500Z" fill={ref("tail")} />
+      <circle cx="500" cy="500" r="34" fill="#ffffff" />
     </svg>
   );
 }

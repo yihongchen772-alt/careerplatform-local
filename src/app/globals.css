@@ -1,12 +1,10 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-/* 罗盘 3.0 (the default look since v3.0): must stay the first block of variables. */
+/* 罗盘 3.1 (the default look since v3.0): must stay the first block of variables. */
 @import "./compass.css";
 
-/* dark: also holds inside 罗盘 3.0's deep-blue sidebar in light mode, so what is
-   drawn there reads light-on-dark. :where() keeps the specificity of .dark *. */
-@custom-variant dark (&:is(.dark *, :where(html[data-style="compass"]:not(.dark) .cx-ink) *));
+@custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);

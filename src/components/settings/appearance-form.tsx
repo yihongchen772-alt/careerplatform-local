@@ -7,6 +7,7 @@ import { useThemeSettings } from "@/components/theme-provider";
 import {
   CUSTOM_SEED_SWATCHES,
   DENSITIES,
+  GLASS_MODES,
   PALETTES,
   STYLES,
   THEME_PRESETS,
@@ -263,7 +264,7 @@ function PaletteCard({
 }
 
 export function AppearanceForm() {
-  const { mode, palette, style, density, seedColor, setMode, setPalette, setStyle, setDensity, setSeedColor } = useThemeSettings();
+  const { mode, palette, style, density, seedColor, glass, setMode, setPalette, setStyle, setDensity, setSeedColor, setGlass } = useThemeSettings();
   const systemDark = useSyncExternalStore(
     (cb) => {
       const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -274,7 +275,7 @@ export function AppearanceForm() {
     () => false
   );
   const isDark = mode === "dark" || (mode === "system" && systemDark);
-  // 罗盘 3.0's own color leads the first group.
+  // 罗盘's own color leads the first group.
   const applePalettes = PALETTES.filter((p) => p.ecosystem === "compass" || p.ecosystem === "apple");
   const googlePalettes = PALETTES.filter((p) => p.ecosystem === "google");
 
@@ -289,7 +290,7 @@ export function AppearanceForm() {
           <div className="flex items-center justify-between gap-2">
             <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Sparkles className="size-3.5 text-primary" />
-              一键搭配（罗盘 3.0 · Apple · Google）
+              一键搭配（罗盘 · Apple · Google）
             </p>
             <span className="text-xs text-muted-foreground">点击同时切换风格与配色</span>
           </div>
@@ -335,7 +336,7 @@ export function AppearanceForm() {
         <div className="space-y-3">
           <div className="flex items-baseline justify-between gap-2">
             <p className="text-xs font-medium text-muted-foreground">界面风格</p>
-            <span className="text-xs text-muted-foreground">{STYLES.length} 套 · 罗盘 3.0 是新版默认</span>
+            <span className="text-xs text-muted-foreground">{STYLES.length} 套 · 罗盘 3.1 是默认</span>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {STYLES.map((item) => (
@@ -426,6 +427,32 @@ export function AppearanceForm() {
               ))}
             </div>
           </div>
+
+          {/* Only 罗盘 is made of glass. */}
+          {style === "compass" && (
+            <div className="space-y-3">
+              <p className="text-xs font-medium text-muted-foreground">玻璃质感</p>
+              <div className="grid grid-cols-2 gap-2 rounded-2xl bg-muted/60 p-1.5">
+                {GLASS_MODES.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setGlass(g.id)}
+                    aria-pressed={glass === g.id}
+                    className={cn(
+                      "flex min-h-12 flex-col items-center justify-center rounded-xl px-2 py-1.5 transition-all duration-200",
+                      glass === g.id
+                        ? "bg-card text-foreground shadow-[0_2px_10px_rgba(0,0,0,0.08)] ring-1 ring-border/60"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <span className="text-xs font-medium sm:text-sm">{g.label}</span>
+                    <span className="text-[11px] leading-tight opacity-75">{g.description}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Material You 自定义动态取色 */}
@@ -491,7 +518,7 @@ export function AppearanceForm() {
         {/* Apple 生态色系 */}
         <div className="space-y-3">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-xs font-medium text-muted-foreground">精选色系（罗盘深海蓝 · iPhone / macOS）</p>
+            <p className="text-xs font-medium text-muted-foreground">精选色系（罗盘蓝 · iPhone / macOS）</p>
             <span className="text-xs text-muted-foreground">{applePalettes.length} 种</span>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

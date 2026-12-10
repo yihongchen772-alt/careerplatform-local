@@ -15,10 +15,13 @@ export type ThemePalette =
   | "amber"
   | "custom";
 
-/** How surfaces look, independent of color: 罗盘 3.0 (the default since v3.0), Apple (iOS/Liquid Glass/macOS), Google (Material You/Workspace), or Minimalist Studio. */
+/** How surfaces look, independent of color: 罗盘 (the default since v3.0; glass since v3.1), Apple (iOS/Liquid Glass/macOS), Google (Material You/Workspace), or Minimalist Studio. */
 export type ThemeStyle = "compass" | "soft" | "glass" | "classic" | "material" | "pixel" | "minimal";
 
 export type ThemeDensity = "compact" | "standard" | "comfortable";
+
+/** 罗盘 3.1's 玻璃质感: 柔和 (more opaque, easier to read; the default) or 通透 (see-through, a brighter wallpaper). Only 罗盘 uses it. */
+export type ThemeGlass = "soft" | "clear";
 
 export type ThemeEcosystem = "compass" | "apple" | "google" | "studio";
 
@@ -27,10 +30,16 @@ export const THEME_PALETTE_KEY = "careerplatform:theme-palette";
 export const THEME_STYLE_KEY = "careerplatform:theme-style";
 export const THEME_DENSITY_KEY = "careerplatform:theme-density";
 export const THEME_SEED_KEY = "careerplatform:theme-seed";
+export const THEME_GLASS_KEY = "careerplatform:theme-glass";
 /** Set once v3.0 has moved this browser onto 罗盘 3.0; after that the user's own pick stands. */
 export const THEME_V3_KEY = "careerplatform:theme-v3";
 export const DEFAULT_STYLE: ThemeStyle = "compass";
 export const DEFAULT_PALETTE: ThemePalette = "compass";
+
+export const GLASS_MODES: { id: ThemeGlass; label: string; description: string }[] = [
+  { id: "soft", label: "柔和", description: "玻璃更不透明，字更清楚" },
+  { id: "clear", label: "通透", description: "玻璃更透，底色更鲜艳" },
+];
 
 export const DENSITIES: { id: ThemeDensity; label: string; description: string }[] = [
   { id: "compact", label: "紧凑高效", description: "更小留白，同屏多看 20% 表格与岗位" },
@@ -58,10 +67,10 @@ export const STYLES: {
 }[] = [
   {
     id: "compass",
-    label: "罗盘 3.0",
+    label: "罗盘 3.1",
     ecosystem: "compass",
-    badge: "3.0 默认",
-    description: "深海蓝侧栏、清爽白卡与 1px 细线，信息一眼看清",
+    badge: "3.1 默认",
+    description: "柔光玻璃、彩色立体图标与大圆角，参考澎湃OS 4 与 iOS 27",
   },
   {
     id: "soft",
@@ -119,13 +128,13 @@ export const PALETTES: {
 }[] = [
   {
     id: "compass",
-    label: "罗盘深海蓝",
+    label: "罗盘蓝",
     ecosystem: "compass",
-    description: "取自罗盘 Logo 的深海蓝 · 3.0 默认",
-    swatch: "#2f5bea",
-    swatch2: "#0f1a33",
-    surface: "#f3f5f9",
-    darkSurface: "#0b0f17",
+    description: "取自新罗盘图标的蓝与青 · 3.1 默认",
+    swatch: "#2a66f5",
+    swatch2: "#6fdccf",
+    surface: "#edf1f8",
+    darkSurface: "#0a0d14",
   },
   // Apple 生态色系
   {
@@ -263,12 +272,12 @@ export const THEME_PRESETS: {
 }[] = [
   {
     id: "compass-3",
-    label: "罗盘 3.0 · 深海蓝",
+    label: "罗盘 3.1 · 柔光玻璃",
     tag: "默认",
     style: "compass",
     palette: "compass",
-    swatch: "#2f5bea",
-    swatch2: "#0f1a33",
+    swatch: "#2a66f5",
+    swatch2: "#6fdccf",
   },
   {
     id: "ios-bento",
@@ -342,6 +351,10 @@ export function normalizeDensity(value: string | null | undefined): ThemeDensity
   return value && VALID_DENSITIES.has(value) ? (value as ThemeDensity) : "standard";
 }
 
+export function normalizeGlass(value: string | null | undefined): ThemeGlass {
+  return value === "clear" ? "clear" : "soft";
+}
+
 export function normalizeSeedColor(value: string | null | undefined): string {
   return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value.trim()) ? value.trim() : "#1a73e8";
 }
@@ -361,14 +374,15 @@ export function paletteBackgroundColor(palette: ThemePalette, isDark: boolean): 
   return isDark ? "#121318" : "#f5f6fa";
 }
 
-/** Applies mode+palette+style+density+seed to <html> and syncs Electron native chrome.
+/** Applies mode+palette+style+density+seed+glass to <html> and syncs Electron native chrome.
  * Shared by the blocking no-flash script (in layout.tsx) and the client provider. */
 export function applyTheme(
   mode: ThemeMode,
   palette: ThemePalette,
   style: ThemeStyle,
   density: ThemeDensity = "standard",
-  seedColor = "#1a73e8"
+  seedColor = "#1a73e8",
+  glass: ThemeGlass = "soft"
 ) {
   const root = document.documentElement;
   const isDark = resolveIsDark(mode);
@@ -381,6 +395,7 @@ export function applyTheme(
   root.setAttribute("data-palette", safePalette);
   root.setAttribute("data-style", safeStyle);
   root.setAttribute("data-density", safeDensity);
+  root.setAttribute("data-glass", normalizeGlass(glass));
   if (safePalette === "custom") {
     root.style.setProperty("--seed-color", safeSeed);
   } else {

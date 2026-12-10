@@ -1018,8 +1018,9 @@ function buildTray() {
   if (tray) return;
   const { Tray, Menu, nativeImage } = require("electron");
 
-  // Keep tray imagery in sync with public/icon-source.svg. macOS uses a
-  // monochrome template so the system can tint it for the menu bar.
+  // Drawn by scripts/generate-icons.cjs. macOS uses a monochrome template
+  // (22pt, with trayTemplate@2x.png beside it) so the system can tint it for
+  // the menu bar; nativeImage picks up the @2x / @1.5x files on its own.
   const icon = nativeImage.createFromPath(
     path.join(__dirname, "assets", process.platform === "darwin" ? "trayTemplate.png" : "trayColor.png")
   );

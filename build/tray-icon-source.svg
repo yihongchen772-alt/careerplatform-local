@@ -1,4 +1,6 @@
-<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
-  <!-- Single-color compass needle for macOS menu-bar tinting. -->
-  <path d="M256 57 370 425 256 359 142 425 256 57Z" fill="#000000"/>
+<svg width="1000" height="1000" viewBox="0 0 1000 1000" xmlns="http://www.w3.org/2000/svg">
+  <!-- macOS menu-bar template for 求职罗盘: black + alpha only (the system tints it). On a 22pt grid the ring is 17pt across. -->
+  <circle cx="500" cy="500" r="345" fill="none" stroke="#000000" stroke-width="76"/>
+  <path d="M500 232 L585 500 L415 500Z" fill="#000000"/>
+  <path d="M500 768 L585 500 L415 500Z" fill="#000000" fill-opacity="0.42"/>
 </svg>

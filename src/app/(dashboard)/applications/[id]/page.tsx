@@ -220,7 +220,7 @@ export default async function ApplicationDetailPage({
         now={now}
       />
 
-      <nav aria-label="页面分区" className="sticky top-[calc(3.5rem+env(safe-area-inset-top)+0.5rem)] z-30 -my-2 flex gap-1 overflow-x-auto rounded-full border border-border/60 bg-card/90 p-1 shadow-sm backdrop-blur-xl md:top-3">
+      <nav aria-label="页面分区" className="sticky top-[calc(3.5rem+env(safe-area-inset-top)+0.5rem)] z-30 -mt-2 mb-4 flex gap-1 overflow-x-auto rounded-full border border-border/60 bg-card/90 p-1 shadow-sm backdrop-blur-xl md:top-3">
         {SECTIONS.map((section) => (
           <a key={section.href} href={section.href} className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
             {section.label}

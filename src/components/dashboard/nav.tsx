@@ -41,6 +41,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { newThingHref, type NewThing } from "@/lib/use-open-from-query";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { BrandMark } from "@/components/brand-mark";
+import { toneForPath, type Tone } from "@/lib/nav-tone";
 import { ProfileSwitcher } from "@/components/dashboard/profile-switcher";
 import { SidebarTrackSwitcher } from "@/components/layout/track-switcher";
 import type { TrackFilter } from "@/lib/recruitment-track";
@@ -151,8 +152,9 @@ function NavItem({
       )}
     >
       <span
+        data-tone={toneForPath(link.href)}
         className={cn(
-          "nav-item-chip grid size-6 shrink-0 place-items-center rounded-[7px] transition-all duration-200 ease-(--ease-apple)",
+          "nav-item-chip cx-icon grid size-6 shrink-0 place-items-center rounded-[7px] transition-all duration-200 ease-(--ease-apple)",
           active
             ? "bg-primary text-primary-foreground shadow-[0_2px_8px_-2px_var(--primary)]"
             : cn(link.chipClass, "group-hover/nav:scale-105")
@@ -232,7 +234,7 @@ function NavContent({
           title="搜索投递 / 岗位 / 页面，或输入 > 闪记 (⌘K)"
           aria-label={collapsed ? "搜索投递 / 岗位" : undefined}
           className={cn(
-            "flex h-9 min-w-0 items-center rounded-xl border border-foreground/[0.07] bg-foreground/[0.035] text-[13px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] transition-all duration-200 hover:border-primary/30 hover:bg-foreground/[0.06] hover:text-foreground dark:shadow-none",
+            "cx-search flex h-9 min-w-0 items-center rounded-xl border border-foreground/[0.07] bg-foreground/[0.035] text-[13px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] transition-all duration-200 hover:border-primary/30 hover:bg-foreground/[0.06] hover:text-foreground dark:shadow-none",
             collapsed ? "w-full justify-center px-0" : "flex-1 gap-2 px-3"
           )}
         >
@@ -292,11 +294,11 @@ function NavContent({
   );
 }
 
-const CREATE_ITEMS: { thing: NewThing; path: string; label: string; hint: string; icon: LucideIcon }[] = [
-  { thing: "application", path: "/applications", label: "投递记录", hint: "记下刚投的一家", icon: Send },
-  { thing: "schedule", path: "/calendar", label: "日程", hint: "面试、笔试、截止日", icon: CalendarPlus },
-  { thing: "task", path: "/dashboard", label: "待办", hint: "要做的一件小事", icon: ListTodo },
-  { thing: "position", path: "/pool", label: "候选岗位", hint: "贴个链接或 JD，先存着", icon: ListChecks },
+const CREATE_ITEMS: { thing: NewThing; path: string; label: string; hint: string; icon: LucideIcon; tone: Tone }[] = [
+  { thing: "application", path: "/applications", label: "投递记录", hint: "记下刚投的一家", icon: Send, tone: "indigo" },
+  { thing: "schedule", path: "/calendar", label: "日程", hint: "面试、笔试、截止日", icon: CalendarPlus, tone: "red" },
+  { thing: "task", path: "/dashboard", label: "待办", hint: "要做的一件小事", icon: ListTodo, tone: "orange" },
+  { thing: "position", path: "/pool", label: "候选岗位", hint: "贴个链接或 JD，先存着", icon: ListChecks, tone: "green" },
 ];
 
 /** 「新建」: each item opens its page's own dialog (?new=…), from wherever you are. */
@@ -329,7 +331,7 @@ function QuickCreateMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavi
                 router.push(newThingHref(item.path, item.thing));
               }}
             >
-              <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <span data-tone={item.tone} className="cx-icon grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                 <Icon className="size-3.5" />
               </span>
               <span className="min-w-0">
@@ -629,7 +631,7 @@ export function DashboardNav({ userLabel, initialTrack = "all" }: { userLabel: s
       <aside
         data-collapsed={collapsed ? "true" : "false"}
         className={cn(
-          "app-sidebar cx-ink hidden shrink-0 border-r border-(--sidebar-edge) bg-(--sidebar-surface) backdrop-blur-xl transition-[width] duration-200 ease-(--ease-apple) md:block print:hidden",
+          "app-sidebar cx-side hidden shrink-0 border-r border-(--sidebar-edge) bg-(--sidebar-surface) backdrop-blur-xl transition-[width] duration-200 ease-(--ease-apple) md:block print:hidden",
           collapsed ? "w-[4.5rem]" : "w-60"
         )}
       >
@@ -670,7 +672,7 @@ export function DashboardNav({ userLabel, initialTrack = "all" }: { userLabel: s
 
       {/* Mobile drawer */}
       <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
-        <SheetContent side="left" className="cx-ink w-72 p-0">
+        <SheetContent side="left" className="cx-side w-72 p-0">
           <SheetTitle className="sr-only">导航菜单</SheetTitle>
           <NavContent
             userLabel={userLabel}

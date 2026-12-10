@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowUpRight, Wrench } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import { TOOL_LINKS, type ToolGroup } from "@/lib/nav-tools";
+import { toneForPath } from "@/lib/nav-tone";
 
 const TOOL_CHIPS = [
   "bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300",
@@ -42,7 +43,7 @@ export default function ToolsPage() {
                     href={href}
                     className="surface-card group flex items-start gap-3.5 rounded-2xl p-4.5 transition-all duration-300 ease-(--ease-apple) hover:-translate-y-0.5 hover:ring-1 hover:ring-primary/30"
                   >
-                    <span className={`grid size-11 shrink-0 place-items-center rounded-[13px] transition-transform duration-300 ease-(--ease-apple) group-hover:scale-105 ${TOOL_CHIPS[Math.max(0, idx) % TOOL_CHIPS.length]}`}>
+                    <span data-tone={toneForPath(href)} className={`cx-icon grid size-11 shrink-0 place-items-center rounded-[13px] transition-transform duration-300 ease-(--ease-apple) group-hover:scale-105 ${TOOL_CHIPS[Math.max(0, idx) % TOOL_CHIPS.length]}`}>
                       <Icon className="size-5" strokeWidth={1.9} />
                     </span>
                     <span className="min-w-0 flex-1">

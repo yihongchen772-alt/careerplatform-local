@@ -1,209 +1,292 @@
 /* ==========================================================================
-   罗盘 3.0 — v3.0 起的默认外观（data-style="compass" + data-palette="compass"）
+   罗盘 3.1 — 默认外观（data-style="compass" + data-palette="compass"）
 
-   深海蓝侧栏取自 Logo 的底色；内容区是清爽的浅灰底、白卡片、1px 细线和
-   很轻的阴影。旧的风格 / 配色仍在「设置 → 外观」里可选。
+   参考澎湃OS 4 的「柔光玻璃」和 iOS 27 的分层玻璃：
+   - 内容浮在一层柔和的彩色底（壁纸）上；卡片和侧栏是半透明玻璃，上沿
+     一道高光，下面一层很淡的投影；
+   - 每个模块有自己的彩色立体图标块（颜色在 src/lib/nav-tone.ts 里分配），
+     侧栏、页面标题、工具箱、「新建」菜单用的是同一套；
+   - 大圆角、胶囊按钮、大标题，弹窗和菜单是带模糊的玻璃。
+   「设置 → 外观 → 玻璃质感」：柔和（默认，更不透明、字更清楚）或通透
+   （更透、底色更鲜艳），挂在 html[data-glass] 上。
 
    这份文件在 globals.css 的最前面引入。默认值只挂在 :root:not([data-…])
    上，所以选了别的配色 / 风格时不会漏进来；风格变量用 html[…] 提高一级
-   权重，好压过写在后面的配色块里的同名变量（比如 --radius）。
+   权重，好压过写在后面的配色块里的同名变量（比如 --radius）。这里的规则
+   不在任何 @layer 里，所以会盖过组件上的 Tailwind 类。
    ========================================================================== */
 
-/* ---------- 配色：罗盘深海蓝 ---------- */
+/* ---------- 配色：罗盘蓝 ---------- */
 :root:not([data-palette]),
 [data-palette="compass"] {
-  --background: #f3f5f9;
-  --foreground: #0f172a;
+  --background: #edf1f8;
+  --foreground: #101828;
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #101828;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  --primary: #2f5bea;
+  --popover-foreground: #101828;
+  --primary: #2a66f5;
   --primary-foreground: #ffffff;
-  --secondary: #edf0f5;
-  --secondary-foreground: #1e293b;
-  --muted: #eef1f6;
-  --muted-foreground: #5b6578;
-  --accent: #e8eefd;
-  --accent-foreground: #1f46c8;
+  --secondary: #e8edf6;
+  --secondary-foreground: #1d2939;
+  --muted: #edf1f7;
+  --muted-foreground: #5d6779;
+  --accent: #e5edfe;
+  --accent-foreground: #1d4fd0;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: #e1e6ee;
-  --input: #d8dee8;
-  --ring: #2f5bea;
-  --gradient-accent: linear-gradient(135deg, #2f5bea 0%, #3f74f6 55%, #5aa2ff 100%);
-  --glow-1: #2f5bea;
-  --glow-2: #38bdf8;
-  --chart-1: #2f5bea;
+  --border: rgba(16, 24, 40, 0.085);
+  --input: rgba(16, 24, 40, 0.13);
+  --ring: #2a66f5;
+  --gradient-accent: linear-gradient(135deg, #2a66f5 0%, #4c84ff 55%, #6fb2ff 100%);
+  /* 壁纸的三团颜色 */
+  --glow-1: #6aa4ff;
+  --glow-2: #6fdccf;
+  --glow-3: #c3b1ff;
+  --chart-1: #2a66f5;
   --chart-2: #0ea5e9;
   --chart-3: #f59e0b;
   --chart-4: #10b981;
   --chart-5: #8b5cf6;
-  /* Light on purpose: the older styles paint their sidebar with these. 罗盘 3.0
-     paints its own deep blue from --ink below. */
-  --sidebar: #eef1f7;
-  --sidebar-foreground: #0f172a;
-  --sidebar-primary: #2f5bea;
+  --sidebar: #f3f6fb;
+  --sidebar-foreground: #101828;
+  --sidebar-primary: #2a66f5;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e3e9f6;
-  --sidebar-accent-foreground: #1f46c8;
-  --sidebar-border: #e1e6ee;
-  --sidebar-ring: #2f5bea;
+  --sidebar-accent: #e5ebf7;
+  --sidebar-accent-foreground: #1d4fd0;
+  --sidebar-border: rgba(16, 24, 40, 0.08);
+  --sidebar-ring: #2a66f5;
 }
 .dark[data-palette="compass"] {
-  --background: #0b0f17;
-  --foreground: #e6e9f0;
-  --card: #121823;
-  --card-foreground: #e6e9f0;
-  --popover: #161d2a;
-  --popover-foreground: #e6e9f0;
-  --primary: #5d8bff;
-  --primary-foreground: #08101f;
-  --secondary: #1a2130;
-  --secondary-foreground: #e6e9f0;
-  --muted: #182030;
-  --muted-foreground: #8e98ab;
+  --background: #0a0d14;
+  --foreground: #e8ebf2;
+  --card: #151a24;
+  --card-foreground: #e8ebf2;
+  --popover: #171c27;
+  --popover-foreground: #e8ebf2;
+  --primary: #4f86ff;
+  --primary-foreground: #ffffff;
+  --secondary: #1c2230;
+  --secondary-foreground: #e8ebf2;
+  --muted: #1a202c;
+  --muted-foreground: #8f99ad;
   --accent: #1b2742;
-  --accent-foreground: #bccdff;
+  --accent-foreground: #bcd0ff;
   --destructive: oklch(0.704 0.191 22.216);
-  --border: rgba(148, 163, 184, 0.14);
-  --input: rgba(148, 163, 184, 0.2);
-  --ring: #5d8bff;
-  --gradient-accent: linear-gradient(135deg, #3f6df0 0%, #5d8bff 55%, #7cb6ff 100%);
-  --glow-1: #3f6df0;
-  --glow-2: #0ea5e9;
-  --chart-1: #5d8bff;
+  --border: rgba(255, 255, 255, 0.085);
+  --input: rgba(255, 255, 255, 0.14);
+  --ring: #4f86ff;
+  --gradient-accent: linear-gradient(135deg, #3f74f6 0%, #5d8fff 55%, #7cb8ff 100%);
+  --glow-1: #3366ff;
+  --glow-2: #0fa89c;
+  --glow-3: #7c4dff;
+  --chart-1: #5b8dff;
   --chart-2: #38bdf8;
   --chart-3: #fbbf24;
   --chart-4: #34d399;
   --chart-5: #a78bfa;
-  --sidebar: #080c13;
-  --sidebar-foreground: #e6e9f0;
-  --sidebar-primary: #5d8bff;
-  --sidebar-primary-foreground: #08101f;
-  --sidebar-accent: rgba(93, 139, 255, 0.14);
-  --sidebar-accent-foreground: #e6e9f0;
-  --sidebar-border: rgba(148, 163, 184, 0.12);
-  --sidebar-ring: #5d8bff;
+  --sidebar: #10141d;
+  --sidebar-foreground: #e8ebf2;
+  --sidebar-primary: #4f86ff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: rgba(255, 255, 255, 0.08);
+  --sidebar-accent-foreground: #e8ebf2;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-ring: #4f86ff;
 }
 
-/* ---------- 风格：罗盘 3.0 ---------- */
+/* ---------- 风格：罗盘 3.1 ---------- */
 :root:not([data-style]),
 html[data-style="compass"] {
-  --radius: 0.625rem;
-  /* 侧栏的深海蓝：跟着当前配色的主色带一点色相，Logo 配色下就是 Logo 的底色。 */
-  --ink: color-mix(in oklch, var(--primary) 14%, #0b1224);
-  --surface-card: var(--card);
-  --card-edge: color-mix(in oklch, var(--foreground) 9%, transparent);
-  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --card-shadow-hover: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --radius: 1rem;
+  /* 玻璃：底色（RGB）和不透明度。--glass 给卡片和侧栏，--glass-strong 给
+     压在内容上面的弹窗和菜单；--glass-blur 只用在后者身上（卡片下面是本来
+     就很柔的壁纸，再模糊一遍看不出区别，还费帧数）。 */
+  --glass-rgb: 255 255 255;
+  --glass: 0.72;
+  --glass-strong: 0.84;
+  --glass-blur: 30px;
+  --wall-1: color-mix(in oklch, var(--glow-1) 32%, transparent);
+  --wall-2: color-mix(in oklch, var(--glow-2) 28%, transparent);
+  --wall-3: color-mix(in oklch, var(--glow-3) 26%, transparent);
+  --rim: rgba(255, 255, 255, 0.9);
+  --surface-card: rgb(var(--glass-rgb) / var(--glass));
+  --card-edge: rgba(16, 24, 40, 0.055);
+  --card-shadow: inset 0 1px 0 var(--rim), 0 1px 2px rgba(16, 24, 40, 0.04), 0 14px 34px -20px rgba(28, 50, 120, 0.26);
+  --card-shadow-hover: inset 0 1px 0 var(--rim), 0 1px 2px rgba(16, 24, 40, 0.05), 0 20px 44px -20px rgba(28, 50, 120, 0.32);
   --card-blur: 0px;
-  --btn-primary-bg: var(--primary);
-  --btn-primary-shadow: 0 1px 2px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  --btn-radius: 0.5rem;
-  --sidebar-surface: var(--ink);
-  --sidebar-edge: rgba(255, 255, 255, 0.06);
+  --btn-primary-bg: linear-gradient(180deg, color-mix(in oklch, var(--primary) 80%, white), var(--primary) 60%);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 2px rgba(16, 24, 40, 0.14), 0 6px 16px -8px color-mix(in oklch, var(--primary) 75%, transparent);
+  --btn-radius: 9999px;
+  --sidebar-surface: rgb(var(--glass-rgb) / calc(var(--glass) - 0.08));
+  --sidebar-edge: rgba(16, 24, 40, 0.06);
+  /* 壁纸替代了 layout 里那两团模糊的光 */
   --glow-opacity: 0;
-  --page-heading: 1.6rem;
-  /* A selected item in the page's own menus (设置's left list and the like);
-     the sidebar sets its own below. */
-  --nav-active-bg: color-mix(in oklch, var(--primary) 10%, transparent);
+  --page-heading: 1.875rem;
+  /* 页面里自己的选中项（设置左边的列表之类）；侧栏另有一套，见下面 */
+  --nav-active-bg: color-mix(in oklch, var(--primary) 11%, transparent);
   --nav-active-shadow: none;
-  --nav-active-fg: color-mix(in oklch, var(--primary) 78%, var(--foreground));
+  --nav-active-fg: color-mix(in oklch, var(--primary) 80%, var(--foreground));
   --nav-active-icon: var(--primary);
-  /* 内容区里的浅色块、分隔线 */
-  --cx-tile: color-mix(in oklch, var(--foreground) 3%, var(--card));
-  --cx-tile-strong: color-mix(in oklch, var(--foreground) 5.5%, var(--card));
-  --cx-line: color-mix(in oklch, var(--foreground) 8%, transparent);
-  --cx-shadow-pop: 0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent), 0 16px 40px -12px rgba(15, 23, 42, 0.22);
+  /* 内容区里的浅色块、分隔线、浮层投影 */
+  --cx-tile: rgba(16, 24, 40, 0.035);
+  --cx-tile-strong: rgba(16, 24, 40, 0.06);
+  --cx-line: rgba(16, 24, 40, 0.075);
+  --cx-shadow-pop: 0 0 0 1px rgba(16, 24, 40, 0.07), inset 0 1px 0 var(--rim), 0 24px 56px -18px rgba(20, 36, 90, 0.32);
+}
+html[data-style="compass"][data-glass="clear"] {
+  --glass: 0.5;
+  --glass-strong: 0.68;
+  --glass-blur: 24px;
+  --wall-1: color-mix(in oklch, var(--glow-1) 50%, transparent);
+  --wall-2: color-mix(in oklch, var(--glow-2) 44%, transparent);
+  --wall-3: color-mix(in oklch, var(--glow-3) 42%, transparent);
 }
 html.dark[data-style="compass"] {
-  --ink: color-mix(in oklch, var(--primary) 6%, #070a11);
-  --card-edge: rgba(148, 163, 184, 0.13);
-  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --card-shadow-hover: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --btn-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --sidebar-edge: rgba(148, 163, 184, 0.1);
-  --cx-tile: rgba(255, 255, 255, 0.03);
-  --cx-tile-strong: rgba(255, 255, 255, 0.055);
-  --cx-line: rgba(148, 163, 184, 0.12);
-  --cx-shadow-pop: 0 0 0 1px rgba(148, 163, 184, 0.16), 0 20px 48px -12px rgba(0, 0, 0, 0.7);
+  --glass-rgb: 24 29 40;
+  --glass: 0.66;
+  --glass-strong: 0.84;
+  --wall-1: color-mix(in oklch, var(--glow-1) 24%, transparent);
+  --wall-2: color-mix(in oklch, var(--glow-2) 18%, transparent);
+  --wall-3: color-mix(in oklch, var(--glow-3) 18%, transparent);
+  --rim: rgba(255, 255, 255, 0.07);
+  --card-edge: rgba(255, 255, 255, 0.07);
+  --card-shadow: inset 0 1px 0 var(--rim), 0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 40px -22px rgba(0, 0, 0, 0.7);
+  --card-shadow-hover: inset 0 1px 0 var(--rim), 0 1px 2px rgba(0, 0, 0, 0.3), 0 24px 48px -22px rgba(0, 0, 0, 0.8);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 18px -10px color-mix(in oklch, var(--primary) 80%, transparent);
+  --sidebar-surface: rgb(var(--glass-rgb) / calc(var(--glass) - 0.06));
+  --sidebar-edge: rgba(255, 255, 255, 0.07);
+  --cx-tile: rgba(255, 255, 255, 0.035);
+  --cx-tile-strong: rgba(255, 255, 255, 0.06);
+  --cx-line: rgba(255, 255, 255, 0.075);
+  --cx-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 28px 64px -18px rgba(0, 0, 0, 0.75);
+}
+html.dark[data-style="compass"][data-glass="clear"] {
+  --glass: 0.46;
+  --glass-strong: 0.7;
+  --wall-1: color-mix(in oklch, var(--glow-1) 38%, transparent);
+  --wall-2: color-mix(in oklch, var(--glow-2) 30%, transparent);
+  --wall-3: color-mix(in oklch, var(--glow-3) 30%, transparent);
 }
 
-/* ---------- 深海蓝侧栏 ----------
-   浅色模式下，侧栏（和手机上的抽屉）里重新定义一遍前景 / 边框等变量，
-   里面的组件不用改就是深底浅字；dark: 变体也在这里生效（见 globals.css
-   的 @custom-variant）。深色模式本来就是深底，只换底色。 */
-html[data-style="compass"] .cx-ink {
-  background-color: var(--ink);
-  color: var(--foreground);
-  --nav-active-bg: rgba(255, 255, 255, 0.09);
-  --nav-active-fg: #ffffff;
-  --nav-active-icon: #ffffff;
+/* ---------- 壁纸 ---------- */
+html[data-style="compass"] body {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(70rem 46rem at 106% -14%, var(--wall-1), transparent 62%),
+    radial-gradient(58rem 42rem at -16% 36%, var(--wall-2), transparent 60%),
+    radial-gradient(60rem 40rem at 62% 120%, var(--wall-3), transparent 62%);
+  background-attachment: fixed;
 }
-html[data-style="compass"]:not(.dark) .cx-ink {
-  color-scheme: dark;
-  --foreground: #e8ecf4;
-  --card-foreground: #e8ecf4;
-  --muted-foreground: #95a0b8;
-  --card: color-mix(in oklch, white 7%, var(--ink));
-  --muted: rgba(255, 255, 255, 0.07);
-  --secondary: rgba(255, 255, 255, 0.08);
-  --secondary-foreground: #e8ecf4;
-  --accent: rgba(255, 255, 255, 0.09);
-  --accent-foreground: #ffffff;
-  --border: rgba(255, 255, 255, 0.1);
-  --input: rgba(255, 255, 255, 0.14);
-  --primary: color-mix(in oklch, var(--sidebar-primary) 52%, white);
-  --primary-foreground: #0b1224;
-  --ring: color-mix(in oklch, var(--sidebar-primary) 52%, white);
-  --btn-primary-bg: var(--primary);
-  --btn-primary-shadow: none;
+
+/* ---------- 彩色图标块（2.5D：渐变底、左上高光、上沿亮边、带色的投影） ---------- */
+[data-tone="blue"] { --tone-a: #63a3ff; --tone-b: #2d63f0; }
+[data-tone="indigo"] { --tone-a: #9590ff; --tone-b: #5a50e6; }
+[data-tone="red"] { --tone-a: #ff8d7a; --tone-b: #ec4138; }
+[data-tone="orange"] { --tone-a: #ffb661; --tone-b: #f27215; }
+[data-tone="amber"] { --tone-a: #ffd36b; --tone-b: #e99a0c; }
+[data-tone="green"] { --tone-a: #66e397; --tone-b: #1eaa56; }
+[data-tone="teal"] { --tone-a: #5ae2d3; --tone-b: #0d9c8f; }
+[data-tone="cyan"] { --tone-a: #66d7ff; --tone-b: #1290dd; }
+[data-tone="purple"] { --tone-a: #c8a2ff; --tone-b: #874cec; }
+[data-tone="pink"] { --tone-a: #ff94c7; --tone-b: #e64a8b; }
+[data-tone="slate"] { --tone-a: #a9b5c9; --tone-b: #5f6d86; }
+[data-tone="gray"] { --tone-a: #b7bdc8; --tone-b: #6c7480; }
+
+html[data-style="compass"] .cx-icon[data-tone],
+html[data-style="compass"] main[data-tone] .page-hero-chip {
+  color: #ffffff;
+  border-radius: 28%;
+  background:
+    radial-gradient(120% 90% at 28% 0%, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 56%),
+    linear-gradient(160deg, var(--tone-a), var(--tone-b));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.1),
+    0 1px 1.5px rgba(16, 24, 40, 0.16),
+    0 4px 10px -4px color-mix(in oklch, var(--tone-b) 60%, transparent);
 }
+html[data-style="compass"] .cx-icon[data-tone] svg,
+html[data-style="compass"] main[data-tone] .page-hero-chip svg {
+  filter: drop-shadow(0 1px 0.5px rgba(0, 0, 0, 0.2));
+}
+html.dark[data-style="compass"] .cx-icon[data-tone],
+html.dark[data-style="compass"] main[data-tone] .page-hero-chip {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 4px 12px -4px color-mix(in oklch, var(--tone-b) 45%, transparent);
+}
+
+/* ---------- 侧栏：浮起来的一块玻璃 ---------- */
 html[data-style="compass"] .app-sidebar {
-  border-right-color: var(--sidebar-edge);
+  border-right: 0;
+  background: transparent;
   backdrop-filter: none;
 }
-html[data-style="compass"] .cx-ink .nav-item-chip {
-  background: transparent !important;
-  box-shadow: none !important;
-  color: inherit;
+html[data-style="compass"] .app-sidebar > div {
+  top: 0.625rem;
+  height: calc(100vh - 1.25rem);
+  margin: 0.625rem 0 0.625rem 0.625rem;
+  border-radius: 1.5rem;
+  background: var(--sidebar-surface);
+  box-shadow:
+    inset 0 1px 0 var(--rim),
+    0 0 0 1px var(--sidebar-edge),
+    0 22px 50px -26px rgba(28, 50, 120, 0.3);
 }
-html[data-style="compass"] .cx-ink nav a:not(.nav-active) {
-  color: color-mix(in oklch, var(--foreground) 74%, transparent);
+html.dark[data-style="compass"] .app-sidebar > div {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 0 0 1px var(--sidebar-edge),
+    0 24px 56px -24px rgba(0, 0, 0, 0.75);
 }
-html[data-style="compass"] .cx-ink nav a:not(.nav-active):hover {
+html[data-style="compass"] .cx-side {
+  --nav-active-bg: rgba(255, 255, 255, 0.92);
+  --nav-active-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(16, 24, 40, 0.06), 0 6px 14px -8px rgba(28, 50, 120, 0.3);
+  --nav-active-fg: var(--foreground);
+}
+html.dark[data-style="compass"] .cx-side {
+  --nav-active-bg: rgba(255, 255, 255, 0.1);
+  --nav-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+html[data-style="compass"] .cx-side nav a:not(.nav-active) {
+  color: color-mix(in oklch, var(--foreground) 80%, transparent);
+}
+html[data-style="compass"] .cx-side nav a:not(.nav-active):hover {
   color: var(--foreground);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.55);
 }
-html[data-style="compass"] .cx-ink .nav-active {
-  background: var(--nav-active-bg);
-  color: var(--nav-active-fg);
-  box-shadow: none;
+html.dark[data-style="compass"] .cx-side nav a:not(.nav-active):hover {
+  background: rgba(255, 255, 255, 0.06);
 }
-html[data-style="compass"] .cx-ink .nav-active .nav-item-chip {
-  color: var(--primary);
-}
-/* 选中项左边一道亮条（画在项里面：菜单会滚动，画在外面会被裁掉）。 */
-html[data-style="compass"] .cx-ink .nav-active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 50%;
-  height: 1rem;
-  width: 3px;
-  transform: translateY(-50%);
-  border-radius: 0 3px 3px 0;
-  background: var(--primary);
-}
-html[data-style="compass"] .cx-ink .nav-active-dot {
+html[data-style="compass"] .cx-side .nav-active-dot {
   display: none;
 }
+/* 搜索框：白玻璃胶囊 */
+html[data-style="compass"] .cx-side .cx-search {
+  border-radius: 9999px;
+  border-color: var(--sidebar-edge);
+  background: rgba(255, 255, 255, 0.66);
+  box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+html.dark[data-style="compass"] .cx-side .cx-search {
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+/* 「新建」：主色的圆形按钮 */
+html[data-style="compass"] .cx-side .cx-create {
+  border-radius: 9999px;
+  background: var(--btn-primary-bg);
+  box-shadow: var(--btn-primary-shadow);
+  color: var(--primary-foreground);
+}
 
-/* ---------- 页面开头 ---------- */
+/* ---------- 页面开头：大标题 + 模块颜色的图标块 ---------- */
 html[data-style="compass"] .page-hero,
 html[data-style="compass"] .hero-card {
   overflow: visible;
-  padding: 0.15rem 0 0;
+  padding: 0.25rem 0 0;
   background: none;
   box-shadow: none;
   border: 0;
@@ -214,39 +297,58 @@ html[data-style="compass"] .hero-card .hero-decor {
 }
 html[data-style="compass"] .page-hero h1 {
   font-size: var(--page-heading);
-  font-weight: 650;
-  letter-spacing: -0.022em;
+  font-weight: 700;
+  letter-spacing: -0.03em;
 }
 html[data-style="compass"] .page-hero-chip {
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: 0.75rem;
-  background: var(--card);
-  color: var(--primary);
-  box-shadow: 0 0 0 1px var(--card-edge), 0 1px 2px rgba(15, 23, 42, 0.06);
+  width: 2.75rem;
+  height: 2.75rem;
+}
+html[data-style="compass"] .page-hero-chip svg {
+  width: 1.35rem;
+  height: 1.35rem;
 }
 html[data-style="compass"] .hero-card .hero-pill {
-  background: var(--card);
+  background: rgb(var(--glass-rgb) / var(--glass-strong));
   color: var(--foreground);
-  box-shadow: 0 0 0 1px var(--card-edge);
+  box-shadow: 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--rim);
 }
 html[data-style="compass"] .hero-card .hero-pill:hover {
-  box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 40%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 40%, transparent), inset 0 1px 0 var(--rim);
 }
 
-/* ---------- 输入框：白底细边，聚焦时一圈主色光晕 ---------- */
-html[data-style="compass"] :is([data-slot="input"], [data-slot="textarea"], [data-slot="native-select"], [data-slot="select-trigger"], [data-slot="input-group"]) {
-  background-color: var(--card);
+/* ---------- 按钮：胶囊；描边按钮是一块白玻璃 ---------- */
+html[data-style="compass"] .btn-outline {
   border-color: var(--input);
-  box-shadow: 0 1px 1px rgba(15, 23, 42, 0.03);
+  background-color: rgb(var(--glass-rgb) / 0.82);
+  box-shadow: inset 0 1px 0 var(--rim), 0 1px 2px rgba(16, 24, 40, 0.05);
+}
+html[data-style="compass"] .btn-outline:hover,
+html[data-style="compass"] .btn-outline[aria-expanded="true"] {
+  background-color: #ffffff;
+}
+html.dark[data-style="compass"] .btn-outline {
+  background-color: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+html.dark[data-style="compass"] .btn-outline:hover,
+html.dark[data-style="compass"] .btn-outline[aria-expanded="true"] {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+/* ---------- 输入框：白玻璃，聚焦时一圈主色光晕 ---------- */
+html[data-style="compass"] :is([data-slot="input"], [data-slot="textarea"], [data-slot="native-select"], [data-slot="select-trigger"], [data-slot="input-group"]) {
+  background-color: rgb(255 255 255 / 0.84);
+  border-color: var(--input);
+  box-shadow: inset 0 1px 1px rgba(16, 24, 40, 0.03);
 }
 html.dark[data-style="compass"] :is([data-slot="input"], [data-slot="textarea"], [data-slot="native-select"], [data-slot="select-trigger"], [data-slot="input-group"]) {
-  background-color: rgba(255, 255, 255, 0.03);
+  background-color: rgba(255, 255, 255, 0.05);
   box-shadow: none;
 }
 html[data-style="compass"] :is([data-slot="input"], [data-slot="textarea"], [data-slot="native-select"], [data-slot="select-trigger"]):focus-visible {
   border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 20%, transparent);
 }
 
 /* ---------- 表格 ---------- */
@@ -269,71 +371,97 @@ html[data-style="compass"] [data-slot="table-body"] [data-slot="table-row"]:hove
   background: var(--cx-tile);
 }
 
-/* ---------- 分段切换 ---------- */
+/* ---------- 分段切换：胶囊轨道 + 白色滑块 ---------- */
 html[data-style="compass"] [data-slot="tabs-list"]:not([data-variant="line"]) {
-  background: var(--cx-tile-strong);
-  border-radius: 0.6rem;
-  box-shadow: inset 0 0 0 1px var(--cx-line);
+  background: rgba(118, 128, 150, 0.13);
+  border-radius: 9999px;
+  box-shadow: inset 0 0 0 1px rgba(16, 24, 40, 0.03);
 }
 html[data-style="compass"] [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"] {
-  border-radius: 0.45rem;
+  border-radius: 9999px;
 }
 html[data-style="compass"] [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"]:is([data-active], [aria-selected="true"]) {
-  background: var(--card);
+  background: #ffffff;
   color: var(--foreground);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--cx-line);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12), 0 0 0 0.5px rgba(16, 24, 40, 0.05);
+}
+html.dark[data-style="compass"] [data-slot="tabs-list"]:not([data-variant="line"]) {
+  background: rgba(255, 255, 255, 0.07);
+}
+html.dark[data-style="compass"] [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"]:is([data-active], [aria-selected="true"]) {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
-/* ---------- 弹窗、菜单、提示 ---------- */
+/* ---------- 弹窗、菜单、提示：压在内容上面的玻璃，带模糊 ---------- */
 html[data-style="compass"] :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
-  border-radius: 1rem;
+  border-radius: 1.75rem;
   border: none;
-  box-shadow: var(--cx-shadow-pop), 0 32px 80px -24px rgba(15, 23, 42, 0.3);
+  background-color: rgb(var(--glass-rgb) / var(--glass-strong));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.8);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.8);
+  box-shadow: var(--cx-shadow-pop), 0 40px 90px -30px rgba(20, 36, 90, 0.35);
+}
+html[data-style="compass"] [data-slot="sheet-content"] {
+  background-color: rgb(var(--glass-rgb) / var(--glass-strong));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.8);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.8);
 }
 html[data-style="compass"] :is([data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"]) {
-  background-color: rgba(8, 12, 24, 0.42);
-  backdrop-filter: blur(2px);
+  background-color: rgba(12, 18, 32, 0.26);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+html.dark[data-style="compass"] :is([data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"]) {
+  background-color: rgba(0, 0, 0, 0.45);
 }
 html[data-style="compass"] :is([data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="popover-content"]) {
-  border-radius: 0.75rem;
+  border-radius: 1.125rem;
+  background-color: rgb(var(--glass-rgb) / var(--glass-strong));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.8);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.8);
   box-shadow: var(--cx-shadow-pop);
 }
 html[data-style="compass"] :is([data-slot="dropdown-menu-item"], [data-slot="select-item"]) {
-  border-radius: 0.45rem;
+  border-radius: 0.65rem;
 }
 html[data-style="compass"] [data-sonner-toast] {
-  border-radius: 0.75rem !important;
+  border-radius: 1.125rem !important;
+  background: rgb(var(--glass-rgb) / var(--glass-strong)) !important;
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.8);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.8);
   box-shadow: var(--cx-shadow-pop) !important;
 }
 html[data-style="compass"] .assistant-panel {
-  border-radius: 1rem;
-  box-shadow: var(--cx-shadow-pop), 0 32px 80px -24px rgba(15, 23, 42, 0.3);
+  border-radius: 1.5rem;
+  box-shadow: var(--cx-shadow-pop), 0 40px 90px -30px rgba(20, 36, 90, 0.35);
 }
 
 /* ---------- 看板、网申浏览器 ---------- */
 html[data-style="compass"] .kanban-lane {
-  border-radius: 0.875rem;
-  background-color: var(--cx-tile);
-  border-color: var(--cx-line);
+  border-radius: 1.25rem;
+  background-color: rgb(var(--glass-rgb) / calc(var(--glass) - 0.24));
+  border-color: var(--card-edge);
 }
 html[data-style="compass"] .kanban-card {
-  border-radius: 0.65rem;
-  background-color: var(--card);
+  border-radius: 0.9rem;
+  background-color: rgb(var(--glass-rgb) / calc(var(--glass) + 0.16));
   border-color: var(--cx-line);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: inset 0 1px 0 var(--rim), 0 1px 2px rgba(16, 24, 40, 0.05);
 }
+/* 网申浏览器保持真浏览器的样子，只把外框圆角跟上。 */
 html[data-style="compass"] .browser-chrome {
-  border-radius: 0.875rem;
+  border-radius: 1.125rem;
   border-color: var(--card-edge);
 }
 
 /* ---------- 字与细节 ---------- */
 html[data-style="compass"] main h1 {
-  font-weight: 650;
+  font-weight: 700;
 }
 html[data-style="compass"] [data-slot="card-title"] {
-  font-weight: 600;
-  letter-spacing: -0.012em;
+  font-weight: 650;
+  letter-spacing: -0.015em;
 }
 html[data-style="compass"] ::selection {
   background: color-mix(in oklch, var(--primary) 22%, transparent);
@@ -342,7 +470,7 @@ html[data-style="compass"] main [class~="border-dashed"] {
   border-color: color-mix(in oklch, var(--foreground) 16%, transparent);
 }
 
-/* ---------- 3.0 新组件共用的小件（cx-*） ---------- */
+/* ---------- 3.0 起新组件共用的小件（cx-*） ---------- */
 /* 一组数字：同一张卡里用竖线隔开。 */
 .cx-metric + .cx-metric {
   border-left: 1px solid var(--cx-line, var(--border));
@@ -369,25 +497,19 @@ html[data-style="compass"] main [class~="border-dashed"] {
   letter-spacing: -0.015em;
 }
 
-/* The section name above a page's title is part of 罗盘 3.0's page opening only. */
+/* The section name above a page's title is part of 罗盘's page opening only. */
 html:not([data-style="compass"]) .page-eyebrow {
   display: none;
 }
 
-/* 侧栏的「新建」：浅色模式里用饱和的品牌蓝，在深海蓝上最醒目。 */
-html[data-style="compass"]:not(.dark) .cx-ink .cx-create {
-  background: var(--sidebar-primary);
-  color: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18);
-}
-
 /* A short window: the menu comes first. The 今天 card shrinks to its one
    line (with how many things), then gives way. The older styles' menu items
-   are taller, so theirs gives way sooner. */
+   are taller, so theirs gives way sooner. (罗盘's floating sidebar is 20px
+   shorter than the window.) */
 .cx-today-count {
   display: none;
 }
-@media (max-height: 880px) {
+@media (max-height: 900px) {
   .cx-today-list {
     display: none;
   }
@@ -395,7 +517,7 @@ html[data-style="compass"]:not(.dark) .cx-ink .cx-create {
     display: inline-block;
   }
 }
-@media (max-height: 790px) {
+@media (max-height: 810px) {
   .cx-today {
     display: none;
   }
