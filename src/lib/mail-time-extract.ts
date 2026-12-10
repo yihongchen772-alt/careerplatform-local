@@ -141,6 +141,9 @@ const SLOT_LABEL = new RegExp(
     "scheduled\\s+(?:for|at|on)",
     // 「面试将于 2026 年 10 月 30 日 14:00 进行」「已调整为 …」
     "(?:将于|定于|安排于|安排在|改期至|调整至|调整为|更改为)",
+    // 「请于 3 月 8 日 14:00-15:00 参加一面」: a clock time in the same sentence, and no 「前」 (that is a cut-off).
+    // Not the 请 of 邀请 / 申请 (「测试邀请于…生效」 is when a link starts to work).
+    "(?<![邀申聘声])请(?:您)?(?:准时)?于(?=[^。！？\\n]{0,40}?\\d{1,2}\\s*[:：]\\s*\\d{2})(?![^。！？\\n]{0,40}?(?:之前|以前|前))",
     "(?<![A-Za-z发邮送截止预约有效期限])时间\\s*[：:]",
   ].join("|"),
   "gi"

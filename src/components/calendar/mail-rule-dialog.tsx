@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { TriangleAlert } from "lucide-react";
@@ -9,7 +9,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { addMailRule } from "@/lib/actions/calendar-smart";
+import { addMailRule, previewMailRule, type MailRulePreview } from "@/lib/actions/calendar-smart";
+import { cn } from "@/lib/utils";
 import { MAIL_RULE_ACTION_LABELS, MAIL_RULE_FIELD_LABELS, type MailRuleAction, type MailRuleField } from "@/lib/mail-rules";
 
 /**
@@ -31,6 +32,24 @@ export function MailRuleDialog({
   const [text, setText] = useState(firstField === "from" ? suggestion?.from ?? "" : suggestion?.subject ?? "");
   const [action, setAction] = useState<MailRuleAction>("ignore");
   const [saving, setSaving] = useState(false);
+  // How many recent mails the rule would have caught, for the words as typed (a stale answer is not shown).
+  const previewKey = `${field}\u0000${text.trim()}`;
+  const [preview, setPreview] = useState<{ key: string; value: MailRulePreview } | null>(null);
+  useEffect(() => {
+    if (!open || text.trim().length < 2) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void previewMailRule({ field, text: text.trim() }).then((result) => {
+        if (live && result.ok) setPreview({ key: `${field}\u0000${text.trim()}`, value: result.data });
+      });
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [open, field, text]);
+  const hits = preview?.key === previewKey && text.trim().length >= 2 ? preview.value : null;
+  const broad = !!hits && action === "ignore" && hits.total >= 6 && hits.count / hits.total > 0.5;
 
   function reset() {
     setField(firstField);
@@ -78,6 +97,15 @@ export function MailRuleDialog({
               <Input id="mail-rule-text" value={text} maxLength={80} placeholder={field === "from" ? "例如 newsletter@example.com" : "例如 满意度调查"} onChange={(event) => setText(event.target.value)} />
             </div>
           </div>
+          {hits && (
+            <p className={cn("rounded-lg px-2.5 py-1.5 text-xs [overflow-wrap:anywhere]", broad ? "border border-amber-500/30 bg-amber-500/[0.06] text-amber-800 dark:text-amber-200" : "bg-muted/60 text-muted-foreground")}>
+              {hits.count === 0
+                ? `最近 60 天读到的 ${hits.total} 封求职邮件里没有符合的，只对以后的邮件起作用。`
+                : `最近 60 天有 ${hits.count} 封符合：${hits.samples.map((subject) => `《${subject}》`).join("")}${hits.count > hits.samples.length ? " 等" : ""}。`}
+              {hits.onCalendar > 0 && ` 其中 ${hits.onCalendar} 封已在日历上，不受影响。`}
+              {broad && " 这会挡掉一半以上的求职邮件，换几个更具体的字？"}
+            </p>
+          )}
           {shared && (
             <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200">
               <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />

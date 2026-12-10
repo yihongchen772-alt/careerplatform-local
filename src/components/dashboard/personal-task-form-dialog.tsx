@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useOpenFromQuery, type NewThing } from "@/lib/use-open-from-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,6 +47,7 @@ export function PersonalTaskFormDialog({
   initial,
   defaultDueDate,
   trigger,
+  openOnQuery,
 }: {
   positions: LinkOption[];
   applications: LinkOption[];
@@ -55,6 +57,8 @@ export function PersonalTaskFormDialog({
    * does that, and a click-to-add day has no existing task to edit. */
   defaultDueDate?: string;
   trigger: React.ReactElement;
+  /** Opens on arrival with ?new=task (the sidebar's 新建 menu). */
+  openOnQuery?: NewThing;
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -92,6 +96,7 @@ export function PersonalTaskFormDialog({
     }
     setOpen(next);
   }
+  useOpenFromQuery(openOnQuery, () => handleOpenChange(true));
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -136,7 +141,7 @@ export function PersonalTaskFormDialog({
       <DialogTrigger render={trigger} />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{initial ? "编辑日程" : "添加日程"}</DialogTitle>
+          <DialogTitle>{initial ? "编辑待办" : "添加待办"}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1">

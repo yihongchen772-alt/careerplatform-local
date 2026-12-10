@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { useOpenFromQuery, type NewThing } from "@/lib/use-open-from-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -107,6 +108,7 @@ export function PositionFormDialog({
   trigger,
   open: controlledOpen,
   onOpenChange,
+  openOnQuery,
 }: {
   mode: "create" | "edit";
   captureMode?: boolean;
@@ -119,6 +121,8 @@ export function PositionFormDialog({
   trigger?: React.ReactElement;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Opens on arrival with ?new=position (the sidebar's 新建 menu). */
+  openOnQuery?: NewThing;
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
@@ -126,6 +130,7 @@ export function PositionFormDialog({
     setUncontrolledOpen(next);
     onOpenChange?.(next);
   };
+  useOpenFromQuery(openOnQuery, () => handleOpenChange(true));
   const captureKey = useRef<string | null>(null);
   const attemptedPayload = useRef<string | null>(null);
   const duplicateRef = useRef<HTMLDivElement>(null);

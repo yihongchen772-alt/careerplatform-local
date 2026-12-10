@@ -1,10 +1,15 @@
 "use client";
 
-import { useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ExternalLink, Mail, Plus, Undo2 } from "lucide-react";
+import { AlertTriangle, CalendarDays, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, Clock4, ExternalLink, Mail, Pencil, Plus, Undo2 } from "lucide-react";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { CalendarWeek, weekTitle } from "@/components/calendar/calendar-week";
+import { FreeTimeDialog } from "@/components/calendar/free-time-dialog";
+import { useStoredChoice } from "@/components/applications/use-stored-choice";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -19,8 +24,10 @@ import {
   entriesOn,
   entryDays,
   entryWhen,
+  findClashes,
   layoutWeek,
   localKey,
+  mondayOf,
   monthOf,
   monthWeeks,
   plusDays,
@@ -47,6 +54,46 @@ function landedText(startsAt: string, hasTime: boolean): string {
 
 const canComplete = (entry: CalendarEntry) => entry.kind === "stage" || entry.kind === "event" || entry.kind === "task";
 
+type Move = { days: number; minutes: number };
+
+/** The entry moved the way the server moves it: whole days (keeping the clock), then minutes for a timed one. */
+function moved(entry: CalendarEntry, by: Move): CalendarEntry {
+  const later = shiftEntry(entry, by.days);
+  if (!by.minutes || !later.timed) return later;
+  const plus = (iso: string) => new Date(Date.parse(iso) + by.minutes * 60_000).toISOString();
+  return { ...later, startsAt: plus(later.startsAt), endsAt: later.endsAt ? plus(later.endsAt) : null };
+}
+
+/** 按类型筛选: what each chip on the board stands for. */
+type Group = "interview" | "exam" | "deadline" | "event" | "task" | "contact";
+const GROUPS: { id: Group; label: string; dot: string }[] = [
+  { id: "interview", label: "面试", dot: "bg-violet-500" },
+  { id: "exam", label: "笔试测评", dot: "bg-amber-500" },
+  { id: "deadline", label: "截止", dot: "bg-slate-500" },
+  { id: "event", label: "日程", dot: "bg-sky-500" },
+  { id: "task", label: "待办", dot: "bg-emerald-500" },
+  { id: "contact", label: "跟进", dot: "bg-pink-500" },
+];
+function groupOf(entry: CalendarEntry): Group {
+  if (entry.kind === "task") return "task";
+  if (entry.kind === "contact") return "contact";
+  if (entry.kind === "position") return "deadline";
+  return entry.look;
+}
+
+const HIDDEN_KEY = "careerplatform:calendar-hidden";
+const noop = () => () => {};
+function readHidden(): string {
+  try {
+    return localStorage.getItem(HIDDEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+const VIEWS = ["month", "week"] as const;
+const isDayKey = (value: string | null): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+
 /**
  * 日历表: a month at a glance. Drag an item to another day to move it (with
  * 撤销), click it to change its time, link or title right here, click a day
@@ -55,11 +102,62 @@ const canComplete = (entry: CalendarEntry) => entry.kind === "stage" || entry.ki
 export function CalendarBoard({ entries, now, scheduleApps }: { entries: CalendarEntry[]; now: number; scheduleApps: ScheduleApplication[] }) {
   const router = useRouter();
   const today = localKey(new Date(now));
-  const [month, setMonth] = useState(() => monthOf(today));
+  // 「在日历里看」 from 识别记录 and elsewhere: ?date=YYYY-MM-DD opens that day's month / week.
+  const focus = useSearchParams().get("date");
+  const start = isDayKey(focus) ? focus : today;
+  const [month, setMonth] = useState(() => monthOf(start));
+  const [week, setWeek] = useState(() => mondayOf(start));
+  const [focusDay, setFocusDay] = useState<string | null>(isDayKey(focus) ? focus : null);
+  // Another 「在日历里看」 while the calendar is already open.
+  const [seenFocus, setSeenFocus] = useState(focus);
+  if (focus !== seenFocus) {
+    setSeenFocus(focus);
+    if (isDayKey(focus)) {
+      setMonth(monthOf(focus));
+      setWeek(mondayOf(focus));
+      setFocusDay(focus);
+    }
+  }
+  useEffect(() => {
+    if (!focusDay) return;
+    const timer = setTimeout(() => setFocusDay(null), 4000);
+    return () => clearTimeout(timer);
+  }, [focusDay]);
+  const [view, setView] = useStoredChoice("careerplatform:calendar-view", VIEWS, "month");
+  const storedHidden = useSyncExternalStore(noop, readHidden, () => "");
+  const [hiddenOverride, setHiddenOverride] = useState<string | null>(null);
+  const hidden = useMemo(() => new Set((hiddenOverride ?? storedHidden).split(",").filter((id): id is Group => GROUPS.some((group) => group.id === id))), [hiddenOverride, storedHidden]);
+  function setHidden(next: Set<Group>) {
+    const value = [...next].sort().join(",");
+    setHiddenOverride(value);
+    try { localStorage.setItem(HIDDEN_KEY, value); } catch { /* per-device convenience only */ }
+  }
+  const [freeOpen, setFreeOpen] = useState(false);
+  const [addingTime, setAddingTime] = useState<string | undefined>(undefined);
+  const [menuFor, setMenuFor] = useState<{ entry: CalendarEntry } | { day: string } | null>(null);
   // Moves on their way to the server, drawn at once; a fresh list from the server replaces them.
-  const [moves, setMoves] = useState<{ base: CalendarEntry[]; shift: Record<string, number> }>({ base: entries, shift: {} });
+  const [moves, setMoves] = useState<{ base: CalendarEntry[]; shift: Record<string, Move> }>({ base: entries, shift: {} });
   const shift = useMemo(() => (moves.base === entries ? moves.shift : {}), [moves, entries]);
-  const shown = useMemo(() => entries.map((entry) => (shift[entry.key] ? shiftEntry(entry, shift[entry.key]) : entry)), [entries, shift]);
+  const all = useMemo(() => entries.map((entry) => (shift[entry.key] ? moved(entry, shift[entry.key]) : entry)), [entries, shift]);
+  // Clashes are found over everything, whatever is filtered out of sight.
+  const clashes = useMemo(() => findClashes(all), [all]);
+  const shown = useMemo(() => (hidden.size ? all.filter((entry) => !hidden.has(groupOf(entry))) : all), [all, hidden]);
+  const counts = useMemo(() => {
+    const result = Object.fromEntries(GROUPS.map((group) => [group.id, 0])) as Record<Group, number>;
+    for (const entry of all) if (!entry.done && entryDays(entry).end >= today) result[groupOf(entry)] += 1;
+    return result;
+  }, [all, today]);
+  const clashList = useMemo(() => {
+    const seen = new Set<string>();
+    const pairs: { entry: CalendarEntry; with: string[] }[] = [];
+    for (const entry of all) {
+      const with_ = clashes.get(entry.key);
+      if (!with_ || seen.has(entry.key) || entryDays(entry).end < today) continue;
+      seen.add(entry.key);
+      pairs.push({ entry, with: with_ });
+    }
+    return pairs.sort((a, b) => a.entry.startsAt.localeCompare(b.entry.startsAt));
+  }, [all, clashes, today]);
   const [drag, setDrag] = useState<{ key: string; grab: string } | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [editing, setEditing] = useState<ScheduleItem | null>(null);
@@ -86,37 +184,56 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
     else if (entry.href) router.push(entry.href);
   }
 
-  function setShift(key: string, by: number) {
+  function setShift(key: string, by: Move) {
     setMoves((previous) => {
       const current = previous.base === entries ? previous.shift : {};
-      const total = (current[key] ?? 0) + by;
+      const total = { days: (current[key]?.days ?? 0) + by.days, minutes: (current[key]?.minutes ?? 0) + by.minutes };
       const next = { ...current };
-      if (total) next[key] = total;
+      if (total.days || total.minutes) next[key] = total;
       else delete next[key];
       return { base: entries, shift: next };
     });
   }
 
-  async function move(entry: CalendarEntry, days: number) {
-    setShift(entry.key, days);
-    const result = await shiftCalendarEntry({ kind: entry.kind, id: entry.id, days }).catch(() => null);
+  async function move(entry: CalendarEntry, days: number, minutes = 0) {
+    setShift(entry.key, { days, minutes });
+    const result = await shiftCalendarEntry({ kind: entry.kind, id: entry.id, days, minutes }).catch(() => null);
     if (!result?.ok) {
-      setShift(entry.key, -days);
+      setShift(entry.key, { days: -days, minutes: -minutes });
       toast.error(result?.message ?? "没改成，请重试");
       return;
     }
+    const after = moved(entry, { days, minutes });
+    const clash = findClashes(all.map((other) => (other.key === entry.key ? after : other))).get(entry.key);
     toast.success(`已把「${result.data.label}」改到 ${landedText(result.data.startsAt, result.data.hasTime)}`, {
+      description: clash ? `注意：和「${clash.join("」「")}」时间重叠` : undefined,
       duration: 8000,
-      action: { label: "撤销", onClick: () => void undo(entry, days, result.data.source) },
+      action: { label: "撤销", onClick: () => void undo(entry, days, minutes, result.data.source) },
     });
     router.refresh();
   }
 
-  async function undo(entry: CalendarEntry, days: number, source: "email" | null) {
-    const result = await shiftCalendarEntry({ kind: entry.kind, id: entry.id, days: -days, source }).catch(() => null);
+  async function undo(entry: CalendarEntry, days: number, minutes: number, source: "email" | null) {
+    const result = await shiftCalendarEntry({ kind: entry.kind, id: entry.id, days: -days, minutes: -minutes, source }).catch(() => null);
     if (!result?.ok) return void toast.error(result?.message ?? "撤销失败，请重试");
-    toast.success("已撤销，改回原来的日子");
+    toast.success(minutes ? "已撤销，改回原来的时间" : "已撤销，改回原来的日子");
     router.refresh();
+  }
+
+  function addAt(day: string, time?: string) {
+    setAddingTime(time);
+    setAdding(day);
+  }
+
+  // Right-click: what was under the pointer — an item, or an empty day.
+  function contextTarget(event: ReactMouseEvent<HTMLElement>) {
+    const element = event.target as HTMLElement;
+    const key = element.closest<HTMLElement>("[data-entry]")?.dataset.entry;
+    const entry = key ? shown.find((candidate) => candidate.key === key) : undefined;
+    if (entry) return setMenuFor({ entry });
+    const day = element.closest<HTMLElement>("[data-day]")?.dataset.day;
+    if (day) return setMenuFor({ day });
+    setMenuFor(null);
   }
 
   async function toggleDone(entry: CalendarEntry) {
@@ -179,11 +296,13 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
   // ---- drawing ----
 
   function chipTitle(entry: CalendarEntry, movable: boolean): string {
+    const clash = clashes.get(entry.key);
     return [
       `${entry.title}${entry.detail ? `（${entry.detail}）` : ""}`,
       entryWhen(entry),
+      clash && !entry.done ? `和「${clash.join("」「")}」时间重叠` : "",
       entry.mail ? `来自邮件：${entry.mail.subject || "（无主题）"}` : "",
-      movable ? "拖到别的日子可改期，点一下可改时间" : "点一下打开",
+      movable ? "拖到别的日子可改期，点一下可改时间，右键有快捷操作" : "点一下打开",
     ].filter(Boolean).join("\n");
   }
 
@@ -193,6 +312,7 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
     return (
       <button
         type="button"
+        data-entry={entry.key}
         draggable={movable}
         onDragStart={(event) => startDrag(event, entry, monday)}
         onDragEnd={endDrag}
@@ -211,6 +331,7 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
         )}
       >
         {bar?.before && <span aria-hidden className="shrink-0 opacity-60">‹</span>}
+        {clashes.has(entry.key) && !entry.done && <span aria-label="时间重叠" className="size-1.5 shrink-0 rounded-full bg-rose-500" />}
         {at && <span className="shrink-0 font-semibold tabular-nums">{pad(at.getHours())}:{pad(at.getMinutes())}</span>}
         <span className="min-w-0 flex-1 truncate">{entry.title}</span>
         {entry.mail && <Mail aria-label="来自邮件" className="size-2.5 shrink-0 opacity-50" />}
@@ -259,6 +380,9 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
               {entry.detail && <span className="text-muted-foreground">（{entry.detail}）</span>}
             </span>
             {entry.mail && <Mail aria-label="来自邮件" className="size-3 shrink-0 text-muted-foreground/70" />}
+            {clashes.has(entry.key) && !entry.done && (
+              <span title={`和「${clashes.get(entry.key)!.join("」「")}」时间重叠`} className="shrink-0 rounded-full bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-300">时间重叠</span>
+            )}
           </span>
           <span className="shrink-0 pl-2 text-xs tabular-nums text-muted-foreground">
             {entry.timed ? `${dayTitle(entryDays(entry).start)} ${entryWhen(entry)}` : entryDays(entry).start === entryDays(entry).end ? dayTitle(entryDays(entry).start) : entryWhen(entry)}
@@ -279,20 +403,128 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
     );
   }
 
+  const atToday = view === "month" ? month === monthOf(today) : week === mondayOf(today);
+  function step(by: number) {
+    if (view === "month") setMonth(plusMonths(month, by));
+    else setWeek(plusDays(week, by * 7));
+  }
+  function goToday() {
+    setMonth(monthOf(today));
+    setWeek(mondayOf(today));
+  }
+  function showWeekOf(day: string) {
+    setView("week");
+    setWeek(mondayOf(day));
+    setMonth(monthOf(day));
+    setFocusDay(day);
+  }
+  const menuEntry = menuFor && "entry" in menuFor ? menuFor.entry : null;
+  const menuDay = menuFor && "day" in menuFor ? menuFor.day : null;
+
   return (
     <div className="space-y-6">
       <Card>
-        <CardContent className="space-y-3 pt-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5">
-              <p className="min-w-[7.5rem] text-lg font-semibold tracking-tight tabular-nums">{year}年{monthNumber}月</p>
-              <Button size="icon-sm" variant="ghost" aria-label="上个月" onClick={() => setMonth(plusMonths(month, -1))}><ChevronLeft /></Button>
-              <Button size="icon-sm" variant="ghost" aria-label="下个月" onClick={() => setMonth(plusMonths(month, 1))}><ChevronRight /></Button>
-              {month !== monthOf(today) && <Button size="sm" variant="outline" onClick={() => setMonth(monthOf(today))}>回到本月</Button>}
+              <p className="min-w-[8.5rem] text-lg font-semibold tracking-tight tabular-nums">{view === "month" ? `${year}年${monthNumber}月` : weekTitle(week)}</p>
+              <Button size="icon-sm" variant="ghost" aria-label={view === "month" ? "上个月" : "上一周"} onClick={() => step(-1)}><ChevronLeft /></Button>
+              <Button size="icon-sm" variant="ghost" aria-label={view === "month" ? "下个月" : "下一周"} onClick={() => step(1)}><ChevronRight /></Button>
+              {!atToday && <Button size="sm" variant="outline" onClick={goToday}>{view === "month" ? "回到本月" : "回到本周"}</Button>}
             </div>
-            <p className="text-xs text-muted-foreground">拖动卡片到别的日子就能改期（可撤销）· 点卡片直接改时间 · 点空白处看这天或加日程</p>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => setFreeOpen(true)} title="避开已约好的安排，列出能约的时间，一键复制回复 HR">
+                <Clock4 />找空闲时间
+              </Button>
+              <div role="radiogroup" aria-label="日历视图" className="inline-flex rounded-lg bg-muted p-0.5 ring-1 ring-border/60">
+                {VIEWS.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={view === id}
+                    onClick={() => setView(id)}
+                    className={cn("h-7 rounded-md px-3 text-xs font-medium transition-colors", view === id ? "bg-card text-foreground shadow-xs ring-1 ring-border/60" : "text-muted-foreground hover:text-foreground")}
+                  >
+                    {id === "month" ? "月" : "周"}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="group" aria-label="按类型筛选" className="flex flex-wrap items-center gap-1.5">
+              {GROUPS.map((group) => {
+                const on = !hidden.has(group.id);
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      const next = new Set(hidden);
+                      if (on) next.add(group.id);
+                      else next.delete(group.id);
+                      setHidden(next);
+                    }}
+                    title={on ? `隐藏「${group.label}」` : `显示「${group.label}」`}
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors",
+                      on ? "border-border/70 bg-card text-foreground hover:border-foreground/25" : "border-dashed border-border/70 text-muted-foreground/70 line-through hover:text-foreground"
+                    )}
+                  >
+                    <span aria-hidden="true" className={cn("size-2 rounded-full", group.dot, !on && "opacity-40")} />
+                    {group.label}
+                    {counts[group.id] > 0 && <span className="tabular-nums text-muted-foreground">{counts[group.id]}</span>}
+                  </button>
+                );
+              })}
+              {hidden.size > 0 && (
+                <button type="button" onClick={() => setHidden(new Set())} className="h-7 rounded-full px-2 text-xs font-medium text-primary hover:underline">
+                  全部显示
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">{view === "month" ? "拖到别的日子改期 · 点卡片改时间 · 右键有快捷操作" : "拖动方块改时间（15 分钟一格）· 点空白处在那个时间加日程"}</p>
+          </div>
+
+          {clashList.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/25 bg-rose-500/[0.06] px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">
+                {clashList.length} 个安排时间撞了：「{clashList[0].entry.title}」和「{clashList[0].with[0]}」{clashList.length > 2 ? " 等" : ""}
+              </span>
+              {(view === "month" || week !== mondayOf(localKey(new Date(clashList[0].entry.startsAt)))) && (
+                <button type="button" onClick={() => showWeekOf(localKey(new Date(clashList[0].entry.startsAt)))} className="shrink-0 font-medium underline-offset-2 hover:underline">
+                  {view === "month" ? "在周视图里看" : "跳到那一周"}
+                </button>
+              )}
+            </div>
+          )}
+
+          <ContextMenu>
+          <ContextMenuTrigger render={<div onContextMenuCapture={contextTarget} />}>
+          {view === "week" ? (
+            <div onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(null); }}>
+              <CalendarWeek
+                monday={week}
+                today={today}
+                now={now}
+                entries={shown}
+                clashes={clashes}
+                focusDay={focusDay}
+                onOpen={open}
+                onMove={(entry, days, minutes) => void move(entry, days, minutes)}
+                onAdd={addAt}
+                onDay={setDay}
+                chip={chip}
+                dragOver={dragOver}
+                drop={drop}
+                target={target}
+              />
+            </div>
+          ) : (
           <div className="overflow-hidden rounded-xl border border-border/60" onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(null); }}>
             <div className="grid grid-cols-7 border-b border-border/60 bg-muted/40 text-center text-[11px] font-medium text-muted-foreground">
               {WEEK_HEAD.map((name, index) => <div key={name} className={cn("py-1.5", index >= 5 && "text-muted-foreground/70")}>周{name}</div>)}
@@ -315,12 +547,14 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
                   return (
                     <div
                       key={`bg-${key}`}
+                      data-day={key}
                       style={{ gridColumn: col + 1, gridRow: "1 / -1" }}
-                      onClick={() => (hasAny ? setDay(key) : key >= today ? setAdding(key) : undefined)}
+                      onClick={() => (hasAny ? setDay(key) : key >= today ? addAt(key) : undefined)}
                       className={cn(
                         "min-h-[7.25rem] cursor-pointer border-r border-border/40 transition-colors last:border-r-0 hover:bg-muted/40",
                         !inMonth ? "bg-muted/30" : key < today ? "bg-muted/15" : col >= 5 && "bg-muted/[0.08]",
-                        lit && "bg-primary/10 ring-2 ring-inset ring-primary/40"
+                        lit && "bg-primary/10 ring-2 ring-inset ring-primary/40",
+                        focusDay === key && "ring-2 ring-inset ring-primary/60"
                       )}
                     />
                   );
@@ -345,7 +579,7 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
                       {key >= today && (
                         <button
                           type="button"
-                          onClick={() => setAdding(key)}
+                          onClick={() => addAt(key)}
                           aria-label={`在 ${dayTitle(key)} 加日程`}
                           title="这天加日程"
                           className="pointer-events-auto rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
@@ -379,11 +613,51 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
               </div>
             ))}
           </div>
+          )}
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            {menuEntry ? (
+              <>
+                <div className="max-w-64 truncate px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">{menuEntry.title}</div>
+                <DropdownMenuItem onClick={() => open(menuEntry)}><Pencil />改时间 / 详情…</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled={menuEntry.done} onClick={() => void move(menuEntry, 1)}>推迟 1 天</DropdownMenuItem>
+                <DropdownMenuItem disabled={menuEntry.done} onClick={() => void move(menuEntry, -1)}>提前 1 天</DropdownMenuItem>
+                <DropdownMenuItem disabled={menuEntry.done} onClick={() => void move(menuEntry, 7)}>推迟 1 周</DropdownMenuItem>
+                {menuEntry.timed && (
+                  <>
+                    <DropdownMenuItem disabled={menuEntry.done} onClick={() => void move(menuEntry, 0, 60)}>晚 1 小时</DropdownMenuItem>
+                    <DropdownMenuItem disabled={menuEntry.done} onClick={() => void move(menuEntry, 0, -60)}>早 1 小时</DropdownMenuItem>
+                  </>
+                )}
+                {(canComplete(menuEntry) || menuEntry.href) && <DropdownMenuSeparator />}
+                {canComplete(menuEntry) && (
+                  <DropdownMenuItem onClick={() => void toggleDone(menuEntry)}>
+                    {menuEntry.done ? <Undo2 /> : <CheckCircle2 />}
+                    {menuEntry.done ? "恢复为未完成" : "标为已完成"}
+                  </DropdownMenuItem>
+                )}
+                {menuEntry.href && (
+                  <DropdownMenuItem onClick={() => router.push(menuEntry.href!)}><ExternalLink />打开所在页面</DropdownMenuItem>
+                )}
+              </>
+            ) : menuDay ? (
+              <>
+                <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">{dayTitle(menuDay)}</div>
+                <DropdownMenuItem onClick={() => addAt(menuDay)}><CalendarPlus />这天加日程</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setDay(menuDay)}><CalendarDays />看这天的安排</DropdownMenuItem>
+                {view === "month" && <DropdownMenuItem onClick={() => showWeekOf(menuDay)}><Clock4 />在周视图里看</DropdownMenuItem>}
+              </>
+            ) : (
+              <div className="px-2 py-1.5 text-xs text-muted-foreground">在一项安排或某一天上右键</div>
+            )}
+          </ContextMenuContent>
+          </ContextMenu>
         </CardContent>
       </Card>
 
       <Card>
-        <CardContent className="space-y-3 pt-6">
+        <CardContent className="space-y-3">
           <div>
             <p className="text-base font-semibold tracking-tight">近期事项</p>
             <p className="mt-0.5 text-xs text-muted-foreground">今天起 {openItems.length} 项{doneItems.length ? ` · 已完成 ${doneItems.length}` : ""} · 点一项就能改时间</p>
@@ -424,7 +698,7 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
             {dayEntries.length > 0 && <ul className="max-h-[55vh] space-y-1.5 overflow-y-auto">{dayEntries.map(row)}</ul>}
             <DialogFooter>
               <Button variant="outline" onClick={() => setDay(null)}>关闭</Button>
-              <Button onClick={() => { setAdding(day); setDay(null); }}><Plus />这天加日程</Button>
+              <Button onClick={() => { addAt(day); setDay(null); }}><Plus />这天加日程</Button>
             </DialogFooter>
           </DialogContent>
         )}
@@ -432,7 +706,17 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
 
       <EditScheduleDialog item={editing} applications={scheduleApps} onClose={() => setEditing(null)} />
       <QuickDateDialog entry={quick} onClose={() => setQuick(null)} />
-      {adding && <AddScheduleDialog key={adding} applications={scheduleApps} defaultDate={adding} open onOpenChange={(next) => { if (!next) setAdding(null); }} />}
+      {adding && <AddScheduleDialog key={`${adding}-${addingTime ?? ""}`} applications={scheduleApps} defaultDate={adding} defaultTime={addingTime} open onOpenChange={(next) => { if (!next) { setAdding(null); setAddingTime(undefined); } }} />}
+      <FreeTimeDialog
+        open={freeOpen}
+        onOpenChange={setFreeOpen}
+        entries={all}
+        now={now}
+        onAdd={(day, time) => {
+          setFreeOpen(false);
+          addAt(day, time);
+        }}
+      />
     </div>
   );
 }

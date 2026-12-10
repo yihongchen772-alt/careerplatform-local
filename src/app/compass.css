@@ -1,0 +1,423 @@
+/* ==========================================================================
+   罗盘 3.0 — v3.0 起的默认外观（data-style="compass" + data-palette="compass"）
+
+   深海蓝侧栏取自 Logo 的底色；内容区是清爽的浅灰底、白卡片、1px 细线和
+   很轻的阴影。旧的风格 / 配色仍在「设置 → 外观」里可选。
+
+   这份文件在 globals.css 的最前面引入。默认值只挂在 :root:not([data-…])
+   上，所以选了别的配色 / 风格时不会漏进来；风格变量用 html[…] 提高一级
+   权重，好压过写在后面的配色块里的同名变量（比如 --radius）。
+   ========================================================================== */
+
+/* ---------- 配色：罗盘深海蓝 ---------- */
+:root:not([data-palette]),
+[data-palette="compass"] {
+  --background: #f3f5f9;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+  --primary: #2f5bea;
+  --primary-foreground: #ffffff;
+  --secondary: #edf0f5;
+  --secondary-foreground: #1e293b;
+  --muted: #eef1f6;
+  --muted-foreground: #5b6578;
+  --accent: #e8eefd;
+  --accent-foreground: #1f46c8;
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: #e1e6ee;
+  --input: #d8dee8;
+  --ring: #2f5bea;
+  --gradient-accent: linear-gradient(135deg, #2f5bea 0%, #3f74f6 55%, #5aa2ff 100%);
+  --glow-1: #2f5bea;
+  --glow-2: #38bdf8;
+  --chart-1: #2f5bea;
+  --chart-2: #0ea5e9;
+  --chart-3: #f59e0b;
+  --chart-4: #10b981;
+  --chart-5: #8b5cf6;
+  /* Light on purpose: the older styles paint their sidebar with these. 罗盘 3.0
+     paints its own deep blue from --ink below. */
+  --sidebar: #eef1f7;
+  --sidebar-foreground: #0f172a;
+  --sidebar-primary: #2f5bea;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e3e9f6;
+  --sidebar-accent-foreground: #1f46c8;
+  --sidebar-border: #e1e6ee;
+  --sidebar-ring: #2f5bea;
+}
+.dark[data-palette="compass"] {
+  --background: #0b0f17;
+  --foreground: #e6e9f0;
+  --card: #121823;
+  --card-foreground: #e6e9f0;
+  --popover: #161d2a;
+  --popover-foreground: #e6e9f0;
+  --primary: #5d8bff;
+  --primary-foreground: #08101f;
+  --secondary: #1a2130;
+  --secondary-foreground: #e6e9f0;
+  --muted: #182030;
+  --muted-foreground: #8e98ab;
+  --accent: #1b2742;
+  --accent-foreground: #bccdff;
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: rgba(148, 163, 184, 0.14);
+  --input: rgba(148, 163, 184, 0.2);
+  --ring: #5d8bff;
+  --gradient-accent: linear-gradient(135deg, #3f6df0 0%, #5d8bff 55%, #7cb6ff 100%);
+  --glow-1: #3f6df0;
+  --glow-2: #0ea5e9;
+  --chart-1: #5d8bff;
+  --chart-2: #38bdf8;
+  --chart-3: #fbbf24;
+  --chart-4: #34d399;
+  --chart-5: #a78bfa;
+  --sidebar: #080c13;
+  --sidebar-foreground: #e6e9f0;
+  --sidebar-primary: #5d8bff;
+  --sidebar-primary-foreground: #08101f;
+  --sidebar-accent: rgba(93, 139, 255, 0.14);
+  --sidebar-accent-foreground: #e6e9f0;
+  --sidebar-border: rgba(148, 163, 184, 0.12);
+  --sidebar-ring: #5d8bff;
+}
+
+/* ---------- 风格：罗盘 3.0 ---------- */
+:root:not([data-style]),
+html[data-style="compass"] {
+  --radius: 0.625rem;
+  /* 侧栏的深海蓝：跟着当前配色的主色带一点色相，Logo 配色下就是 Logo 的底色。 */
+  --ink: color-mix(in oklch, var(--primary) 14%, #0b1224);
+  --surface-card: var(--card);
+  --card-edge: color-mix(in oklch, var(--foreground) 9%, transparent);
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --card-shadow-hover: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --card-blur: 0px;
+  --btn-primary-bg: var(--primary);
+  --btn-primary-shadow: 0 1px 2px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --btn-radius: 0.5rem;
+  --sidebar-surface: var(--ink);
+  --sidebar-edge: rgba(255, 255, 255, 0.06);
+  --glow-opacity: 0;
+  --page-heading: 1.6rem;
+  /* A selected item in the page's own menus (设置's left list and the like);
+     the sidebar sets its own below. */
+  --nav-active-bg: color-mix(in oklch, var(--primary) 10%, transparent);
+  --nav-active-shadow: none;
+  --nav-active-fg: color-mix(in oklch, var(--primary) 78%, var(--foreground));
+  --nav-active-icon: var(--primary);
+  /* 内容区里的浅色块、分隔线 */
+  --cx-tile: color-mix(in oklch, var(--foreground) 3%, var(--card));
+  --cx-tile-strong: color-mix(in oklch, var(--foreground) 5.5%, var(--card));
+  --cx-line: color-mix(in oklch, var(--foreground) 8%, transparent);
+  --cx-shadow-pop: 0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent), 0 16px 40px -12px rgba(15, 23, 42, 0.22);
+}
+html.dark[data-style="compass"] {
+  --ink: color-mix(in oklch, var(--primary) 6%, #070a11);
+  --card-edge: rgba(148, 163, 184, 0.13);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --card-shadow-hover: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --btn-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --sidebar-edge: rgba(148, 163, 184, 0.1);
+  --cx-tile: rgba(255, 255, 255, 0.03);
+  --cx-tile-strong: rgba(255, 255, 255, 0.055);
+  --cx-line: rgba(148, 163, 184, 0.12);
+  --cx-shadow-pop: 0 0 0 1px rgba(148, 163, 184, 0.16), 0 20px 48px -12px rgba(0, 0, 0, 0.7);
+}
+
+/* ---------- 深海蓝侧栏 ----------
+   浅色模式下，侧栏（和手机上的抽屉）里重新定义一遍前景 / 边框等变量，
+   里面的组件不用改就是深底浅字；dark: 变体也在这里生效（见 globals.css
+   的 @custom-variant）。深色模式本来就是深底，只换底色。 */
+html[data-style="compass"] .cx-ink {
+  background-color: var(--ink);
+  color: var(--foreground);
+  --nav-active-bg: rgba(255, 255, 255, 0.09);
+  --nav-active-fg: #ffffff;
+  --nav-active-icon: #ffffff;
+}
+html[data-style="compass"]:not(.dark) .cx-ink {
+  color-scheme: dark;
+  --foreground: #e8ecf4;
+  --card-foreground: #e8ecf4;
+  --muted-foreground: #95a0b8;
+  --card: color-mix(in oklch, white 7%, var(--ink));
+  --muted: rgba(255, 255, 255, 0.07);
+  --secondary: rgba(255, 255, 255, 0.08);
+  --secondary-foreground: #e8ecf4;
+  --accent: rgba(255, 255, 255, 0.09);
+  --accent-foreground: #ffffff;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: rgba(255, 255, 255, 0.14);
+  --primary: color-mix(in oklch, var(--sidebar-primary) 52%, white);
+  --primary-foreground: #0b1224;
+  --ring: color-mix(in oklch, var(--sidebar-primary) 52%, white);
+  --btn-primary-bg: var(--primary);
+  --btn-primary-shadow: none;
+}
+html[data-style="compass"] .app-sidebar {
+  border-right-color: var(--sidebar-edge);
+  backdrop-filter: none;
+}
+html[data-style="compass"] .cx-ink .nav-item-chip {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: inherit;
+}
+html[data-style="compass"] .cx-ink nav a:not(.nav-active) {
+  color: color-mix(in oklch, var(--foreground) 74%, transparent);
+}
+html[data-style="compass"] .cx-ink nav a:not(.nav-active):hover {
+  color: var(--foreground);
+  background: rgba(255, 255, 255, 0.05);
+}
+html[data-style="compass"] .cx-ink .nav-active {
+  background: var(--nav-active-bg);
+  color: var(--nav-active-fg);
+  box-shadow: none;
+}
+html[data-style="compass"] .cx-ink .nav-active .nav-item-chip {
+  color: var(--primary);
+}
+/* 选中项左边一道亮条（画在项里面：菜单会滚动，画在外面会被裁掉）。 */
+html[data-style="compass"] .cx-ink .nav-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 1rem;
+  width: 3px;
+  transform: translateY(-50%);
+  border-radius: 0 3px 3px 0;
+  background: var(--primary);
+}
+html[data-style="compass"] .cx-ink .nav-active-dot {
+  display: none;
+}
+
+/* ---------- 页面开头 ---------- */
+html[data-style="compass"] .page-hero,
+html[data-style="compass"] .hero-card {
+  overflow: visible;
+  padding: 0.15rem 0 0;
+  background: none;
+  box-shadow: none;
+  border: 0;
+}
+html[data-style="compass"] .page-hero-decor,
+html[data-style="compass"] .hero-card .hero-decor {
+  display: none;
+}
+html[data-style="compass"] .page-hero h1 {
+  font-size: var(--page-heading);
+  font-weight: 650;
+  letter-spacing: -0.022em;
+}
+html[data-style="compass"] .page-hero-chip {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.75rem;
+  background: var(--card);
+  color: var(--primary);
+  box-shadow: 0 0 0 1px var(--card-edge), 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+html[data-style="compass"] .hero-card .hero-pill {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--card-edge);
+}
+html[data-style="compass"] .hero-card .hero-pill:hover {
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 40%, transparent);
+}
+
+/* ---------- 输入框：白底细边，聚焦时一圈主色光晕 ---------- */
+html[data-style="compass"] :is([data-slot="input"], [data-slot="textarea"], [data-slot="native-select"], [data-slot="select-trigger"], [data-slot="input-group"]) {
+  background-color: var(--card);
+  border-color: var(--input);
+  box-shadow: 0 1px 1px rgba(15, 23, 42, 0.03);
+}
+html.dark[data-style="compass"] :is([data-slot="input"], [data-slot="textarea"], [data-slot="native-select"], [data-slot="select-trigger"], [data-slot="input-group"]) {
+  background-color: rgba(255, 255, 255, 0.03);
+  box-shadow: none;
+}
+html[data-style="compass"] :is([data-slot="input"], [data-slot="textarea"], [data-slot="native-select"], [data-slot="select-trigger"]):focus-visible {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 18%, transparent);
+}
+
+/* ---------- 表格 ---------- */
+html[data-style="compass"] [data-slot="table-header"] [data-slot="table-row"] {
+  background: var(--cx-tile);
+  border-bottom-color: var(--cx-line);
+}
+html[data-style="compass"] [data-slot="table-header"] [data-slot="table-head"] {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+html[data-style="compass"] [data-slot="table-header"] [data-slot="table-head"].sticky {
+  background: linear-gradient(var(--cx-tile), var(--cx-tile)), var(--card);
+}
+html[data-style="compass"] [data-slot="table-body"] [data-slot="table-row"] {
+  border-bottom-color: var(--cx-line);
+}
+html[data-style="compass"] [data-slot="table-body"] [data-slot="table-row"]:hover {
+  background: var(--cx-tile);
+}
+
+/* ---------- 分段切换 ---------- */
+html[data-style="compass"] [data-slot="tabs-list"]:not([data-variant="line"]) {
+  background: var(--cx-tile-strong);
+  border-radius: 0.6rem;
+  box-shadow: inset 0 0 0 1px var(--cx-line);
+}
+html[data-style="compass"] [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"] {
+  border-radius: 0.45rem;
+}
+html[data-style="compass"] [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"]:is([data-active], [aria-selected="true"]) {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--cx-line);
+}
+
+/* ---------- 弹窗、菜单、提示 ---------- */
+html[data-style="compass"] :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+  border-radius: 1rem;
+  border: none;
+  box-shadow: var(--cx-shadow-pop), 0 32px 80px -24px rgba(15, 23, 42, 0.3);
+}
+html[data-style="compass"] :is([data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"]) {
+  background-color: rgba(8, 12, 24, 0.42);
+  backdrop-filter: blur(2px);
+}
+html[data-style="compass"] :is([data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="popover-content"]) {
+  border-radius: 0.75rem;
+  box-shadow: var(--cx-shadow-pop);
+}
+html[data-style="compass"] :is([data-slot="dropdown-menu-item"], [data-slot="select-item"]) {
+  border-radius: 0.45rem;
+}
+html[data-style="compass"] [data-sonner-toast] {
+  border-radius: 0.75rem !important;
+  box-shadow: var(--cx-shadow-pop) !important;
+}
+html[data-style="compass"] .assistant-panel {
+  border-radius: 1rem;
+  box-shadow: var(--cx-shadow-pop), 0 32px 80px -24px rgba(15, 23, 42, 0.3);
+}
+
+/* ---------- 看板、网申浏览器 ---------- */
+html[data-style="compass"] .kanban-lane {
+  border-radius: 0.875rem;
+  background-color: var(--cx-tile);
+  border-color: var(--cx-line);
+}
+html[data-style="compass"] .kanban-card {
+  border-radius: 0.65rem;
+  background-color: var(--card);
+  border-color: var(--cx-line);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+html[data-style="compass"] .browser-chrome {
+  border-radius: 0.875rem;
+  border-color: var(--card-edge);
+}
+
+/* ---------- 字与细节 ---------- */
+html[data-style="compass"] main h1 {
+  font-weight: 650;
+}
+html[data-style="compass"] [data-slot="card-title"] {
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+html[data-style="compass"] ::selection {
+  background: color-mix(in oklch, var(--primary) 22%, transparent);
+}
+html[data-style="compass"] main [class~="border-dashed"] {
+  border-color: color-mix(in oklch, var(--foreground) 16%, transparent);
+}
+
+/* ---------- 3.0 新组件共用的小件（cx-*） ---------- */
+/* 一组数字：同一张卡里用竖线隔开。 */
+.cx-metric + .cx-metric {
+  border-left: 1px solid var(--cx-line, var(--border));
+}
+/* 阶段分布条 */
+.cx-stagebar {
+  display: flex;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--cx-tile-strong, var(--muted));
+}
+.cx-stagebar > span {
+  height: 100%;
+  transition: width 0.5s var(--ease-apple);
+}
+.cx-stagebar > span + span {
+  box-shadow: inset 2px 0 0 var(--card);
+}
+/* 区块小标题 */
+.cx-section-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+/* The section name above a page's title is part of 罗盘 3.0's page opening only. */
+html:not([data-style="compass"]) .page-eyebrow {
+  display: none;
+}
+
+/* 侧栏的「新建」：浅色模式里用饱和的品牌蓝，在深海蓝上最醒目。 */
+html[data-style="compass"]:not(.dark) .cx-ink .cx-create {
+  background: var(--sidebar-primary);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+/* A short window: the menu comes first. The 今天 card shrinks to its one
+   line (with how many things), then gives way. The older styles' menu items
+   are taller, so theirs gives way sooner. */
+.cx-today-count {
+  display: none;
+}
+@media (max-height: 880px) {
+  .cx-today-list {
+    display: none;
+  }
+  .cx-today-count {
+    display: inline-block;
+  }
+}
+@media (max-height: 790px) {
+  .cx-today {
+    display: none;
+  }
+}
+@media (max-height: 960px) {
+  html:not([data-style="compass"]) .cx-today-list {
+    display: none;
+  }
+  html:not([data-style="compass"]) .cx-today-count {
+    display: inline-block;
+  }
+}
+@media (max-height: 900px) {
+  html:not([data-style="compass"]) .cx-today {
+    display: none;
+  }
+}
+
+/* Older pages give a card's first block its own top padding (pt-4 … pt-6) on
+   top of the card's: a blank band above the content. The card's padding is
+   enough. (Cards that drop their own padding keep the block's. Whole class
+   names only: the card's own 「has-[>img:first-child]:pt-0」 is not one.) */
+html[data-style="compass"] [data-slot="card"]:not([class~="py-0"]):not([class~="p-0"]):not([class~="pt-0"]) > [data-slot="card-content"]:first-child {
+  padding-top: 0;
+}

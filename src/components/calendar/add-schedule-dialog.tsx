@@ -7,6 +7,7 @@ import { CalendarPlus, ClipboardPaste, Loader2 } from "lucide-react";
 import type { ApplicationStage } from "@prisma/client";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useOpenFromQuery, type NewThing } from "@/lib/use-open-from-query";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { EMPTY_SCHEDULE, ScheduleFields, scheduleFromDraft, type ScheduleDraft } from "@/components/schedule/schedule-fields";
@@ -26,16 +27,30 @@ export type ScheduleApplication = { id: string; companyName: string; aliases: st
  * calendar: pick the 投递 it belongs to (its time then shows on that 投递
  * too), or leave it unlinked for something of your own.
  */
+/** A start picked on the time grid, and an end an hour after it (same day). */
+function timesFrom(time: string | undefined): { time: string; endTime: string } {
+  if (!time || !/^\d{2}:\d{2}$/.test(time)) return { time: "", endTime: "" };
+  const [h, m] = time.split(":").map(Number);
+  const end = Math.min(h * 60 + m + 60, 23 * 60 + 59);
+  return { time, endTime: `${String(Math.floor(end / 60)).padStart(2, "0")}:${String(end % 60).padStart(2, "0")}` };
+}
+
 export function AddScheduleDialog({
   applications,
   defaultDate,
+  defaultTime,
   trigger,
   open: openProp,
   onOpenChange,
+  openOnQuery,
 }: {
   applications: ScheduleApplication[];
   defaultDate?: string;
+  /** HH:MM picked on the week view's time grid; the end is an hour later. */
+  defaultTime?: string;
   trigger?: ReactElement;
+  /** Opens on arrival with ?new=schedule (the sidebar's 新建 menu). */
+  openOnQuery?: NewThing;
   /** Opened from elsewhere (a day of 日历表): no trigger of its own. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -48,11 +63,12 @@ export function AddScheduleDialog({
     if (!controlled) setOwnOpen(next);
     onOpenChange?.(next);
   };
+  useOpenFromQuery(openOnQuery, () => setOpen(true));
   const [query, setQuery] = useState("");
   const [applicationId, setApplicationId] = useState<string | null>(null);
   const [round, setRound] = useState<ApplicationStage>("INTERVIEW_1");
   const [title, setTitle] = useState("");
-  const [draft, setDraft] = useState<ScheduleDraft>({ ...EMPTY_SCHEDULE, date: defaultDate ?? "" });
+  const [draft, setDraft] = useState<ScheduleDraft>({ ...EMPTY_SCHEDULE, date: defaultDate ?? "", ...timesFrom(defaultTime) });
   const [saving, setSaving] = useState(false);
   // 「粘贴通知自动填」: an SMS / WeChat / mail notice read into the form.
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -77,7 +93,7 @@ export function AddScheduleDialog({
     setQuery("");
     setApplicationId(null);
     setTitle("");
-    setDraft({ ...EMPTY_SCHEDULE, date: defaultDate ?? "" });
+    setDraft({ ...EMPTY_SCHEDULE, date: defaultDate ?? "", ...timesFrom(defaultTime) });
     setPasteOpen(false);
     setPasted("");
     setReadNote(null);

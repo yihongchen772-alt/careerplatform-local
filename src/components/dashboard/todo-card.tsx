@@ -61,14 +61,14 @@ export function TodoCard({ todos }: { todos: Todo[] }) {
   return (
     <Card className="surface-card rounded-xl">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="flex items-center gap-2.5"><span className="section-chip flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary"><BellRing className="size-4" /></span>待办</CardTitle>
+        <CardTitle className="flex items-center gap-2.5"><span className="section-chip flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary"><BellRing className="size-4" /></span>投递提醒</CardTitle>
         <SendDigestButton />
       </CardHeader>
       <CardContent className="space-y-2">
         {!dated.length && !stale.length && (
           <div className="rounded-xl border border-border/50 bg-background/30 px-4 py-5">
-            <p className="text-sm font-medium">暂无待处理事项</p>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">有新的截止时间或阶段更新时，会自动出现在这里。</p>
+            <p className="text-sm font-medium">投递上暂时没有要跟进的事</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">截止快到了、很久没回音的投递，会自动出现在这里。自己的事记在「我的待办」。</p>
           </div>
         )}
         {dated.map((todo) => <TodoRow key={todo.id} todo={todo} />)}

@@ -191,3 +191,145 @@ export function entryWhen(entry: CalendarEntry): string {
   const short = (key: string) => `${Number(key.slice(5, 7))}月${Number(key.slice(8, 10))}日`;
   return `${short(start)}–${short(end)}`;
 }
+
+// ---- 周视图、撞车、空闲时间 ----
+
+/** The Monday of a day's week. */
+export function mondayOf(key: string): string {
+  return plusDays(key, -weekdayIndex(key));
+}
+
+/** Minutes since this machine's midnight, for an instant. */
+export function minutesOfDay(iso: string): number {
+  const date = new Date(iso);
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+/** A booking without an end time is taken as an hour long (an interview is booked by its start). */
+export const ASSUMED_LENGTH_MINUTES = 60;
+
+function endMs(entry: Pick<CalendarEntry, "startsAt" | "endsAt">): number {
+  const start = Date.parse(entry.startsAt);
+  const end = entry.endsAt ? Date.parse(entry.endsAt) : NaN;
+  return Number.isFinite(end) && end > start ? end : start + ASSUMED_LENGTH_MINUTES * 60_000;
+}
+
+/**
+ * 撞车: unfinished timed entries whose times overlap. Each key maps to the
+ * titles it clashes with. Touching end-to-start is not a clash.
+ */
+export function findClashes(entries: CalendarEntry[]): Map<string, string[]> {
+  const timed = entries.filter((entry) => entry.timed && !entry.done).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+  const clashes = new Map<string, string[]>();
+  const add = (key: string, title: string) => clashes.set(key, [...(clashes.get(key) ?? []), title]);
+  for (let i = 0; i < timed.length; i++) {
+    const end = endMs(timed[i]);
+    for (let j = i + 1; j < timed.length && Date.parse(timed[j].startsAt) < end; j++) {
+      add(timed[i].key, timed[j].title);
+      add(timed[j].key, timed[i].title);
+    }
+  }
+  return clashes;
+}
+
+export type DayBlock = { entry: CalendarEntry; start: number; end: number; col: number; cols: number };
+
+/**
+ * One day's timed entries for the week view: minutes from midnight, and side
+ * by side (col of cols) where they overlap.
+ */
+export function layoutDay(entries: CalendarEntry[]): DayBlock[] {
+  const blocks = entries
+    .filter((entry) => entry.timed)
+    .map((entry) => {
+      const start = minutesOfDay(entry.startsAt);
+      const length = Math.round((endMs(entry) - Date.parse(entry.startsAt)) / 60_000);
+      return { entry, start, end: Math.min(24 * 60, start + Math.max(length, 15)), col: 0, cols: 1 };
+    })
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  let cluster: DayBlock[] = [];
+  let clusterEnd = -1;
+  const close = () => {
+    const cols = Math.max(1, ...cluster.map((block) => block.col + 1));
+    for (const block of cluster) block.cols = cols;
+    cluster = [];
+  };
+  for (const block of blocks) {
+    if (block.start >= clusterEnd && cluster.length) close();
+    const taken = new Set(cluster.filter((other) => other.end > block.start).map((other) => other.col));
+    let col = 0;
+    while (taken.has(col)) col++;
+    block.col = col;
+    cluster.push(block);
+    clusterEnd = Math.max(clusterEnd, block.end);
+  }
+  if (cluster.length) close();
+  return blocks;
+}
+
+export type FreeSlot = { day: string; start: number; end: number };
+export type FreeSlotOptions = {
+  from: string;
+  days: number;
+  /** Minutes from midnight. */
+  dayStart: number;
+  dayEnd: number;
+  minLength: number;
+  skipWeekends: boolean;
+  /** Breathing room kept before and after each booking. */
+  gap: number;
+  nowMs: number;
+};
+
+/**
+ * 找空闲时间: the stretches of at least `minLength` minutes inside the daily
+ * window with nothing timed booked (unfinished, with `gap` around each), from
+ * `from` for `days` days. Starts round up and ends round down to a quarter hour.
+ */
+export function freeSlots(entries: CalendarEntry[], options: FreeSlotOptions): FreeSlot[] {
+  const slots: FreeSlot[] = [];
+  const timed = entries.filter((entry) => entry.timed && !entry.done);
+  const nowKey = localKey(new Date(options.nowMs));
+  const nowMinutes = minutesOfDay(new Date(options.nowMs).toISOString());
+  for (let offset = 0; offset < options.days; offset++) {
+    const day = plusDays(options.from, offset);
+    if (day < nowKey) continue;
+    if (options.skipWeekends && weekdayIndex(day) >= 5) continue;
+    const busy: [number, number][] = timed
+      .filter((entry) => localKey(new Date(entry.startsAt)) === day)
+      .map((entry) => {
+        const start = minutesOfDay(entry.startsAt);
+        const length = Math.round((endMs(entry) - Date.parse(entry.startsAt)) / 60_000);
+        return [start - options.gap, start + length + options.gap] as [number, number];
+      });
+    if (day === nowKey) busy.push([0, nowMinutes]);
+    busy.sort((a, b) => a[0] - b[0]);
+    let cursor = options.dayStart;
+    const push = (start: number, end: number) => {
+      const from = Math.ceil(start / 15) * 15;
+      const to = Math.floor(end / 15) * 15;
+      if (to - from >= options.minLength) slots.push({ day, start: from, end: to });
+    };
+    for (const [start, end] of busy) {
+      if (end <= cursor) continue;
+      if (start >= options.dayEnd) break;
+      if (start > cursor) push(cursor, Math.min(start, options.dayEnd));
+      cursor = Math.max(cursor, end);
+    }
+    if (cursor < options.dayEnd) push(cursor, options.dayEnd);
+  }
+  return slots;
+}
+
+export function clockText(minutes: number): string {
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+/** The reply to paste back to HR: one line per free stretch. */
+export function freeSlotsText(slots: FreeSlot[]): string {
+  const lines = slots.map((slot) => {
+    const [, m, d] = slot.day.split("-").map(Number);
+    return `${m}月${d}日（${["周一", "周二", "周三", "周四", "周五", "周六", "周日"][weekdayIndex(slot.day)]}）${clockText(slot.start)}–${clockText(slot.end)}`;
+  });
+  return `您好，感谢安排！以下时间我都可以：\n${lines.join("\n")}\n如需调整请随时告诉我，谢谢！`;
+}

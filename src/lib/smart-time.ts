@@ -342,6 +342,28 @@ function findDay(text: string, today: string, base: string): DayHit | null {
       push(key, match.index, match[0].length);
     }
   }
+  // 下周末 / 这周末 / 周末: that week's Saturday (「周末」 alone: the coming one, today if it is the weekend).
+  {
+    const match = /(下下|下|这|本)?\s*(?:个)?\s*(?:周|星期|礼拜)末/.exec(text);
+    if (match) {
+      const todayWeekday = weekdayOf(today);
+      const monday = addDaysToKey(today, -((todayWeekday + 6) % 7));
+      const weeks = match[1] === "下下" ? 2 : match[1] === "下" ? 1 : 0;
+      const saturday = addDaysToKey(monday, weeks * 7 + 5);
+      push(!match[1] && todayWeekday === 0 ? today : saturday, match.index, match[0].length);
+    }
+  }
+  // 下周 / 下下周 / next week, no weekday: the same weekday as the item (or today) in that week.
+  {
+    const match = /(下下|下)\s*(?:个)?\s*(?:周|星期|礼拜)(?!\s*[一二三四五六日天末1-7])|\bnext\s+week\b/.exec(text);
+    if (match) {
+      const todayWeekday = weekdayOf(today);
+      const monday = addDaysToKey(today, -((todayWeekday + 6) % 7));
+      const weeks = match[1] === "下下" ? 2 : 1;
+      const weekday = (weekdayOf(splitKey(base) ? base : today) + 6) % 7;
+      push(addDaysToKey(monday, weeks * 7 + weekday), match.index, match[0].length);
+    }
+  }
   // next friday / friday
   {
     const match = /\b(next\s+)?(sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?\b/i.exec(text);
@@ -367,6 +389,18 @@ function findDay(text: string, today: string, base: string): DayHit | null {
       push(keyOf(y, m, new Date(Date.UTC(y, m, 0)).getUTCDate()), end.index, end[0].length);
     }
   }
+  // 20-22号: a run of days with one 号 for both ends (not 「3-5日内」).
+  {
+    const match = new RegExp(`(?<![\\d月/.\\-])${NUM}\\s*(?:-|~|—|–|到|至)\\s*${NUM}\\s*[号日](?!\\s*(?:内|后|之后|以后|有效))`).exec(text);
+    const first = match ? smartNumber(match[1]) : null;
+    const last = match ? smartNumber(match[2]) : null;
+    const key = first ? nextDayOfMonth(first, today, base) : null;
+    if (match && key && last) {
+      const { y, m } = splitKey(key)!;
+      const [ey, em] = last > first! ? [y, m] : m === 12 ? [y + 1, 1] : [y, m + 1];
+      if (validDay(ey, em, last)) push(key, match.index, match[0].length, keyOf(ey, em, last));
+    }
+  }
   // 20号 / 20日 (not 「3日内」「3日后」) and 1号到3号
   {
     const re = new RegExp(`(?<![\\d月/.\\-])${NUM}\\s*[号日](?!\\s*(?:内|后|之后|以后|有效))`, "g");
@@ -387,7 +421,7 @@ function findDay(text: string, today: string, base: string): DayHit | null {
 // ---- shifts ----
 
 const SHIFT = new RegExp(
-  `(推迟|延后|推后|往后(?:挪|推|延|移)?|顺延|后移|延期|晚|\\+|提前|提早|往前(?:挪|提|移)?|前移|早|-)\\s*(?:${NUM}|(\\d+(?:\\.\\d+)?))?\\s*(个)?\\s*(半)?\\s*(分钟|分|minutes?|mins?|小时|钟头|hours?|hrs?|h|天|日|days?|d|周|星期|礼拜|weeks?|w)(?![a-z])`,
+  `(推迟|延后|推后|往后(?:挪|推|延|移)?|顺延|后移|延期|晚|\\+|提前|提早|往前(?:挪|提|移)?|前移|早|-)\\s*(?:${NUM}|(\\d+(?:\\.\\d+)?))?\\s*(个)?\\s*(半)?\\s*(?:个)?\\s*(分钟|分|minutes?|mins?|小时|钟头|hours?|hrs?|h|天|日|days?|d|周|星期|礼拜|weeks?|w)(?![a-z])`,
   "i"
 );
 
@@ -467,6 +501,19 @@ function fromMail(text: string, now: Date, localZone: string): SmartOutcome | nu
 
 // ---- the whole sentence ----
 
+/** 「下周同一时间」「周五这个时候」: keep the time (and 「一时」 there is no 1 o'clock). */
+const SAME_TIME = /(?:同一|同样的?|一样的?|原来的?)\s*(?:个)?\s*(?:时间|时段|时候|钟点)|这个(?:时候|时间|点)|same\s+time/g;
+/** Hours each part of the day covers, to tell whether the time being kept fits 「上午」. */
+const PERIOD_HOURS: [RegExp, string, number, number][] = [
+  [/凌晨/, "凌晨", 0, 6],
+  [/早上|早晨|今早|明早/, "早上", 5, 10],
+  [/上午/, "上午", 6, 12],
+  [/中午/, "中午", 11, 14],
+  [/下午/, "下午", 12, 18],
+  [/傍晚/, "傍晚", 17, 20],
+  [/晚上|今晚|明晚|夜里|夜间/, "晚上", 18, 24],
+];
+const PERIOD_EXAMPLE: Record<string, string> = { 凌晨: "5点", 早上: "8点", 上午: "10点", 中午: "12点", 下午: "3点", 傍晚: "6点", 晚上: "8点" };
 const CLEAR_TIME = /全天|不定时|没有具体时间|没具体时间|去掉时间|不用时间|只要日期|只有日期|all\s*day/i;
 const DEADLINE_WORD = /截止|为止|之前|以前|(?<![提往])前(?!天|面|往|一天)|\bdue\b|\bbefore\b|\bby\b|deadline/i;
 
@@ -477,8 +524,11 @@ const DEADLINE_WORD = /截止|为止|之前|以前|(?<![提往])前(?!天|面|�
  * pasted from a mail in another zone is converted into.
  */
 export function parseSmartTime(text: string, options: { now: Date; base?: Partial<SmartFields>; localZone?: string }): SmartOutcome | null {
-  const raw = text.normalize("NFKC").replace(/[​-‍﻿]/g, "").trim();
-  if (!raw) return null;
+  const typed = text.normalize("NFKC").replace(/[​-‍﻿]/g, "").trim();
+  if (!typed) return null;
+  // Blanked, not removed, so the words around keep their places.
+  const raw = typed.length < 28 ? typed.replace(SAME_TIME, (words) => " ".repeat(words.length)) : typed;
+  if (!raw.trim()) return null;
   const base: SmartFields = { date: "", time: "", endTime: "", endDate: "", ...options.base };
   const today = localKey(options.now);
   const localZone = options.localZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -500,7 +550,13 @@ export function parseSmartTime(text: string, options: { now: Date; base?: Partia
   const clock = findClock(rest, day?.periodHint);
   const clear = CLEAR_TIME.test(lower);
   const deadline = !!day && DEADLINE_WORD.test(lower.replace(/提前|往前/g, ""));
-  if (!day && !clock && !clear) return null;
+  if (!day && !clock && !clear) {
+    // 「上午」 alone: the same question as 「下周三上午」, when the time kept is not a morning one.
+    const part = PERIOD_HOURS.find(([re]) => re.test(rest));
+    const kept = minutesOf(base.time);
+    if (part && base.date && (kept === null || kept < part[2] * 60 || kept >= part[3] * 60)) return { ok: false, error: `${part[1]}几点？比如「${part[1]}${PERIOD_EXAMPLE[part[1]]}」` };
+    return null;
+  }
 
   // The day: as said; else the one being edited; else today (tomorrow, when the time has already gone by today).
   let date = day?.key ?? base.date;
@@ -522,6 +578,16 @@ export function parseSmartTime(text: string, options: { now: Date; base?: Partia
 
   let time = base.time;
   let endTime = base.endTime;
+  // 「下周三上午」: which hour of the morning is not said. Keep the time if it is a morning one; otherwise ask.
+  if (!clock) {
+    const fromDay = day?.periodHint !== undefined && PERIOD_HOURS.find(([re]) => re.test(lower.slice(day.index, day.index + day.length)));
+    const part = fromDay || PERIOD_HOURS.find(([re]) => re.test(rest));
+    const kept = minutesOf(base.time);
+    if (part && (kept === null || kept < part[2] * 60 || kept >= part[3] * 60)) {
+      const said = day ? raw.slice(day.index, day.index + day.length).trim() : "";
+      return { ok: false, error: `${part[1]}几点？比如「${said}${fromDay ? "" : part[1]}${PERIOD_EXAMPLE[part[1]]}」` };
+    }
+  }
   if (clock) {
     time = clockOf(clock.start);
     if (clock.end !== null) endTime = clockOf(clock.end);

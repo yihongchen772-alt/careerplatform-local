@@ -2,21 +2,25 @@
 
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   CalendarDays,
+  CalendarPlus,
   Check,
+  ChevronRight,
   Database,
   FileText,
   Globe,
   Laptop,
   LayoutDashboard,
   ListChecks,
+  ListTodo,
   Menu,
   MessageSquare,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Search,
   Send,
   Settings,
@@ -33,7 +37,8 @@ import { TOOL_LINKS } from "@/lib/nav-tools";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { newThingHref, type NewThing } from "@/lib/use-open-from-query";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { BrandMark } from "@/components/brand-mark";
 import { ProfileSwitcher } from "@/components/dashboard/profile-switcher";
@@ -42,22 +47,26 @@ import type { TrackFilter } from "@/lib/recruitment-track";
 
 type NavLink = { href: string; label: string; icon: LucideIcon; chipClass: string };
 
-type Today = { count: number; labels: string[] };
+type TodayItem = { key: string; when: string; who: string; relative: string; kind: string };
+type Today = { count: number; labels: string[]; items: TodayItem[]; dateLabel: string };
 
 /**
  * How many 面试 / 笔试 are today, for the badge beside 投递记录. Polled: the
  * sidebar stays mounted across pages, so it would otherwise never change.
  */
 function useTodaySchedule(): Today {
-  const [today, setToday] = useState<Today>({ count: 0, labels: [] });
+  const [today, setToday] = useState<Today>({ count: 0, labels: [], items: [], dateLabel: "" });
   useEffect(() => {
     let alive = true;
     async function load() {
       try {
         const res = await fetch("/api/upcoming?days=1", { cache: "no-store" });
         if (!res.ok) return;
-        const data = (await res.json()) as { today: number; items: { label: string; relative: string; source: string }[] };
-        if (alive) setToday({ count: data.today, labels: data.items.filter((item) => item.source !== "mail").slice(0, 4).map((item) => `${item.label}（${item.relative}）`) });
+        const data = (await res.json()) as { today: number; items: (TodayItem & { label: string; source: string })[] };
+        const booked = data.items.filter((item) => item.source !== "mail");
+        // Read on the client only: the server and the first render show no date.
+        const dateLabel = new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "short" });
+        if (alive) setToday({ count: data.today, labels: booked.slice(0, 4).map((item) => `${item.label}（${item.relative}）`), items: booked.slice(0, 2), dateLabel });
       } catch {
         // Offline or starting up: keep what is shown.
       }
@@ -134,7 +143,7 @@ function NavItem({
       aria-label={collapsed ? link.label : undefined}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group/nav relative flex h-9 items-center rounded-xl text-[13px] transition-all duration-200 ease-(--ease-apple)",
+        "group/nav relative flex h-[2.125rem] items-center rounded-xl text-[13px] transition-all duration-200 ease-(--ease-apple)",
         collapsed ? "justify-center px-0" : "gap-2.5 px-2.5",
         active
           ? "nav-active font-semibold"
@@ -160,7 +169,7 @@ function NavItem({
           {badge.text}
         </span>
       ) : !collapsed && active ? (
-        <span className="ml-auto size-1.5 rounded-full bg-primary opacity-75" />
+        <span className="nav-active-dot ml-auto size-1.5 rounded-full bg-primary opacity-75" />
       ) : null}
     </Link>
   );
@@ -216,24 +225,27 @@ function NavContent({
         </Suspense>
       </div>
 
-      <button
-        type="button"
-        onClick={onSearchClick}
-        title="搜索投递 / 岗位 (⌘K)"
-        aria-label={collapsed ? "搜索投递 / 岗位" : undefined}
-        className={cn(
-          "mt-2.5 flex h-9 w-full items-center rounded-xl border border-foreground/[0.06] bg-foreground/[0.035] text-[13px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] transition-all duration-200 hover:border-primary/25 hover:bg-foreground/[0.06] hover:text-foreground dark:shadow-none",
-          collapsed ? "justify-center px-0" : "gap-2 px-3"
-        )}
-      >
-        <Search className="size-3.5 shrink-0 text-primary/80" />
-        {!collapsed && (
-          <>
-            <span>全局指挥台 / 闪记</span>
-            <kbd className="ml-auto hidden rounded-md border border-foreground/10 bg-card/80 px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground/80 shadow-2xs md:inline">⌘K</kbd>
-          </>
-        )}
-      </button>
+      <div className={cn("mt-2.5 flex gap-1.5", collapsed && "flex-col")}>
+        <button
+          type="button"
+          onClick={onSearchClick}
+          title="搜索投递 / 岗位 / 页面，或输入 > 闪记 (⌘K)"
+          aria-label={collapsed ? "搜索投递 / 岗位" : undefined}
+          className={cn(
+            "flex h-9 min-w-0 items-center rounded-xl border border-foreground/[0.07] bg-foreground/[0.035] text-[13px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] transition-all duration-200 hover:border-primary/30 hover:bg-foreground/[0.06] hover:text-foreground dark:shadow-none",
+            collapsed ? "w-full justify-center px-0" : "flex-1 gap-2 px-3"
+          )}
+        >
+          <Search className="size-3.5 shrink-0 text-primary/80" />
+          {!collapsed && (
+            <>
+              <span className="truncate">搜索或闪记</span>
+              <kbd className="ml-auto hidden rounded-md border border-foreground/10 bg-card/80 px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground/80 shadow-2xs md:inline">⌘K</kbd>
+            </>
+          )}
+        </button>
+        <QuickCreateMenu collapsed={collapsed} onNavigate={onNavigate} />
+      </div>
 
       <nav aria-label="主导航" className="mt-4 min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-0.5">
         {groups.map((group) => (
@@ -265,6 +277,8 @@ function NavContent({
         </div>
       </nav>
 
+      {!collapsed && <TodayCard today={today} onNavigate={onNavigate} />}
+
       <div className="mt-2 space-y-1.5 border-t border-(--sidebar-edge) pt-2.5">
         <div className={cn("flex items-center", collapsed ? "flex-col gap-1" : "gap-1")}>
           <div className={collapsed ? "w-full" : "min-w-0 flex-1"}>
@@ -273,16 +287,94 @@ function NavContent({
           <QuickThemeSwitcher />
           <ThemeToggle />
         </div>
-        {userLabel && !collapsed && (
-          <div className="flex items-center gap-2 rounded-xl bg-foreground/[0.03] px-2.5 py-1.5">
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary/15 text-[10px] font-bold text-primary">
-              {userLabel.slice(0, 1).toUpperCase()}
-            </span>
-            <p className="truncate text-xs font-medium text-muted-foreground">{userLabel}</p>
-          </div>
-        )}
       </div>
     </div>
+  );
+}
+
+const CREATE_ITEMS: { thing: NewThing; path: string; label: string; hint: string; icon: LucideIcon }[] = [
+  { thing: "application", path: "/applications", label: "投递记录", hint: "记下刚投的一家", icon: Send },
+  { thing: "schedule", path: "/calendar", label: "日程", hint: "面试、笔试、截止日", icon: CalendarPlus },
+  { thing: "task", path: "/dashboard", label: "待办", hint: "要做的一件小事", icon: ListTodo },
+  { thing: "position", path: "/pool", label: "候选岗位", hint: "贴个链接或 JD，先存着", icon: ListChecks },
+];
+
+/** 「新建」: each item opens its page's own dialog (?new=…), from wherever you are. */
+function QuickCreateMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
+  const router = useRouter();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="新建"
+        title="新建投递记录、日程、待办或候选岗位"
+        className={cn(
+          "cx-create btn-primary grid h-9 shrink-0 place-items-center rounded-xl text-primary-foreground transition-all duration-200 ease-(--ease-apple) outline-none hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/40",
+          collapsed ? "w-full" : "w-9"
+        )}
+      >
+        <Plus className="size-4" strokeWidth={2.4} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="right" align="start" sideOffset={10} className="w-64 p-1.5">
+        {/* A menu label must sit in a group (base-ui throws otherwise). */}
+        <DropdownMenuGroup>
+        <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">新建</DropdownMenuLabel>
+        {CREATE_ITEMS.map((item) => {
+          const Icon = item.icon;
+          return (
+            <DropdownMenuItem
+              key={item.thing}
+              className="gap-2.5 px-2 py-1.5"
+              onClick={() => {
+                onNavigate?.();
+                router.push(newThingHref(item.path, item.thing));
+              }}
+            >
+              <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <Icon className="size-3.5" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[13px] font-medium leading-tight">{item.label}</span>
+                <span className="block truncate text-[11.5px] leading-tight text-muted-foreground">{item.hint}</span>
+              </span>
+            </DropdownMenuItem>
+          );
+        })}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Today at a glance, under the menu: the next few booked things, one click from 日程. */
+function TodayCard({ today, onNavigate }: { today: Today; onNavigate?: () => void }) {
+  if (!today.dateLabel) return null;
+  return (
+    <Link
+      href="/calendar"
+      onClick={onNavigate}
+      className="cx-today group/today mt-3 block rounded-xl border border-foreground/[0.07] bg-foreground/[0.03] px-3 py-2 transition-colors hover:bg-foreground/[0.055]"
+    >
+      <span className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
+        <span className="truncate">今天 · {today.dateLabel}</span>
+        <span className="flex shrink-0 items-center gap-1">
+          {today.items.length > 0 && <span className="cx-today-count rounded-full bg-amber-400/20 px-1.5 text-[10.5px] font-semibold text-amber-600 tabular-nums dark:text-amber-300">{today.items.length} 项</span>}
+          <ChevronRight className="size-3.5 opacity-60 transition-transform group-hover/today:translate-x-0.5" />
+        </span>
+      </span>
+      {today.items.length > 0 ? (
+        <span className="cx-today-list mt-1.5 block space-y-1">
+          {today.items.map((item) => (
+            <span key={item.key} className="flex min-w-0 items-center gap-2 text-[12px] leading-snug">
+              <span className="size-1.5 shrink-0 rounded-full bg-amber-400" />
+              <span className="shrink-0 tabular-nums text-muted-foreground">{item.when}</span>
+              <span className="truncate text-foreground/90">{item.who}</span>
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="cx-today-list mt-1 block text-[12px] leading-snug text-muted-foreground">今天没有面试和笔试，适合多投几家。</span>
+      )}
+    </Link>
   );
 }
 
@@ -537,7 +629,7 @@ export function DashboardNav({ userLabel, initialTrack = "all" }: { userLabel: s
       <aside
         data-collapsed={collapsed ? "true" : "false"}
         className={cn(
-          "app-sidebar hidden shrink-0 border-r border-(--sidebar-edge) bg-(--sidebar-surface) backdrop-blur-xl transition-[width] duration-200 ease-(--ease-apple) md:block print:hidden",
+          "app-sidebar cx-ink hidden shrink-0 border-r border-(--sidebar-edge) bg-(--sidebar-surface) backdrop-blur-xl transition-[width] duration-200 ease-(--ease-apple) md:block print:hidden",
           collapsed ? "w-[4.5rem]" : "w-60"
         )}
       >
@@ -578,7 +670,7 @@ export function DashboardNav({ userLabel, initialTrack = "all" }: { userLabel: s
 
       {/* Mobile drawer */}
       <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
-        <SheetContent side="left" className="w-72 p-0">
+        <SheetContent side="left" className="cx-ink w-72 p-0">
           <SheetTitle className="sr-only">导航菜单</SheetTitle>
           <NavContent
             userLabel={userLabel}

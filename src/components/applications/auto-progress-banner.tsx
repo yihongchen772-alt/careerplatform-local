@@ -147,11 +147,12 @@ export function AutoProgressBanner({
     }
   }
 
-  const summaryParts = [
-    conflictCount ? `${conflictCount} 条邮件时间冲突待你确认` : "",
+  // 「已自动更新 2 条进度，从邮件写入 1 个面试/笔试时间」, after any clash to confirm.
+  const updated = [
     stageCount ? `已自动更新 ${stageCount} 条进度` : "",
-    scheduleCount ? `${stageCount ? "，" : "已"}从邮件写入 ${scheduleCount} 个面试/笔试时间` : "",
-  ].filter(Boolean);
+    scheduleCount ? `${stageCount ? "" : "已"}从邮件写入 ${scheduleCount} 个面试/笔试时间` : "",
+  ].filter(Boolean).join("，");
+  const summaryParts = [conflictCount ? `${conflictCount} 条邮件时间冲突待你确认` : "", updated].filter(Boolean);
 
   return (
     <section className="rounded-[1.4rem] border border-primary/25 bg-primary/[0.04] p-4 sm:p-5" aria-label="自动更新的进度">

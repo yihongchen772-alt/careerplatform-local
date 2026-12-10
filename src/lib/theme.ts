@@ -1,5 +1,6 @@
 export type ThemeMode = "light" | "dark" | "system";
 export type ThemePalette =
+  | "compass"
   | "indigo"
   | "tech"
   | "aurora"
@@ -14,18 +15,22 @@ export type ThemePalette =
   | "amber"
   | "custom";
 
-/** How surfaces look, independent of color: Apple (iOS/Liquid Glass/macOS), Google (Material You/Workspace), or Minimalist Studio. */
-export type ThemeStyle = "soft" | "glass" | "classic" | "material" | "pixel" | "minimal";
+/** How surfaces look, independent of color: 罗盘 3.0 (the default since v3.0), Apple (iOS/Liquid Glass/macOS), Google (Material You/Workspace), or Minimalist Studio. */
+export type ThemeStyle = "compass" | "soft" | "glass" | "classic" | "material" | "pixel" | "minimal";
 
 export type ThemeDensity = "compact" | "standard" | "comfortable";
 
-export type ThemeEcosystem = "apple" | "google" | "studio";
+export type ThemeEcosystem = "compass" | "apple" | "google" | "studio";
 
 export const THEME_MODE_KEY = "careerplatform:theme-mode";
 export const THEME_PALETTE_KEY = "careerplatform:theme-palette";
 export const THEME_STYLE_KEY = "careerplatform:theme-style";
 export const THEME_DENSITY_KEY = "careerplatform:theme-density";
 export const THEME_SEED_KEY = "careerplatform:theme-seed";
+/** Set once v3.0 has moved this browser onto 罗盘 3.0; after that the user's own pick stands. */
+export const THEME_V3_KEY = "careerplatform:theme-v3";
+export const DEFAULT_STYLE: ThemeStyle = "compass";
+export const DEFAULT_PALETTE: ThemePalette = "compass";
 
 export const DENSITIES: { id: ThemeDensity; label: string; description: string }[] = [
   { id: "compact", label: "紧凑高效", description: "更小留白，同屏多看 20% 表格与岗位" },
@@ -51,6 +56,13 @@ export const STYLES: {
   badge: string;
   description: string;
 }[] = [
+  {
+    id: "compass",
+    label: "罗盘 3.0",
+    ecosystem: "compass",
+    badge: "3.0 默认",
+    description: "深海蓝侧栏、清爽白卡与 1px 细线，信息一眼看清",
+  },
   {
     id: "soft",
     label: "iOS 柔光岛",
@@ -98,19 +110,29 @@ export const STYLES: {
 export const PALETTES: {
   id: ThemePalette;
   label: string;
-  ecosystem: "apple" | "google";
+  ecosystem: "compass" | "apple" | "google";
   description: string;
   swatch: string;
   swatch2: string;
   surface: string;
   darkSurface: string;
 }[] = [
+  {
+    id: "compass",
+    label: "罗盘深海蓝",
+    ecosystem: "compass",
+    description: "取自罗盘 Logo 的深海蓝 · 3.0 默认",
+    swatch: "#2f5bea",
+    swatch2: "#0f1a33",
+    surface: "#f3f5f9",
+    darkSurface: "#0b0f17",
+  },
   // Apple 生态色系
   {
     id: "indigo",
     label: "星云紫蓝",
     ecosystem: "apple",
-    description: "iPhone Pro 靛紫 · 默认",
+    description: "iPhone Pro 靛紫",
     swatch: "#5147e5",
     swatch2: "#9366f5",
     surface: "#f2f2fc",
@@ -240,6 +262,15 @@ export const THEME_PRESETS: {
   swatch2: string;
 }[] = [
   {
+    id: "compass-3",
+    label: "罗盘 3.0 · 深海蓝",
+    tag: "默认",
+    style: "compass",
+    palette: "compass",
+    swatch: "#2f5bea",
+    swatch2: "#0f1a33",
+  },
+  {
     id: "ios-bento",
     label: "iPhone 柔光",
     tag: "Apple",
@@ -300,11 +331,11 @@ const VALID_PALETTES = new Set<string>([...PALETTES.map((p) => p.id), "custom"])
 const VALID_DENSITIES = new Set<string>(DENSITIES.map((d) => d.id));
 
 export function normalizeStyle(value: string | null | undefined): ThemeStyle {
-  return value && VALID_STYLES.has(value) ? (value as ThemeStyle) : "soft";
+  return value && VALID_STYLES.has(value) ? (value as ThemeStyle) : DEFAULT_STYLE;
 }
 
 export function normalizePalette(value: string | null | undefined): ThemePalette {
-  return value && VALID_PALETTES.has(value) ? (value as ThemePalette) : "indigo";
+  return value && VALID_PALETTES.has(value) ? (value as ThemePalette) : DEFAULT_PALETTE;
 }
 
 export function normalizeDensity(value: string | null | undefined): ThemeDensity {

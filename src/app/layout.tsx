@@ -33,7 +33,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#4f46e5",
+  themeColor: "#0f1a33",
   // Let the page paint under the notch/home indicator; layout adds
   // env(safe-area-inset-*) padding so nothing lands under them.
   viewportFit: "cover",
@@ -46,9 +46,15 @@ export const viewport: Viewport = {
 const NO_FLASH_THEME_SCRIPT = `
 (function () {
   try {
+    // v3.0 moves everyone onto 罗盘 3.0 once; a style picked after that stays.
+    if (localStorage.getItem("careerplatform:theme-v3") !== "1") {
+      localStorage.setItem("careerplatform:theme-style", "compass");
+      localStorage.setItem("careerplatform:theme-palette", "compass");
+      localStorage.setItem("careerplatform:theme-v3", "1");
+    }
     var mode = localStorage.getItem("careerplatform:theme-mode") || "system";
-    var palette = localStorage.getItem("careerplatform:theme-palette") || "indigo";
-    var style = localStorage.getItem("careerplatform:theme-style") || "soft";
+    var palette = localStorage.getItem("careerplatform:theme-palette") || "compass";
+    var style = localStorage.getItem("careerplatform:theme-style") || "compass";
     var density = localStorage.getItem("careerplatform:theme-density") || "standard";
     var seed = localStorage.getItem("careerplatform:theme-seed") || "#1a73e8";
     var isDark = mode === "dark" || (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);

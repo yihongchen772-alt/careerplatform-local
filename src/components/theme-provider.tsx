@@ -3,6 +3,8 @@
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import {
   applyTheme,
+  DEFAULT_PALETTE,
+  DEFAULT_STYLE,
   normalizeDensity,
   normalizePalette,
   normalizeSeedColor,
@@ -54,8 +56,8 @@ function makeStore<T extends string>(key: string, fallback: T) {
 }
 
 const modeStore = makeStore<ThemeMode>(THEME_MODE_KEY, "system");
-const paletteStore = makeStore<ThemePalette>(THEME_PALETTE_KEY, "indigo");
-const styleStore = makeStore<ThemeStyle>(THEME_STYLE_KEY, "soft");
+const paletteStore = makeStore<ThemePalette>(THEME_PALETTE_KEY, DEFAULT_PALETTE);
+const styleStore = makeStore<ThemeStyle>(THEME_STYLE_KEY, DEFAULT_STYLE);
 const densityStore = makeStore<ThemeDensity>(THEME_DENSITY_KEY, "standard");
 const seedStore = makeStore<string>(THEME_SEED_KEY, "#1a73e8");
 

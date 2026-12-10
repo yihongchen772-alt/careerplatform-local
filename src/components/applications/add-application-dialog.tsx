@@ -28,6 +28,7 @@ import {
   recallValue,
 } from "@/lib/remembered-values";
 import { todayKey } from "@/lib/dates";
+import { useOpenFromQuery } from "@/lib/use-open-from-query";
 import {
   RECRUITMENT_TYPES,
   detectRecruitmentType,
@@ -77,6 +78,8 @@ export function AddApplicationDialog({
     }
     setOpen(next);
   }
+  useOpenFromQuery("application", () => handleOpenChange(true));
+
 
   function handleTitleChange(nextTitle: string) {
     setTitle(nextTitle);

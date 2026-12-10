@@ -1,8 +1,12 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+/* 罗盘 3.0 (the default look since v3.0): must stay the first block of variables. */
+@import "./compass.css";
 
-@custom-variant dark (&:is(.dark *));
+/* dark: also holds inside 罗盘 3.0's deep-blue sidebar in light mode, so what is
+   drawn there reads light-on-dark. :where() keeps the specificity of .dark *. */
+@custom-variant dark (&:is(.dark *, :where(html[data-style="compass"]:not(.dark) .cx-ink) *));
 
 @theme inline {
   --color-background: var(--background);
@@ -61,8 +65,7 @@
   --ease-apple: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* ---------- Palette 1: 星云紫蓝 (indigo, default) ---------- */
-:root,
+/* ---------- Palette 1: 星云紫蓝 (indigo; the default before v3.0 — 罗盘深海蓝 in compass.css is now) ---------- */
 [data-palette="indigo"] {
   --background: #f3f3fb;
   --foreground: #14141f;
@@ -978,7 +981,6 @@
    ========================================================================== */
 
 /* ---------- Style 1: 纯粹极简 (minimal) ---------- */
-:root,
 [data-style="minimal"] {
   --radius: 0.45rem;
   --surface-card: var(--card);

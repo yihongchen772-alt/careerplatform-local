@@ -112,7 +112,9 @@ test("group names in 转化率: a pasted table row keeps its name, a sentence is
 test("the numbers agree between pages; a date-only stage shows no clock; calendar labels name the step", () => {
   const dash = read("src/app/(dashboard)/dashboard/page.tsx");
   assert.match(dash, /\["OFFER", "ACCEPTED", "DECLINED"\]\.includes\(a\.currentStage\)/);
-  assert.match(dash, /const inProgress = total - closed;/);
+  // v3.0: 总览's progress band counts with the same filterCounts as 投递记录's filter chips.
+  assert.match(dash, /filterCounts\(/);
+  assert.match(read("src/components/applications/applications-view.tsx"), /filterCounts\(/);
   assert.match(dash, /task\.sourceMailKey && !task\.done \? mailTime/);
   assert.match(read("src/components/applications/stage-timeline.tsx"), /% 86_400_000 === 0/);
   assert.doesNotMatch(read("src/app/(dashboard)/calendar/page.tsx"), /title\} 下一步/);

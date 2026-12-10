@@ -1,10 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Filter, Pencil, RefreshCw, Search, Trash2, Undo2, Wand2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { CalendarDays, Filter, Pencil, RefreshCw, ScanSearch, Search, Trash2, Undo2, Wand2 } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { MailEventDialog } from "@/components/dashboard/mail-event-dialog";
@@ -13,11 +14,12 @@ import { MailSourcePanel } from "@/components/schedule/mail-source-panel";
 import { MailRuleDialog } from "@/components/calendar/mail-rule-dialog";
 import { deleteMailRule } from "@/lib/actions/calendar-smart";
 import { undoMailSchedule } from "@/lib/actions/schedule";
-import { rereadMailSchedules } from "@/lib/actions/mail-reread";
+import { rereadMailSchedules, rereadOneMail } from "@/lib/actions/mail-reread";
 import { absoluteWhen, clock, type ScheduleItem } from "@/lib/interview-schedule";
 import { MAIL_LOG_GROUP } from "@/lib/mail-log-status";
 import { MAIL_RULE_ACTION_LABELS, MAIL_RULE_FIELD_LABELS, type MailRule } from "@/lib/mail-rules";
 import type { MailLogRow } from "@/lib/mail-log";
+import { localKey } from "@/lib/calendar-entries";
 import { cn } from "@/lib/utils";
 
 type MoveTarget = { id: string; companyName: string; title: string; aliases?: string[] };
@@ -29,6 +31,16 @@ const GROUP_STYLE: Record<Exclude<Group, "all">, string> = {
   todo: "bg-amber-500/14 text-amber-800 dark:text-amber-200",
   out: "bg-slate-500/12 text-slate-600 dark:text-slate-300",
 };
+
+/** Mail about something with a time of its own (an 投递确认 has none to find). */
+const SCHEDULED_MAIL = /面试|笔试|测评|考试|机试|宣讲|双选会|interview|assessment|exam/i;
+
+/** The day 「在日历里看」 opens: where the item is now (it may have been moved since), else what the mail said. */
+function calendarDay(row: MailLogRow): string | null {
+  const at = row.item ?? (row.time ? { startsAt: row.time.startsAt, hasTime: row.time.hasTime } : null);
+  if (!at) return null;
+  return at.hasTime ? localKey(new Date(at.startsAt)) : at.startsAt.slice(0, 10);
+}
 
 function when(time: NonNullable<MailLogRow["time"]>): string {
   if (time.hasTime) return `${absoluteWhen(time.startsAt, true)}${time.endsAt ? `–${clock(new Date(time.endsAt))}` : ""}`;
@@ -86,6 +98,23 @@ export function MailLogView({ rows, rules, applications }: { rows: MailLogRow[];
     }
   }
 
+  async function rereadOne(row: MailLogRow) {
+    setBusy(row.taskId);
+    try {
+      const result = await rereadOneMail(row.taskId);
+      if (!result.ok) return void toast.error(result.message);
+      const { eligible, checked, filled, scheduled, failures } = result.data;
+      if (failures.length) toast.error(failures.join("；"));
+      else if (!eligible) toast.message("这封已经处理过（有时间、进了日历或待办已完成），不用重新识别");
+      else if (!checked) toast.error("邮箱里没找到这封邮件，可能已经删掉或移到了别的文件夹");
+      else if (!filled) toast.message("还是没读到明确的时间。约好之后点「加入日历…」自己填上就行");
+      else toast.success(scheduled ? "读到时间了，已写进日历" : "读到时间了，核对一下再点「加入日历…」");
+      router.refresh();
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function reread() {
     setRereading(true);
     try {
@@ -105,7 +134,7 @@ export function MailLogView({ rows, rules, applications }: { rows: MailLogRow[];
   return (
     <div className="space-y-6">
       <Card>
-        <CardContent className="space-y-3 pt-5">
+        <CardContent className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="flex items-center gap-1.5 text-base font-semibold tracking-tight"><Filter className="size-4 text-muted-foreground" />我的邮件规则</p>
@@ -141,7 +170,7 @@ export function MailLogView({ rows, rules, applications }: { rows: MailLogRow[];
       </Card>
 
       <Card>
-        <CardContent className="space-y-3 pt-5">
+        <CardContent className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="按结果筛选">
               {(["all", "todo", "in", "out"] as Group[]).map((key) => (
@@ -170,6 +199,7 @@ export function MailLogView({ rows, rules, applications }: { rows: MailLogRow[];
               {shown.map((row) => {
                 const kind = MAIL_LOG_GROUP[row.status];
                 const received = new Date(row.receivedAt);
+                const day = row.onCalendar ? calendarDay(row) : null;
                 return (
                   <li key={row.taskId} className="space-y-2 rounded-xl border border-border/60 bg-background/55 px-3 py-2.5">
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -195,9 +225,19 @@ export function MailLogView({ rows, rules, applications }: { rows: MailLogRow[];
                             <Pencil />改时间
                           </Button>
                         )}
+                        {day && (
+                          <Link href={`/calendar?date=${day}`} className={buttonVariants({ size: "sm", variant: "ghost" })} title="打开日历，定位到这一天">
+                            <CalendarDays />在日历里看
+                          </Link>
+                        )}
                         {row.canUndo && (
                           <Button size="sm" variant="ghost" disabled={busy === row.taskId} onClick={() => void undo(row)}>
                             <Undo2 />撤销
+                          </Button>
+                        )}
+                        {!row.time && (row.status === "no-time" || (row.status === "todo" && SCHEDULED_MAIL.test(`${row.type} ${row.subject}`))) && (
+                          <Button size="sm" variant="ghost" disabled={busy === row.taskId} onClick={() => void rereadOne(row)} title="从邮箱重新取这封邮件，按现在的识别再读一遍时间">
+                            <ScanSearch className={cn(busy === row.taskId && "animate-pulse")} />重新识别
                           </Button>
                         )}
                         {row.canAdd && <MailEventDialog taskId={row.taskId} initial={row.draft} label="加入日历…" variant="outline" onSaved={() => router.refresh()} />}

@@ -25,6 +25,8 @@ export async function GET(request: Request) {
         source: item.source,
         applicationId: item.applicationId,
         label: `${when} ${who}`,
+        when,
+        who,
         relative: relativeText(item, now.getTime()),
         meetingInfo: item.meetingInfo,
         meetingUrl: extractMeetingUrl(item.meetingInfo),

@@ -18,18 +18,26 @@ import { mailRuleFor, parseMailRules } from "@/lib/mail-rules";
 const TERMINAL: ApplicationStage[] = ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"];
 const DAY = 86_400_000;
 
-export type RereadResult = { checked: number; filled: number; scheduled: number; linked: number; failures: string[] };
+/** eligible: mails that still needed a time; checked: of those, found again in the mailbox. */
+export type RereadResult = { eligible: number; checked: number; filled: number; scheduled: number; linked: number; failures: string[] };
 
-export async function rereadMailTimes(userId: string, options: { days?: number; now?: Date } = {}): Promise<RereadResult> {
+/**
+ * `taskIds`: just these mails (「重新识别」 on one row of 识别记录), whatever
+ * they are about and however old; otherwise the 面试 / 笔试 mail of the last
+ * `days` days.
+ */
+export async function rereadMailTimes(userId: string, options: { days?: number; now?: Date; taskIds?: string[] } = {}): Promise<RereadResult> {
   const now = options.now ?? new Date();
-  const result: RereadResult = { checked: 0, filled: 0, scheduled: 0, linked: 0, failures: [] };
+  const result: RereadResult = { eligible: 0, checked: 0, filled: 0, scheduled: 0, linked: 0, failures: [] };
   const since = new Date(now.getTime() - (options.days ?? 30) * DAY);
+  const picked = options.taskIds;
   const tasks = (await db.personalTask.findMany({
-    where: { userId, sourceMailKey: { not: null }, done: false, mailEventId: null, mailAppliedAt: null, mailUndoneAt: null, createdAt: { gte: since } },
+    where: { userId, sourceMailKey: { not: null }, done: false, mailEventId: null, mailAppliedAt: null, mailUndoneAt: null, ...(picked ? { id: { in: picked } } : { createdAt: { gte: since } }) },
     select: { id: true, title: true, note: true, mailEventDraft: true, applicationId: true, sourceMailKey: true },
     orderBy: { createdAt: "desc" },
     take: 80,
-  })).filter((task) => EXAM_OR_INTERVIEW.test(task.title) && !mailTime(task.mailEventDraft));
+  })).filter((task) => (picked || EXAM_OR_INTERVIEW.test(task.title)) && !mailTime(task.mailEventDraft));
+  result.eligible = tasks.length;
   if (!tasks.length) return result;
 
   const accounts = new Map((await getUserScanAccounts(userId)).map((account) => [account.id, account]));
@@ -77,10 +85,11 @@ export async function rereadMailTimes(userId: string, options: { days?: number; 
       const rule = mailRuleFor(rules, email);
       if (rule?.action === "ignore") continue;
       const keepOff = rule?.action === "no-calendar";
-      await db.personalTask.update({ where: { id: task.id }, data: { mailEventDraft: draft, mailOutcome: keepOff ? "rule" : autoApply ? null : "manual", ...(matched && !task.applicationId ? { applicationId: matched } : {}) } });
+      await db.personalTask.update({ where: { id: task.id }, data: { mailEventDraft: draft, mailOutcome: keepOff ? "rule" : autoApply && EXAM_OR_INTERVIEW.test(task.title) ? null : "manual", ...(matched && !task.applicationId ? { applicationId: matched } : {}) } });
       result.filled += 1;
       if (matched && !task.applicationId) result.linked += 1;
-      if (!autoApply || keepOff) continue;
+      // Only a 面试 / 笔试 goes on the calendar by itself; anything else waits for a look.
+      if (!autoApply || keepOff || !EXAM_OR_INTERVIEW.test(task.title)) continue;
       try {
         const placed = await db.$transaction((tx) => applyMailSchedule(tx, { taskId: task.id, userId, stage: null, now }));
         if (placed.status === "stage" || placed.status === "event") result.scheduled += 1;

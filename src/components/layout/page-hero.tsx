@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { PageEyebrow } from "@/components/layout/page-eyebrow";
 
 /**
  * A page's opening: a light brand-tinted card with a gradient icon tile in the
@@ -17,7 +18,7 @@ export function PageHero({ title, description, icon: Icon, actions, back, classN
           <span className="absolute right-[14%] top-4 size-8 rotate-12 rounded-xl bg-primary/10 ring-1 ring-white/40 backdrop-blur-md dark:bg-white/5 dark:ring-white/10" />
         )}
       </div>
-      {back && <div className="relative mb-3">{back}</div>}
+      {back ? <div className="relative mb-3">{back}</div> : <PageEyebrow />}
       <div className="relative flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3.5">
           {Icon && (

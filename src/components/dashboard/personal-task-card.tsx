@@ -95,6 +95,7 @@ export function PersonalTaskCard({
           <PersonalTaskFormDialog
             positions={positions}
             applications={applications}
+            openOnQuery="task"
             trigger={
               <Button size="sm" variant="outline">
                 <Plus />

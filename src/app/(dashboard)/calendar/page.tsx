@@ -43,7 +43,7 @@ export default async function CalendarPage() {
         description="面试、笔试、投递截止、自己的日程和跟进提醒都在这里。拖动就能改期，点开就能改；邮件里读到的时间会自动写进来，读错了点开「看原邮件」挑对的那个。"
         actions={
           <>
-            <AddScheduleDialog applications={scheduleApps} />
+            <AddScheduleDialog applications={scheduleApps} openOnQuery="schedule" />
             <Link className={buttonVariants({ variant: "outline", size: "sm" })} href="/calendar/mail" title="每封邮件读到了什么、为什么没进日历，以及你的邮件规则">
               <MailSearch />
               邮件识别记录

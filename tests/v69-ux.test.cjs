@@ -92,7 +92,8 @@ test("UX v69: lifecycle IA clusters, categorized tools, collapsible sidebar, and
 
   const dashSrc = fs.readFileSync(path.join(__dirname, "..", "src/app/(dashboard)/dashboard/page.tsx"), "utf8");
   assert.doesNotMatch(dashSrc, /<FunnelCard/);
-  assert.match(dashSrc, /阶段转化概览/);
+  // v3.0: the stage overview became one progress band (metrics + stage bar).
+  assert.match(dashSrc, /<ProgressBand/);
 
   const settingsSrc = fs.readFileSync(path.join(__dirname, "..", "src/app/(dashboard)/settings/page.tsx"), "utf8");
   assert.match(settingsSrc, /求职与网申资料/);

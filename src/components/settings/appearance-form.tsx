@@ -24,6 +24,37 @@ const MODES: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
 
 /** A realistic mini-desktop drawn the way each style actually renders surfaces. */
 function StylePreview({ style }: { style: ThemeStyle }) {
+  if (style === "compass") {
+    return (
+      <span className="relative block h-24 overflow-hidden rounded-xl border border-black/5 bg-[#f3f5f9] dark:border-white/10 dark:bg-[#0b0f17]">
+        <span className="relative flex h-full">
+          <span className="w-9 space-y-1.5 bg-[#0f1a33] p-1.5">
+            <span className="block size-3 rounded-[4px] bg-white/85" />
+            <span className="block h-1 w-5 rounded-full bg-white/30" />
+            <span className="block h-1.5 w-6 rounded-full bg-white/15 ring-1 ring-white/10" />
+            <span className="block h-1 w-4 rounded-full bg-white/25" />
+            <span className="block h-1 w-5 rounded-full bg-white/25" />
+          </span>
+          <span className="flex flex-1 flex-col gap-1.5 p-2">
+            <span className="block h-1.5 w-12 rounded-full bg-[#0f172a]/70 dark:bg-white/70" />
+            <span className="flex h-5 overflow-hidden rounded-md bg-white ring-1 ring-black/[0.06] dark:bg-[#121823] dark:ring-white/10">
+              <span className="flex-1 border-r border-black/[0.06] dark:border-white/10" />
+              <span className="flex-1 border-r border-black/[0.06] dark:border-white/10" />
+              <span className="flex-1" />
+            </span>
+            <span className="block flex-1 rounded-md bg-white p-1.5 ring-1 ring-black/[0.06] dark:bg-[#121823] dark:ring-white/10">
+              <span className="flex h-1.5 overflow-hidden rounded-full">
+                <span className="w-1/3 bg-slate-400" />
+                <span className="w-1/4 bg-sky-500" />
+                <span className="w-1/4 bg-[#2f5bea]" />
+                <span className="flex-1 bg-emerald-500" />
+              </span>
+            </span>
+          </span>
+        </span>
+      </span>
+    );
+  }
   if (style === "soft") {
     return (
       <span className="relative block h-24 overflow-hidden rounded-xl border border-black/5 bg-gradient-to-br from-[#eef0fa] via-[#f5f6fc] to-[#eaeefb] p-2">
@@ -243,13 +274,14 @@ export function AppearanceForm() {
     () => false
   );
   const isDark = mode === "dark" || (mode === "system" && systemDark);
-  const applePalettes = PALETTES.filter((p) => p.ecosystem === "apple");
+  // 罗盘 3.0's own color leads the first group.
+  const applePalettes = PALETTES.filter((p) => p.ecosystem === "compass" || p.ecosystem === "apple");
   const googlePalettes = PALETTES.filter((p) => p.ecosystem === "google");
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base font-semibold">外观与双生态风格</CardTitle>
+        <CardTitle className="text-base font-semibold">外观与主题</CardTitle>
       </CardHeader>
       <CardContent className="space-y-8">
         {/* 一键氛围预设 */}
@@ -257,7 +289,7 @@ export function AppearanceForm() {
           <div className="flex items-center justify-between gap-2">
             <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Sparkles className="size-3.5 text-primary" />
-              一键氛围搭配（Apple iOS &amp; Google Android）
+              一键搭配（罗盘 3.0 · Apple · Google）
             </p>
             <span className="text-xs text-muted-foreground">点击同时切换风格与配色</span>
           </div>
@@ -303,7 +335,7 @@ export function AppearanceForm() {
         <div className="space-y-3">
           <div className="flex items-baseline justify-between gap-2">
             <p className="text-xs font-medium text-muted-foreground">界面风格</p>
-            <span className="text-xs text-muted-foreground">{STYLES.length} 套 · Apple + Google 全涵盖</span>
+            <span className="text-xs text-muted-foreground">{STYLES.length} 套 · 罗盘 3.0 是新版默认</span>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {STYLES.map((item) => (
@@ -330,7 +362,7 @@ export function AppearanceForm() {
                       "rounded-full px-2 py-0.5 text-[10px] font-medium",
                       item.ecosystem === "google"
                         ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                        : item.ecosystem === "apple"
+                        : item.ecosystem === "apple" || item.ecosystem === "compass"
                           ? "bg-primary/10 text-primary"
                           : "bg-muted text-muted-foreground"
                     )}
@@ -459,7 +491,7 @@ export function AppearanceForm() {
         {/* Apple 生态色系 */}
         <div className="space-y-3">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-xs font-medium text-muted-foreground">Apple 生态色系（iPhone / macOS）</p>
+            <p className="text-xs font-medium text-muted-foreground">精选色系（罗盘深海蓝 · iPhone / macOS）</p>
             <span className="text-xs text-muted-foreground">{applePalettes.length} 种</span>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

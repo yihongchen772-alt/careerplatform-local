@@ -472,9 +472,14 @@ test("v1.69.1: browser:open-url reuses existing tab without refreshing and opens
 
 test("v1.69.2: Apple/iOS + Google/Android UI styles, distinct light/dark palettes, and sidebar QuickThemeSwitcher", () => {
   const themeLib = loadTs("src/lib/theme.ts");
-  assert.equal(themeLib.STYLES.length, 6);
-  assert.equal(themeLib.PALETTES.length, 12);
-  assert.equal(themeLib.THEME_PRESETS.length, 6);
+  // v3.0 added 罗盘 3.0 (style, palette and preset), the new default.
+  assert.equal(themeLib.STYLES.length, 7);
+  assert.equal(themeLib.PALETTES.length, 13);
+  assert.equal(themeLib.THEME_PRESETS.length, 7);
+  assert.equal(themeLib.DEFAULT_STYLE, "compass");
+  assert.equal(themeLib.DEFAULT_PALETTE, "compass");
+  const compassCss = fs.readFileSync(path.resolve(__dirname, "../src/app/compass.css"), "utf8");
+  assert.match(compassCss, /\.dark\[data-palette="compass"\]/);
 
   const css = fs.readFileSync(path.resolve(__dirname, "../src/app/globals.css"), "utf8");
   // Dark palettes keep their distinct identities instead of being flattened by a global :root.dark[data-palette] override

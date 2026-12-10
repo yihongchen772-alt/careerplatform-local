@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Clock, Mail, NotebookPen, Send, Trophy, XCircle, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, Mail, NotebookPen } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { readActiveTrack } from "@/lib/recruitment-track-server";
@@ -11,7 +11,6 @@ import {
   TRACK_FILTER_LABELS,
 } from "@/lib/recruitment-track";
 import { TrackSwitcher } from "@/components/layout/track-switcher";
-import { Card, CardContent } from "@/components/ui/card";
 import { buildTodos } from "@/lib/todos";
 import { TodoCard } from "@/components/dashboard/todo-card";
 import { InferredProfileBanner } from "@/components/dashboard/inferred-profile-banner";
@@ -45,6 +44,8 @@ import { loadJustFinished, loadUpcomingSchedule } from "@/lib/schedule-loader";
 import { isTerminalStage } from "@/lib/interview-schedule";
 import { currentTimeMs } from "@/lib/dates";
 import { dashboardBrief } from "@/lib/dashboard-brief";
+import { filterCounts } from "@/lib/application-filters";
+import { ProgressBand, type TrackSummary } from "@/components/dashboard/progress-band";
 
 function greeting(now: Date) {
   const hour = now.getHours();
@@ -197,10 +198,6 @@ export default async function DashboardPage({
 
   const allTotal = allApplications.length;
   const total = scopedApplications.length;
-  // The same counts as 投递记录's 总表: Offer takes in accepted and declined ones, 已结束 every closed one.
-  const offers = scopedApplications.filter((a) => ["OFFER", "ACCEPTED", "DECLINED"].includes(a.currentStage)).length;
-  const closed = scopedApplications.filter((a) => ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"].includes(a.currentStage)).length;
-  const inProgress = total - closed;
 
   // Dual-track summary strip shown on 「全部」 when user has both 秋招 and 实习 records.
   const autumnApps = allApplications.filter((a) => a.effectiveTrack === "秋招");
@@ -237,8 +234,9 @@ export default async function DashboardPage({
   const journeyNudge = nudgeEvent(journeyEvents, recentEntries.map((entry) => ({ about: entry.about, createdAt: entry.createdAt.toISOString() })), now);
   // One line under the greeting: today's / the next sitting, open 测评, what is pressing.
   const heroSummary = dashboardBrief(scopedUpcoming, todos, now);
-  const showAgentBrief = Boolean(dbUser?.agentDailyBrief && dbUser.defaultAiProvider);
-  const [dailyDigest, weeklyReview] = showAgentBrief
+  const agentBriefOn = Boolean(dbUser?.agentDailyBrief && dbUser.defaultAiProvider);
+  const agentReviewOn = Boolean(dbUser?.agentWeeklyReview && dbUser.defaultAiProvider);
+  const [dailyDigest, weeklyReview] = agentBriefOn
     ? [null, null]
     : await Promise.all([getTodayDigest(), getWeeklyReview()]);
   // 上手四步, in the order they pay off: your details, an AI, where the jobs are, the first 一键填写.
@@ -284,9 +282,18 @@ export default async function DashboardPage({
     label: `投递：${a.company.name} · ${a.title}`,
   }));
 
+  // 投递记录's own counts (Offer takes in accepted and declined ones, 已结束 every closed one), so both pages agree.
+  const counts = filterCounts(scopedApplications.map((a) => ({ currentStage: a.currentStage, currentStageDate: a.currentStageDate })), now);
+  const trackSummaries: TrackSummary[] =
+    activeTrack === "all" && autumnApps.length > 0 && internApps.length > 0
+      ? [
+          { key: "autumn", label: "秋招", href: "/dashboard?track=autumn", dotClass: "bg-indigo-500", total: autumnApps.length, inProgress: autumnInProgress, offers: autumnOffers },
+          { key: "intern", label: "实习", href: "/dashboard?track=intern", dotClass: "bg-teal-500", total: internApps.length, inProgress: internInProgress, offers: internOffers },
+        ]
+      : [];
   return (
-    <div className="mx-auto max-w-[110rem] space-y-7">
-      {/* The opening card: the same light card as the other pages, with today in one line. */}
+    <div className="mx-auto max-w-[110rem] space-y-6">
+      {/* The opening: today's date, a greeting and today in one line of chips. */}
       <header className="hero-card">
         <div aria-hidden="true" className="hero-decor pointer-events-none absolute inset-0">
           <span className="absolute -right-10 -top-16 size-56 rounded-full bg-[var(--primary)]/12 blur-2xl" />
@@ -295,12 +302,17 @@ export default async function DashboardPage({
         </div>
         <div className="relative flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <p className="hero-sub text-sm text-muted-foreground">{new Date(now).toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" })}</p>
+            <p className="hero-sub inline-flex items-center gap-1.5 text-[12.5px] font-medium text-muted-foreground">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-400" />
+              {new Date(now).toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" })}
+            </p>
             <h1 className="mt-1 font-semibold">{greeting(new Date(now))}{dbUser?.name && dbUser.name !== "我" ? `，${dbUser.name}` : ""}</h1>
             <ul aria-label="今天的概况" className="mt-3 flex max-w-4xl flex-wrap gap-2">
               {heroSummary.map((part) => (
                 <li key={part} className="min-w-0 max-w-full">
-                  <Link href={/邮件里/.test(part) ? "/calendar" : /件事/.test(part) ? "#today-work" : "#upcoming"} title={part} className="hero-pill block max-w-full truncate rounded-full px-3 py-1 text-xs font-medium transition-opacity hover:opacity-75">{part}</Link>
+                  <Link href={/邮件里/.test(part) ? "/calendar" : /件事/.test(part) ? "#today-work" : "#upcoming"} title={part} className="hero-pill block max-w-full truncate rounded-full px-3 py-1 text-xs font-medium transition-colors hover:text-primary">
+                    {part}
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -344,53 +356,28 @@ export default async function DashboardPage({
       {scanHealth.failing && <ScanHealthBanner error={scanHealth.error} since={scanHealth.since?.toISOString() ?? null} lastOkAt={scanHealth.lastOkAt?.toISOString() ?? null} />}
       <AutoProgressBanner items={scopedAutoUpdates} schedules={scopedAutoSchedules} conflicts={scopedMailConflicts} />
 
-      <JustFinishedStrip items={scopedJustFinished} now={now} />
-
-      {/* Today's interviews, one click from their meeting links — what to act on first. */}
-      <div id="upcoming" className="scroll-mt-4" />
-      {scopedApplications.length > 0 && (
-        <UpcomingSchedule
-          items={scopedUpcoming}
-          now={now}
-          applications={scopedApplications.filter((a) => !isTerminalStage(a.currentStage)).map((a) => ({ id: a.id, companyName: a.company.name, title: a.title, currentStage: a.currentStage, aliases: a.company.aliases.map((entry) => entry.alias) }))}
+      {total > 0 && (
+        <ProgressBand
+          counts={counts}
+          total={total}
+          trackQuery={trackQuerySuffix}
+          title={`${trackPrefix}求职进展`}
+          tracks={trackSummaries}
+          insightsHref={`/insights${trackQueryOnly}`}
+          share={<ShareCardDialog stats={shareStats} />}
         />
       )}
 
-      <AgentBriefCard {...briefs} />
+      <JustFinishedStrip items={scopedJustFinished} now={now} />
 
-      <div className="grid grid-cols-2 gap-3.5 md:grid-cols-4 md:gap-4">
-        <StatCard label={`${trackPrefix}总投递数`} sub={activeTrack === "all" ? "累计全部网申记录" : `仅统计${TRACK_FILTER_LABELS[activeTrack]}轨道`} value={total} href={`/applications?f=all${trackQuerySuffix}`} icon={Send} tone="brand" />
-        <StatCard label="进行中" sub="简历筛选 · 笔试 · 面试" value={inProgress} href={`/applications?f=active${trackQuerySuffix}`} icon={Clock} tone="amber" />
-        <StatCard label="Offer" sub="已收获录用意向" value={offers} href={`/applications?f=offer${trackQuerySuffix}`} icon={Trophy} tone="emerald" />
-        <StatCard label="已结束" sub="已归档或流程结束" value={closed} href={`/applications?f=closed${trackQuerySuffix}`} icon={XCircle} tone="slate" />
-      </div>
-
-      {activeTrack === "all" && autumnApps.length > 0 && internApps.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Link href="/dashboard?track=autumn" className="surface-card group flex items-center justify-between gap-3 rounded-xl px-4 py-3 transition-all hover:border-indigo-500/35 hover:bg-indigo-500/[0.03]">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="size-2.5 shrink-0 rounded-full bg-indigo-500" />
-              <div className="min-w-0">
-                <p className="text-sm font-semibold">秋招轨道</p>
-                <p className="text-xs text-muted-foreground tabular-nums">{autumnApps.length} 投 · {autumnInProgress} 进行中 · {autumnOffers} Offer</p>
-              </div>
-            </div>
-            <span className="inline-flex items-center gap-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
-              专注看秋招 <ArrowUpRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
-            </span>
-          </Link>
-          <Link href="/dashboard?track=intern" className="surface-card group flex items-center justify-between gap-3 rounded-xl px-4 py-3 transition-all hover:border-teal-500/35 hover:bg-teal-500/[0.03]">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="size-2.5 shrink-0 rounded-full bg-teal-500" />
-              <div className="min-w-0">
-                <p className="text-sm font-semibold">实习轨道</p>
-                <p className="text-xs text-muted-foreground tabular-nums">{internApps.length} 投 · {internInProgress} 进行中 · {internOffers} Offer</p>
-              </div>
-            </div>
-            <span className="inline-flex items-center gap-0.5 text-xs font-medium text-teal-600 dark:text-teal-400">
-              专注看实习 <ArrowUpRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
-            </span>
-          </Link>
+      {/* Today's interviews, one click from their meeting links — what to act on first. */}
+      {scopedApplications.length > 0 && (
+        <div id="upcoming" className="scroll-mt-4">
+          <UpcomingSchedule
+            items={scopedUpcoming}
+            now={now}
+            applications={scopedApplications.filter((a) => !isTerminalStage(a.currentStage)).map((a) => ({ id: a.id, companyName: a.company.name, title: a.title, currentStage: a.currentStage, aliases: a.company.aliases.map((entry) => entry.alias) }))}
+          />
         </div>
       )}
 
@@ -402,27 +389,20 @@ export default async function DashboardPage({
         </Link>
       )}
 
-      {journeyNudge && (
-        <Link href={`/journey?about=${encodeURIComponent(journeyNudge.about)}`} className="flex items-center gap-2 rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-sm transition-colors hover:bg-muted/60">
-          <NotebookPen className="size-4 shrink-0 text-primary" />
-          <span className="min-w-0 flex-1">{journeyNudge.about.split(" · ")[0]} 有结果了，要不要写两句心情？</span>
-          <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
-        </Link>
-      )}
-
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <h2 id="today-work" className="scroll-mt-4 text-lg font-semibold tracking-[-0.025em]">今日工作台</h2>
-          <p className="mt-1 text-xs text-muted-foreground">先处理眼前的事，再回看整体进展。</p>
-        </div>
-      </div>
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] xl:items-start">
-        <div className="space-y-5">
-          {/* 小欧's 今日简报 at the top says the same; the older digest only without it. */}
-          {!(dbUser?.agentDailyBrief && dbUser.defaultAiProvider) && <DailyDigestCard initial={dailyDigest} />}
+      {/* Left: what needs you (the app's watch list, 小欧). Right: your own list and the week. */}
+      <div id="today-work" className="grid scroll-mt-4 gap-5 lg:grid-cols-2 lg:items-start">
+        <div className="min-w-0 space-y-5">
           <TodoCard todos={watchTodos} />
+          <AgentBriefCard {...briefs} />
         </div>
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
+          {journeyNudge && (
+            <Link href={`/journey?about=${encodeURIComponent(journeyNudge.about)}`} className="flex items-center gap-2 rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-sm transition-colors hover:bg-muted/60">
+              <NotebookPen className="size-4 shrink-0 text-primary" />
+              <span className="min-w-0 flex-1">{journeyNudge.about.split(" · ")[0]} 有结果了，要不要写两句心情？</span>
+              <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
+            </Link>
+          )}
           <PersonalTaskCard
             duplicateMailTaskCount={duplicateImportedTaskIds(ownTasks).length}
             tasks={ownTasks.map((t) => ({
@@ -440,90 +420,13 @@ export default async function DashboardPage({
             positions={positionOptions}
             applications={applicationOptions}
           />
-          {/* 小欧's 周复盘 above covers the week once it is on; the older card only without it. */}
-          {!(dbUser?.agentWeeklyReview && dbUser.defaultAiProvider) && <WeeklyReviewCard initial={weeklyReview} />}
+          {/* 小欧's 今日简报 / 周复盘 say the same once they are on; the older cards only without them. */}
+          {!agentBriefOn && <DailyDigestCard initial={dailyDigest} />}
+          {!agentReviewOn && <WeeklyReviewCard initial={weeklyReview} />}
         </div>
       </div>
 
-      {total > 0 && (
-        <section className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-xl px-5 py-4">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold tracking-tight">{trackPrefix}阶段转化概览</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              共 {total} 条投递 · {inProgress} 条进行中 · {offers} 个 Offer · 完整漏斗与简历/渠道转化见「转化率」
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Link href={`/insights${trackQueryOnly}`} className="inline-flex h-8 items-center gap-1 rounded-full border border-border/70 bg-card/80 px-3 text-xs font-medium hover:bg-muted">
-              查看转化分析 <ArrowUpRight className="size-3.5" />
-            </Link>
-            <ShareCardDialog stats={shareStats} />
-          </div>
-        </section>
-      )}
-
       {allTotal > 0 && <OnboardingCard steps={onboardingSteps} />}
     </div>
-  );
-}
-
-/** Semantic status colors remain stable across theme palettes. */
-const STAT_TONES = {
-  brand: {
-    badge: "bg-primary/12 text-primary",
-    value: "text-foreground",
-  },
-  amber: {
-    badge: "bg-amber-500/14 text-amber-600 dark:text-amber-400",
-    value: "text-amber-600 dark:text-amber-400",
-  },
-  emerald: {
-    badge: "bg-emerald-500/14 text-emerald-600 dark:text-emerald-400",
-    value: "text-emerald-600 dark:text-emerald-400",
-  },
-  slate: {
-    badge: "bg-foreground/[0.06] text-muted-foreground",
-    value: "text-muted-foreground",
-  },
-} as const;
-
-function StatCard({
-  label,
-  sub,
-  value,
-  href,
-  icon: Icon,
-  tone,
-}: {
-  label: string;
-  sub?: string;
-  value: number;
-  href: string;
-  icon: LucideIcon;
-  tone: keyof typeof STAT_TONES;
-}) {
-  const t = STAT_TONES[tone];
-  return (
-    <Link href={href} className="group block outline-none">
-      <Card className="stat-tile relative overflow-hidden rounded-xl transition-transform duration-300 ease-(--ease-apple) group-hover:-translate-y-0.5" data-tone={tone}>
-        <CardContent className="flex min-h-30 flex-col justify-between gap-3 py-1">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <p className="truncate text-[13px] font-semibold tracking-tight text-foreground/85">{label}</p>
-              {sub && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{sub}</p>}
-            </div>
-            <div className={`stat-icon flex size-9 shrink-0 items-center justify-center rounded-[11px] transition-transform duration-300 ease-(--ease-apple) group-hover:scale-105 ${t.badge}`}>
-              <Icon className="size-4" strokeWidth={2} />
-            </div>
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <p className={`text-4xl font-semibold tracking-tight tabular-nums ${t.value}`}>
-              {value}
-            </p>
-            <ArrowUpRight className="size-3.5 text-muted-foreground/50 opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
-          </div>
-        </CardContent>
-      </Card>
-    </Link>
   );
 }

@@ -46,6 +46,8 @@ const shiftInput = z.object({
   kind: z.enum(["stage", "event", "task", "position", "contact"]),
   id: z.string().min(1).max(100),
   days: z.number().int().min(-366).max(366),
+  /** 周视图: also to another time of day (timed items only). */
+  minutes: z.number().int().min(-24 * 60).max(24 * 60).optional(),
   /** 撤销 only: where the step's time came from before the move, put back. */
   source: z.enum(["email"]).nullish(),
 });
@@ -64,14 +66,19 @@ export async function shiftCalendarEntry(input: z.input<typeof shiftInput>): Pro
     const parsed = shiftInput.safeParse(input);
     if (!parsed.success) throw new UserFacingError("请刷新后重试");
     const { kind, id, days, source } = parsed.data;
-    if (days === 0) throw new UserFacingError("还在原来那天");
+    const minutes = parsed.data.minutes ?? 0;
+    if (days === 0 && minutes === 0) throw new UserFacingError("还在原来那天");
+    // A timed item moves by whole days (keeping its clock time), then by minutes.
+    const laterTimed = (date: Date, by: number) => new Date(laterLocal(date, by).getTime() + minutes * 60_000);
+    const noClock = () => new UserFacingError("这一项没有具体时间，只能改到别的日子");
     if (kind === "stage") {
       const row = await db.stageHistory.findFirst({
         where: { id, application: { userId: user.id } },
         select: { id: true, applicationId: true, stage: true, stageLabel: true, nextDeadline: true, nextDeadlineEnd: true, nextHasTime: true, scheduleSource: true, application: { select: { company: { select: { name: true } } } } },
       });
       if (!row?.nextDeadline) throw new UserFacingError("这一步已经没有时间了，请刷新");
-      const move = row.nextHasTime ? laterLocal : laterUtc;
+      if (minutes && !row.nextHasTime) throw noClock();
+      const move = row.nextHasTime ? laterTimed : laterUtc;
       const startsAt = move(row.nextDeadline, days);
       await db.$transaction(async (tx) => {
         await tx.stageHistory.update({ where: { id: row.id }, data: { nextDeadline: startsAt, nextDeadlineEnd: row.nextDeadlineEnd ? move(row.nextDeadlineEnd, days) : null, scheduleSource: source ?? null } });
@@ -85,6 +92,7 @@ export async function shiftCalendarEntry(input: z.input<typeof shiftInput>): Pro
       if (!event) throw new UserFacingError("这个日程已经不在了，请刷新");
       const now = new Date();
       if (event.allDay) {
+        if (minutes) throw noClock();
         const dateKey = keyPlus(event.dateKey, days);
         const startsAt = new Date(`${dateKey}T00:00:00`);
         const endsAt = event.endsAt ? new Date(`${keyPlus(localDayKey(event.endsAt), days)}T00:00:00`) : null;
@@ -92,9 +100,9 @@ export async function shiftCalendarEntry(input: z.input<typeof shiftInput>): Pro
         revalidate();
         return { label: event.title, startsAt: `${dateKey}T00:00:00.000Z`, hasTime: false, source: null };
       }
-      const startsAt = laterLocal(event.startsAt, days);
+      const startsAt = laterTimed(event.startsAt, days);
       await db.$transaction(async (tx) => {
-        await tx.calendarEvent.update({ where: { id: event.id }, data: { startsAt, endsAt: event.endsAt ? laterLocal(event.endsAt, days) : null, dateKey: localDayKey(startsAt), revision: { increment: 1 } } });
+        await tx.calendarEvent.update({ where: { id: event.id }, data: { startsAt, endsAt: event.endsAt ? laterTimed(event.endsAt, days) : null, dateKey: localDayKey(startsAt), revision: { increment: 1 } } });
         const offset = event.reminders[0]?.offsetMinutes;
         if (offset !== undefined) {
           if (startsAt.getTime() <= now.getTime()) await tx.eventReminder.deleteMany({ where: { eventId: event.id } });
@@ -110,7 +118,8 @@ export async function shiftCalendarEntry(input: z.input<typeof shiftInput>): Pro
     if (kind === "position") {
       const position = await db.position.findFirst({ where: { id, userId: user.id }, select: { id: true, title: true, deadline: true, company: { select: { name: true } } } });
       if (!position?.deadline) throw new UserFacingError("这个岗位已经没有截止日期了，请刷新");
-      const move = isUtcMidnight(position.deadline) ? laterUtc : laterLocal;
+      if (minutes && isUtcMidnight(position.deadline)) throw noClock();
+      const move = isUtcMidnight(position.deadline) ? laterUtc : laterTimed;
       const deadline = move(position.deadline, days);
       await db.position.update({ where: { id: position.id }, data: { deadline } });
       revalidate();
@@ -120,7 +129,8 @@ export async function shiftCalendarEntry(input: z.input<typeof shiftInput>): Pro
     if (kind === "contact") {
       const contact = await db.contact.findFirst({ where: { id, userId: user.id }, select: { id: true, name: true, nextFollowUpAt: true } });
       if (!contact?.nextFollowUpAt) throw new UserFacingError("这个跟进提醒已经不在了，请刷新");
-      const move = isUtcMidnight(contact.nextFollowUpAt) ? laterUtc : laterLocal;
+      if (minutes && isUtcMidnight(contact.nextFollowUpAt)) throw noClock();
+      const move = isUtcMidnight(contact.nextFollowUpAt) ? laterUtc : laterTimed;
       const nextFollowUpAt = move(contact.nextFollowUpAt, days);
       await db.contact.update({ where: { id: contact.id }, data: { nextFollowUpAt } });
       revalidate();
@@ -129,7 +139,8 @@ export async function shiftCalendarEntry(input: z.input<typeof shiftInput>): Pro
     }
     const task = await db.personalTask.findFirst({ where: { id, userId: user.id }, select: { id: true, title: true, dueDate: true, dueDateEnd: true } });
     if (!task?.dueDate) throw new UserFacingError("这条待办没有日期了，请刷新");
-    const move = isUtcMidnight(task.dueDate) ? laterUtc : laterLocal;
+    if (minutes && isUtcMidnight(task.dueDate)) throw noClock();
+    const move = isUtcMidnight(task.dueDate) ? laterUtc : laterTimed;
     const dueDate = move(task.dueDate, days);
     await db.personalTask.update({ where: { id: task.id }, data: { dueDate, dueDateEnd: task.dueDateEnd ? move(task.dueDateEnd, days) : null } });
     revalidate();
@@ -390,6 +401,39 @@ export async function listMailRules(): Promise<ActionResult<MailRule[]>> {
   return toActionResult(async () => {
     const user = await requireUser();
     return storedRules(user.id);
+  });
+}
+
+
+export type MailRulePreview = { count: number; total: number; onCalendar: number; samples: string[] };
+
+/**
+ * While a rule is typed: how many of the last 60 days' job-search mails it
+ * would have caught, with a few of their subjects — so a word that catches
+ * every interview invitation is noticed before it is saved.
+ */
+export async function previewMailRule(input: { field: string; text: string }): Promise<ActionResult<MailRulePreview>> {
+  return toActionResult(async () => {
+    const user = await requireUser();
+    const parsed = mailRuleInput.pick({ field: true, text: true }).safeParse(input);
+    if (!parsed.success) return { count: 0, total: 0, onCalendar: 0, samples: [] };
+    const tasks = await db.personalTask.findMany({
+      where: { userId: user.id, sourceMailKey: { not: null }, createdAt: { gte: new Date(Date.now() - 60 * 86_400_000) } },
+      select: { title: true, note: true, mailAppliedAt: true, mailEventId: true, mailUndoneAt: true },
+      orderBy: { createdAt: "desc" },
+      take: 500,
+    });
+    const rule: MailRule = { id: "preview", createdAt: "", action: "ignore", ...parsed.data };
+    const preview: MailRulePreview = { count: 0, total: tasks.length, onCalendar: 0, samples: [] };
+    for (const task of tasks) {
+      const headers = mailHeadersOf(task.note);
+      if (!mailRuleFor([rule], headers)) continue;
+      preview.count += 1;
+      if (!task.mailUndoneAt && (task.mailAppliedAt || task.mailEventId)) preview.onCalendar += 1;
+      const subject = (headers.subject || task.title).slice(0, 40);
+      if (preview.samples.length < 3 && !preview.samples.includes(subject)) preview.samples.push(subject);
+    }
+    return preview;
   });
 }
 
