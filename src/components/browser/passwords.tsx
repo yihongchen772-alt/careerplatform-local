@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, Eye, EyeOff, KeyRound, Settings2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -16,8 +16,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { Infobar } from "@/components/browser/infobar";
-import type { DesktopBridge, LoginOffer, LoginState, SavedLogin } from "@/types/desktop-bridge";
+import type { DesktopBridge, LoginOffer, LoginState, SavedLogin, SavedLoginId } from "@/types/desktop-bridge";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 
 /**
  * 网申浏览器 saved passwords, Chrome-style: an offer to keep an account after
@@ -28,9 +29,16 @@ import { Input } from "@/components/ui/input";
 export function useSavedLogins(bridge: DesktopBridge | undefined) {
   const [states, setStates] = useState<Record<number, LoginState>>({});
   const [offer, setOffer] = useState<LoginOffer | null>(null);
+  const toldFrom = useRef<Record<number, string>>({});
   useEffect(() => {
     if (!bridge) return;
     const offState = bridge.onLoginState?.(({ tabId, state }) => {
+      // Filled with an account kept at another company of the same platform: said once per tab and account.
+      const told = state?.filled && state.filledFrom ? `${state.site}|${state.filled}` : "";
+      if (told && toldFrom.current[tabId] !== told) {
+        toldFrom.current[tabId] = told;
+        toast.success(`已填好登录框：用的是 ${state!.filledFrom} 保存的账号（同一个招聘平台）`, { description: "登录成功后会给这家也存一份，不用再点保存。" });
+      }
       setStates((previous) => {
         const next = { ...previous };
         if (state) next[tabId] = state;
@@ -72,7 +80,7 @@ export function PasswordKeyButton({
           <button
             type="button"
             aria-label="保存的密码"
-            title={filled ? `已填入保存的账号 ${state.filled}` : state.accounts.length ? `${state.site} 有 ${state.accounts.length} 个保存的账号` : "保存的密码"}
+            title={filled ? (state.filledFrom ? `已填入 ${state.filledFrom} 保存的账号 ${state.filled}（同一招聘平台）` : `已填入保存的账号 ${state.filled}`) : state.accounts.length ? `${state.site} 有 ${state.accounts.length} 个保存的账号` : "保存的密码"}
             className={cn("grid size-7 shrink-0 place-items-center rounded-full transition-colors hover:bg-muted xl:size-8", filled ? "text-primary" : "text-muted-foreground")}
           />
         }
@@ -94,11 +102,11 @@ export function PasswordKeyButton({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              <DropdownMenuLabel>同一平台的其他公司账号</DropdownMenuLabel>
+              <DropdownMenuLabel>同一招聘平台其他公司的账号</DropdownMenuLabel>
               {state.nearby.slice(0, 6).map((account) => (
                 <DropdownMenuItem key={account.id} onClick={() => fill(account.id)}>
                   <span className="truncate">{account.username || "（没有账号名）"}</span>
-                  <span className="ml-auto max-w-28 truncate text-xs text-muted-foreground">{account.site}</span>
+                  <span className="ml-auto max-w-28 truncate text-xs text-muted-foreground">{state.filled === account.username && state.filledFrom === account.site ? "已填" : account.site}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>
@@ -157,6 +165,7 @@ export function LoginOfferInfobar({ bridge, offer, onDone }: { bridge: DesktopBr
 /** 密码管理: every kept account, shown only on a click; sites never asked about. */
 export function PasswordManagerDialog({ bridge, open, onOpenChange }: { bridge: DesktopBridge; open: boolean; onOpenChange: (open: boolean) => void }) {
   const [data, setData] = useState<{ logins: SavedLogin[]; never: { realm: string; site: string }[] } | null>(null);
+  const [ids, setIds] = useState<{ enabled: boolean; ids: SavedLoginId[] } | null>(null);
   const [shown, setShown] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState<string | null>(null);
   const hide = (id: string) => setShown((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
@@ -166,11 +175,15 @@ export function PasswordManagerDialog({ bridge, open, onOpenChange }: { bridge: 
     if (!open) return;
     let alive = true;
     void bridge.logins?.().then((value) => { if (alive) setData(value); });
+    void bridge.loginIds?.().then((value) => { if (alive) setIds(value); });
     return () => { alive = false; };
   }, [bridge, open]);
 
   async function refresh() {
     setData((await bridge.logins?.()) ?? null);
+  }
+  async function refreshIds() {
+    setIds((await bridge.loginIds?.()) ?? null);
   }
 
   const term = query.trim().toLowerCase();
@@ -181,7 +194,7 @@ export function PasswordManagerDialog({ bridge, open, onOpenChange }: { bridge: 
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>密码管理</DialogTitle>
-          <DialogDescription>网申浏览器里保存的网站账号。密码加密存在这台电脑上，不会上传、同步，也不进数据备份；查看时 Mac 会先要 Touch ID。</DialogDescription>
+          <DialogDescription>网申浏览器里保存的网站账号。密码加密存在这台电脑上，不会上传、同步，也不进数据备份；查看时 Mac 会先要 Touch ID。同一招聘平台（如北森、Moka、飞书）换一家公司登录时，会自动用你在那个平台存过的账号。</DialogDescription>
         </DialogHeader>
         {!bridge.logins ? (
           <p className="text-sm text-muted-foreground">请更新到最新版的求职罗盘桌面 App。</p>
@@ -224,6 +237,35 @@ export function PasswordManagerDialog({ bridge, open, onOpenChange }: { bridge: 
                   </li>
                 ))}
               </ul>
+            )}
+            {ids && (
+              <div className="space-y-1.5">
+                <label className="flex items-start gap-2 rounded-xl border p-3">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={ids.enabled}
+                    onCheckedChange={async (checked) => { setIds((await bridge.loginIdsEnabled?.(checked === true)) ? { ...ids, enabled: checked === true } : ids); }}
+                  />
+                  <span className="text-sm">
+                    <span className="font-medium">记住登录用的手机号 / 邮箱</span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      在登录框点「获取验证码」或「登录」时记下填的手机号、邮箱，下次打开这个网站（或同一招聘平台的其他公司，比如都是北森的两家）自动填好，只差验证码。没记过的招聘网站会用网申资料里的手机号、邮箱。
+                    </span>
+                  </span>
+                </label>
+                {ids.ids.length > 0 && (
+                  <ul className="max-h-40 divide-y overflow-y-auto rounded-xl border">
+                    {ids.ids.map((entry) => (
+                      <li key={entry.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+                        <span className="min-w-0 flex-1 truncate" title={entry.site}>{entry.site}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">{entry.kind === "phone" ? "手机号" : entry.kind === "email" ? "邮箱" : "账号"}</span>
+                        <code className="max-w-48 truncate rounded bg-muted px-2 py-0.5 text-xs">{entry.value}</code>
+                        <Button size="icon-sm" variant="ghost" aria-label="不再记住" title="不再记住" onClick={async () => { await bridge.loginIdDelete?.(entry.id); await refreshIds(); }}><Trash2 className="size-4" /></Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
             {data.never.length > 0 && (
               <div className="space-y-1.5">

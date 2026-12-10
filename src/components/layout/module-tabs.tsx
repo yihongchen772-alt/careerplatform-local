@@ -12,6 +12,7 @@ export const MODULE_CLUSTERS = {
     { href: "/leads", label: "秋招信息库" },
     { href: "/companies", label: "企业名录" },
     { href: "/pool", label: "候选岗位池" },
+    { href: "/lists", label: "我的清单" },
     { href: "/browser", label: "网申浏览器" },
   ] satisfies ModuleTabItem[],
   applications: [

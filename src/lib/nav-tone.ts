@@ -21,6 +21,7 @@ const TONES: [prefix: string, tone: Tone][] = [
   ["/interviews", "indigo"],
   ["/question-banks", "blue"],
   ["/companies", "cyan"],
+  ["/lists", "amber"],
   ["/compare", "green"],
   ["/library", "amber"],
   ["/contacts", "teal"],

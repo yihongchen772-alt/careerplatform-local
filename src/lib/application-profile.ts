@@ -132,6 +132,7 @@ export const PERSONAL_FIELDS = [
   { key: "height", label: "身高（cm）", hint: "175", private: true },
   { key: "weight", label: "体重（kg）", hint: "65", private: true },
   { key: "colorVision", label: "色盲 / 色弱", hint: "无", private: true },
+  { key: "bloodType", label: "血型", hint: "O 型", private: true },
   { key: "onlyChild", label: "是否独生子女", hint: "是 / 否", private: true },
   { key: "religion", label: "宗教信仰", hint: "无", private: true },
   { key: "relativeInCompany", label: "有无亲属在应聘单位", hint: "无", private: true },
@@ -179,7 +180,11 @@ export const EXTRA_FIELDS = [
   // One-line 研究方向 boxes want the topic, not the paragraph: typed short by hand on 9 sites (v1.34).
   { key: "researchTopic", label: "研究方向（简短）", hint: "一句话方向名：多传感器融合导航；空着就从上面一栏取" },
   { key: "rank", label: "成绩排名", hint: "前 10% / 5/120" },
+  // 北森 / iTalent ask it in the 硕士 block.
+  { key: "masterType", label: "硕士类型（学硕 / 专硕）", hint: "学术型硕士 / 专业型硕士" },
   { key: "acceptAdjust", label: "是否接受调剂", hint: "是 / 否" },
+  // 「是否接受工作地变更 / 可接受调剂工作地」: where, not which job.
+  { key: "acceptRelocate", label: "是否接受调剂工作地", hint: "是 / 否" },
   // 国企 / 海康 / 浩鲸 forms ask where the opening was seen.
   { key: "jobSource", label: "招聘信息来源", hint: "学校就业网 / 公司官网 / 牛客" },
   { key: "courses", label: "主修课程", hint: "自动控制原理、机器人学、……", multiline: true },

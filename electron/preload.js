@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("desktopUpdates", {
   getState: () => ipcRenderer.invoke("updates:get-state"),
@@ -33,6 +33,20 @@ contextBridge.exposeInMainWorld("desktopTheme", {
 contextBridge.exposeInMainWorld("desktopBridge", {
   navigate: (url) => ipcRenderer.invoke("browser:navigate", url),
   openUrl: (url, options) => ipcRenderer.invoke("browser:open-url", url, options),
+  // 我的清单: Markdown 投递清单 read from disk (only files the applicant picked or dropped).
+  listsRecent: () => ipcRenderer.invoke("lists:recent"),
+  listsPick: () => ipcRenderer.invoke("lists:pick"),
+  listsAdd: (paths) => ipcRenderer.invoke("lists:add", paths),
+  listsRead: (filePath) => ipcRenderer.invoke("lists:read", filePath),
+  listsRemove: (filePath) => ipcRenderer.invoke("lists:remove", filePath),
+  listsReveal: (filePath) => ipcRenderer.invoke("lists:reveal", filePath),
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || "";
+    } catch {
+      return "";
+    }
+  },
   back: () => ipcRenderer.invoke("browser:back"),
   forward: () => ipcRenderer.invoke("browser:forward"),
   reload: () => ipcRenderer.invoke("browser:reload"),
@@ -157,6 +171,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   loginCopy: (id) => ipcRenderer.invoke("browser:login-copy", id),
   loginDelete: (id) => ipcRenderer.invoke("browser:login-delete", id),
   loginNeverRemove: (realm) => ipcRenderer.invoke("browser:login-never-remove", realm),
+  // 手机号 / 邮箱 typed to log in: kept to fill the login box next time.
+  loginIds: () => ipcRenderer.invoke("browser:login-ids"),
+  loginIdDelete: (id) => ipcRenderer.invoke("browser:login-id-delete", id),
+  loginIdsEnabled: (enabled) => ipcRenderer.invoke("browser:login-ids-enabled", enabled),
   onLoginOffer: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on("browser:login-offer", listener);

@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const { ipcMain, WebContentsView, BrowserWindow, Menu, session, shell, app, clipboard, dialog } = require("electron");
 const fs = require("fs");
 const path = require("path");
-const { createLoginStore, loginRealm, realmLabel, noteLanding, inheritedJdFits } = require("./saved-logins");
+const { createLoginStore, loginRealm, realmLabel, noteLanding, inheritedJdFits, loginIdKind, sameAccountSpace } = require("./saved-logins");
 const { historyMarkAt, historySinceMark, recordedMark } = require("./history-mark");
 const { browserPartitionForProfile, DEFAULT_BROWSER_PARTITION } = require("./profiles.cjs");
 const {
@@ -494,6 +494,48 @@ function fillLoginFields(username, password, overwrite) {
   return { filled: changed };
 }
 
+// Injected into one frame: the login name last used there (手机号 / 邮箱) into
+// the empty box browser-guest-preload.js marked as asking for it.
+function fillLoginIdentifier(value, kind) {
+  const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  const box = Array.from(document.querySelectorAll("input[data-cp-login-id]"))
+    .find((el) => el.getAttribute("data-cp-login-id") === kind && visible(el) && !el.value && !el.disabled && !el.readOnly);
+  if (!box) return { filled: false };
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  setter.call(box, value);
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+  box.dispatchEvent(new Event("change", { bubbles: true }));
+  box.setAttribute("data-cp-saved-login", "1");
+  box.style.backgroundColor = "rgb(232, 240, 254)";
+  return { filled: true };
+}
+
+// A phone / email from 网申资料 goes into a login box no login name was kept
+// for only on a secure recruiting site — not on any page that draws a 手机号 box.
+const RECRUITING_HOST = /(?:^|[.-])(?:career|careers|job|jobs|hr|zhaopin|campus|recruit|recruitment|talent|talents|hire|hiring|xiaozhao|joinus)(?:[.-]|$)|(?:^|\.)(?:zhiye\.com|beisen\.com|mokahr\.com|hotjob\.cn|dayee\.com|italent\.cn|feishu\.cn|nowcoder\.com|liepin\.com|51job\.com|zhipin\.com|lagou\.com|shixiseng\.com|wintalent\.cn|zhaopin\.com)$/i;
+function profileFallbackAllowed(url, tab) {
+  if (!autoFillAllowed(url)) return false;
+  try {
+    return !!tab?.positionId || RECRUITING_HOST.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+let contactCache = null;
+async function profileContact(kind, pageUrl) {
+  if (!contactCache || Date.now() - contactCache.at > 5 * 60_000) {
+    try {
+      const res = await fetch(`http://localhost:${port}/api/desktop-browser/profile?contextKey=${encodeURIComponent(portalContext(pageUrl))}&url=${encodeURIComponent(pageUrl)}`, { signal: AbortSignal.timeout(5000) });
+      const profile = res.ok ? await res.json() : null;
+      contactCache = { at: Date.now(), phone: typeof profile?.phone === "string" ? profile.phone.trim() : "", email: typeof profile?.email === "string" ? profile.email.trim() : "" };
+    } catch {
+      return null;
+    }
+  }
+  const value = kind === "email" ? contactCache.email : contactCache.phone;
+  return value && loginIdKind(value) === (kind === "email" ? "email" : "phone") ? value.replace(/^\+86[-\s]?(?=1\d{10}$)/, "") : null;
+}
+
 function fillOtpInPage(rawCode) {
   const code = String(rawCode || "").trim();
   if (!code) return { filled: false };
@@ -602,10 +644,8 @@ async function loginFramesFor(tab, realm, sameOrigin = false) {
   for (const frame of allFrames(tab.view.webContents)) {
     const frameRealm = loginRealm(frame.url);
     if (!frameRealm) continue;
-    let matches = frameRealm === realm;
-    if (!matches && sameOrigin) {
-      try { matches = new URL(frame.url).origin === new URL(realm.replace(/\?.*$/, "")).origin; } catch { matches = false; }
-    }
+    // 「其他账号」: another company's part of the same host or recruiting platform.
+    const matches = frameRealm === realm || (sameOrigin && sameAccountSpace(frameRealm, realm));
     if (!matches) continue;
     const hasBox = await frame.executeJavaScript('Array.from(document.querySelectorAll(\'input[type="password"]\')).some((el) => el.getClientRects().length > 0)').catch(() => false);
     if (hasBox) frames.push(frame);
@@ -2390,8 +2430,16 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     try {
       const store = logins();
       if (store.isNever(realm)) return;
+      if (username) store.rememberId(realm, username);
       const status = store.status(realm, username, password);
       if (status === "same") return;
+      // The same account and password kept for another company of this platform:
+      // the applicant already said yes to keeping it, so this company gets it too.
+      if (status === "new" && store.keptNearby(realm, username, password)) {
+        store.save(realm, username, password);
+        sendLoginState(tab, { site: realmLabel(realm), realm, accounts: store.forRealm(realm).map(({ id, username: name }) => ({ id, username: name })), nearby: [], filled: null });
+        return;
+      }
       pendingLogins.set(tab.id, { realm, username, password, at: Date.now() });
       send("browser:login-offer", { tabId: tab.id, site: realmLabel(realm), username, update: status === "changed" });
     } catch (error) {
@@ -2501,24 +2549,79 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       const accounts = store.forRealm(realm).map(({ id, username }) => ({ id, username }));
       const nearby = store.nearby(realm).map(({ id, username, site }) => ({ id, username, site }));
       let filled = null;
+      let filledFrom = null;
       // One kept account for this site and an empty form: fill it, like Chrome.
-      if (accounts.length === 1 && autoFillAllowed(frame.url)) {
-        const login = store.get(accounts[0].id);
-        if (login) {
-          const result = await frame.executeJavaScript(`(${fillLoginFields.toString()})(${JSON.stringify(login.username)}, ${JSON.stringify(login.password)}, false)`).catch(() => null);
-          if (result && result.filled) {
-            filled = login.username;
-            store.touch(login.id);
-          }
+      // None here, but one account kept at the platform's other companies
+      // (two companies both on 北森): that one, said where it came from.
+      const login = !autoFillAllowed(frame.url) ? null
+        : accounts.length === 1 ? store.get(accounts[0].id)
+          : !accounts.length ? store.onlyNearby(realm) : null;
+      if (login) {
+        const result = await frame.executeJavaScript(`(${fillLoginFields.toString()})(${JSON.stringify(login.username)}, ${JSON.stringify(login.password)}, false)`).catch(() => null);
+        if (result && result.filled) {
+          filled = login.username;
+          if (login.realm !== realm) filledFrom = login.site;
+          store.touch(login.id);
         }
       }
       // Like Chrome, the key icon only shows when there is something to fill.
-      sendLoginState(tab, accounts.length || nearby.length ? { site: realmLabel(realm), realm, accounts, nearby, filled } : null);
+      sendLoginState(tab, accounts.length || nearby.length ? { site: realmLabel(realm), realm, accounts, nearby, filled, filledFrom } : null);
     } catch (error) {
       console.error("[saved-logins] could not offer a login", error.message);
     }
   });
   handle("browser:login-state", (_e, tabId) => loginStates.get(tabId) || null);
+  // 获取验证码 / 登录 clicked with a 手机号 or 邮箱 typed: kept for this site.
+  ipcMain.on("browser-guest:login-id", (event, payload) => {
+    const tab = tabForSender(event.sender);
+    const frame = event.senderFrame;
+    const realm = frame ? loginRealm(frame.url) : null;
+    const value = typeof payload?.value === "string" ? payload.value.trim().slice(0, 80) : "";
+    const boxKind = typeof payload?.kind === "string" ? payload.kind : "";
+    if (!tab || !realm || !value) return;
+    const kind = loginIdKind(value.replace(/^\+86[-\s]?(?=1\d{10}$)/, ""));
+    const fits = boxKind === "phone" ? kind === "phone" : boxKind === "email" ? kind === "email" : boxKind === "either" ? kind === "phone" || kind === "email" : boxKind === "account" ? !!kind : false;
+    if (!fits) return;
+    try {
+      logins().rememberId(realm, value);
+    } catch (error) {
+      console.error("[saved-logins] could not keep a login name", error.message);
+    }
+  });
+  // An empty login box asking for a 手机号 / 邮箱: the one last used here (or at
+  // another company of the same platform), else 网申资料's on a recruiting site.
+  ipcMain.on("browser-guest:login-id-form", async (event, payload) => {
+    const tab = tabForSender(event.sender);
+    const frame = event.senderFrame;
+    const realm = frame ? loginRealm(frame.url) : null;
+    if (!tab || !frame || !realm || !autoFillAllowed(frame.url)) return;
+    const kinds = (Array.isArray(payload?.kinds) ? payload.kinds : []).filter((kind) => ["phone", "email", "either", "account"].includes(kind)).slice(0, 4);
+    if (!kinds.length) return;
+    try {
+      const store = logins();
+      if (!store.idsEnabled() || store.isNever(realm)) return;
+      // A kept password account fills this form itself, name and password together.
+      if (payload.hasPassword && (store.forRealm(realm).length || store.onlyNearby(realm))) return;
+      for (const kind of kinds) {
+        let value = store.idFor(realm, kind === "either" ? "account" : kind)?.value || null;
+        if (value && kind === "either" && !["phone", "email"].includes(loginIdKind(value))) value = null;
+        if (!value && kind !== "account" && profileFallbackAllowed(frame.url, tab)) value = await profileContact(kind === "email" ? "email" : "phone", frame.url);
+        if (!value || frame.isDestroyed?.()) continue;
+        await frame.executeJavaScript(`(${fillLoginIdentifier.toString()})(${JSON.stringify(value)}, ${JSON.stringify(kind)})`).catch(() => null);
+      }
+    } catch (error) {
+      console.error("[saved-logins] could not fill a login name", error.message);
+    }
+  });
+  handle("browser:login-ids", () => {
+    const store = logins();
+    return { enabled: store.idsEnabled(), ids: store.idList() };
+  });
+  handle("browser:login-id-delete", (_e, id) => ({ ok: typeof id === "string" && logins().removeId(id) }));
+  handle("browser:login-ids-enabled", (_e, enabled) => {
+    logins().setIdsEnabled(enabled !== false);
+    return { enabled: logins().idsEnabled() };
+  });
   ipcMain.on("browser-guest:otp-form", (event, payload) => {
     const tab = tabForSender(event.sender);
     if (!tab) return;
@@ -4544,7 +4647,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         true,
         { flushImmediately: true, immediateConfirm: true }
       );
-      if (result?.handTyped) recordFillStats(url, { typed: result.handTyped });
+      const fresh = freshHandTyped(tab, url, result);
+      if (fresh) recordFillStats(url, { typed: fresh });
       return result || { saved: 0 };
     } catch {
       return { saved: 0 };
@@ -4566,27 +4670,45 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       // Several boxes typed by hand after 一键填写 = boxes it missed: keep the
       // page's structure (never the values) so the next round can fix them.
       // Counted per page since the fill: captures run on every blur, one box at a time.
-      if (result.handTyped && tab.filledAt && Date.now() - tab.filledAt < 6 * 3_600_000) {
+      const fresh = freshHandTyped(tab, tab.view.webContents.getURL(), result);
+      if (fresh && tab.filledAt && Date.now() - tab.filledAt < 6 * 3_600_000) {
         const page = tab.view.webContents.getURL().split("#")[0];
         if (tab.typedPage !== page) { tab.typedPage = page; tab.typedSinceFill = 0; }
-        tab.typedSinceFill = (tab.typedSinceFill || 0) + result.handTyped;
+        tab.typedSinceFill = (tab.typedSinceFill || 0) + fresh;
         if (tab.typedSinceFill >= AUTO_SAMPLE_TYPED) captureSample(tab, `自动保存：一键填写后手填了 ${tab.typedSinceFill} 个字段`, { auto: true }).catch(() => {});
       }
       // Typed by hand where 一键填写 never ran (国机 / 猎聘 on 10-31): keep the page's structure
       // too once several boxes went that way, so why it wasn't filled can be looked at.
-      else if (result.handTyped && !tab.filledAt) {
+      else if (fresh && !tab.filledAt) {
         const page = tab.view.webContents.getURL().split("#")[0];
         if (tab.unfilledPage !== page) { tab.unfilledPage = page; tab.typedUnfilled = 0; }
-        tab.typedUnfilled = (tab.typedUnfilled || 0) + result.handTyped;
+        tab.typedUnfilled = (tab.typedUnfilled || 0) + fresh;
         if (tab.typedUnfilled >= AUTO_SAMPLE_UNFILLED) captureSample(tab, `自动保存：没用一键填写，手填了 ${tab.typedUnfilled} 个字段`, { auto: true }).catch(() => {});
       }
-      if (result.handTyped) recordFillStats(tab.view.webContents.getURL(), { typed: result.handTyped });
+      if (fresh) recordFillStats(tab.view.webContents.getURL(), { typed: fresh });
       nudgeToFill(tab).catch(() => {});
       return result;
     } finally {
       savingAnswersForTabs.delete(tab.id);
     }
   });
+}
+
+/** Boxes typed by hand that were not counted yet on this page: saving runs on every blur and
+ * reports every typed box on the page each time, so each one is counted once per page. */
+function freshHandTyped(tab, rawUrl, result) {
+  if (!result?.handTyped) return 0;
+  const keys = Array.isArray(result.handTypedKeys) ? result.handTypedKeys : null;
+  if (!keys || !keys.length) return 0;
+  const page = String(rawUrl || "").split("#")[0];
+  if (tab.typedKeysPage !== page) { tab.typedKeysPage = page; tab.typedKeys = new Set(); }
+  let fresh = 0;
+  for (const key of keys) {
+    if (tab.typedKeys.has(key)) continue;
+    tab.typedKeys.add(key);
+    fresh++;
+  }
+  return fresh;
 }
 
 // 网申样本: form structures saved for fixing autofill — by 「这页没填好」 or

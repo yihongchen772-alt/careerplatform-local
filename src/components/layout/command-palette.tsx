@@ -171,6 +171,7 @@ export function CommandPalette({
       { id: "nav:applications", group: "页面导航", title: "投递记录与看板", keywords: "applications 投递 看板 进度", icon: Briefcase, run: go("/applications") },
       { id: "nav:browser", group: "页面导航", title: "智能网申浏览器", keywords: "browser 网申 自动填充 预填", icon: Globe, run: go("/browser") },
       { id: "nav:pool", group: "页面导航", title: "候选岗位池", keywords: "pool 候选池 岗位 jd", icon: FolderOpen, run: go("/pool") },
+      { id: "nav:lists", group: "页面导航", title: "我的清单（Markdown 投递清单）", keywords: "lists md markdown 清单 网申链接 投递清单", icon: FileText, run: go("/lists") },
       { id: "nav:leads", group: "页面导航", title: "秋招信息库 & 官网找岗", keywords: "leads 校招表 找岗位 发现", icon: Search, run: go("/leads") },
       { id: "nav:calendar", group: "页面导航", title: "笔面试日程与待办", keywords: "calendar 日历 日程 提醒", icon: Calendar, run: go("/calendar") },
       { id: "nav:resumes", group: "页面导航", title: "简历版本与定制", keywords: "resumes 简历 pdf 体检 定制", icon: FileText, run: go("/resumes") },

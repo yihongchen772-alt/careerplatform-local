@@ -805,6 +805,9 @@ function assertTrustedMainFrame(event) {
   }
 }
 
+// 我的清单: Markdown 投递清单 opened from disk (electron/md-lists.js).
+require("./md-lists").setupMdLists({ ipcMain, dialog, shell, getDataDir: () => activeProfileDataDir(), getMainWindow: () => mainWindow, assertTrusted: assertTrustedMainFrame });
+
 ipcMain.handle("profiles:list", (event) => {
   assertTrustedMainFrame(event);
   const payload = listProfilesPayload();

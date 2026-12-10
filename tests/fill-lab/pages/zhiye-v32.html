@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>虚构科技 校园招聘 · 申请表</title>
+<style>
+body{font:14px sans-serif;margin:20px}
+.ant-form-item{margin:12px 0;max-width:520px}
+.ant-form-item-label label{color:#555}
+h3{margin-top:24px}
+</style>
+</head>
+<body>
+<!-- v3.2: wordings seen typed by hand on 北森 / iTalent forms in 12 月 (labels only, values made up). -->
+<form onsubmit="return false">
+  <h3>基本信息</h3>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>姓名</label></div><input id="t-name"></div>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>职称</label></div><input id="t-title"></div>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>职称证书编号</label></div><input id="t-title-no"></div>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>血型</label></div><input id="t-blood"></div>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>推荐码</label></div><input id="t-ref"></div>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>是否接受工作地变更</label></div>
+    <label><input type="radio" name="reloc" value="1">是</label><label><input type="radio" name="reloc" value="0">否</label></div>
+
+  <h3>其他问题</h3>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>你是从何处得到招聘信息</label></div><input id="t-source"></div>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>你是否有朋友在本公司上班</label></div>
+    <label><input type="radio" name="friend" value="1">是</label><label><input type="radio" name="friend" value="0">否</label></div>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>除了轻微交通违例外，您是否有违法记录？</label></div>
+    <label><input type="radio" name="law" value="1">是</label><label><input type="radio" name="law" value="0">否</label></div>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>你是否曾因违纪受到学校处分或被公司解雇？如有请说明原因。</label></div><textarea id="t-discipline"></textarea></div>
+  <div class="ant-form-item"><div class="ant-form-item-label"><label>是否直博或硕博连读</label></div>
+    <label><input type="radio" name="phd" value="1">是</label><label><input type="radio" name="phd" value="0">否</label></div>
+
+  <h3>教育经历</h3>
+  <!-- 北森's school box: a hot-school list shows at once; matches for the typed name come from the
+       server later, and the search only runs on keyup. A name not picked from the list is wiped on blur. -->
+  <div class="edu-block">
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">学校名称</label></div>
+      <div class="form-item__control"><div class="phoenix-auto-complete-container"><div class="phoenix-input"><input id="e-school" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">专业名称</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="e-major" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">开始时间</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="e-start" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">结束时间</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="e-end" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">学制</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="e-years" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">所在校区</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="e-campus" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">学硕/专硕</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="e-mtype" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">海外学习经历时长</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="e-abroad" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+  </div>
+  <!-- A block the site filled from the résumé itself, with a school 网申资料 does not hold. -->
+  <div class="edu-block">
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">学校名称</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="f-school" class="phoenix-input__input" type="text" placeholder="请输入" value="示例理工大学"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">专业名称</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="f-major" class="phoenix-input__input" type="text" placeholder="请输入" value="自动化"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">开始时间</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="f-start" class="phoenix-input__input" type="text" placeholder="请输入" value="2016-09"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">结束时间</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="f-end" class="phoenix-input__input" type="text" placeholder="请输入" value="2020-06"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">学制</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="f-years" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">所在校区</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="f-campus" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">学硕/专硕</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="f-mtype" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+    <div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">海外学习经历时长</label></div>
+      <div class="form-item__control"><div class="phoenix-input"><input id="f-abroad" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>
+  </div>
+
+  <h3>获奖情况</h3>
+  <div class="award-block">
+    <div class="ant-form-item"><div class="ant-form-item-label"><label>奖项名称</label></div><input id="a-name"></div>
+    <div class="ant-form-item"><div class="ant-form-item-label"><label>获奖时间</label></div><input id="a-date" placeholder="YYYY-MM"></div>
+    <div class="ant-form-item"><div class="ant-form-item-label"><label>获奖描述</label></div><textarea id="a-desc"></textarea></div>
+  </div>
+</form>
+<script>
+(() => {
+  const input = document.getElementById("e-school");
+  const pop = document.createElement("div");
+  pop.className = "phoenix-popover";
+  pop.style.cssText = "position:absolute;display:none;background:#fff;border:1px solid #ddd;min-width:200px;z-index:9";
+  document.body.appendChild(pop);
+  let picked = "";
+  const show = (names) => {
+    const r = input.getBoundingClientRect();
+    pop.style.left = `${r.left + window.scrollX}px`; pop.style.top = `${r.bottom + window.scrollY}px`;
+    pop.innerHTML = `<div class="phoenix-selectList"><div class="phoenix-selectList__list">${names.map((n) => `<div class="phoenix-selectList__listItem">${n}</div>`).join("")}</div></div>`;
+    pop.style.display = names.length ? "block" : "none";
+  };
+  const SCHOOLS = ["复旦大学", "复旦大学上海医学院", "南京大学", "东南大学"];
+  let timer = 0;
+  input.addEventListener("focus", () => show(["清华大学", "北京大学"]));
+  input.addEventListener("keyup", () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    timer = setTimeout(() => show(SCHOOLS.filter((n) => q && n.includes(q))), 1300);
+  });
+  pop.addEventListener("click", (e) => {
+    const item = e.target.closest(".phoenix-selectList__listItem");
+    if (!item) return;
+    picked = item.textContent.trim();
+    input.value = picked;
+    pop.style.display = "none";
+  });
+  input.addEventListener("blur", () => setTimeout(() => { if (input.value !== picked) input.value = ""; pop.style.display = "none"; }, 300));
+})();
+</script>
+</body>
+</html>

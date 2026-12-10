@@ -8,6 +8,12 @@ import { MEMORY_CATEGORIES, MEMORY_LISTS, memoryAnchor, memoryContent, memoryVal
 // a blank is written in straight away — with 撤销, and never over anything
 // already there. Everything else still goes to 待核对.
 
+/** Facts only taken from an answer that reads like one. */
+const VALUE_GUARD: Record<string, RegExp> = {
+  masterType: /学硕|专硕|学术|专业/,
+  bloodType: /^(?:A|B|AB|O|RH|不详|未知)/i,
+};
+
 /** 网申资料 fields a hand-typed answer may fill while they are blank. */
 export const LEARNABLE_FACTS: Record<string, string> = {
   ...Object.fromEntries([...EXTRA_FIELDS, ...SOCIAL_FIELDS, ...PERSONAL_FIELDS].map((field) => [field.key, field.label])),
@@ -38,9 +44,11 @@ const LABEL_KEYS: Array<[RegExp, string, RegExp?]> = [
   [/(?:身份证|公民身份|证件)(?:号|号码|编号)?|\bid.?(?:number|card|no)\b/i, "idNumber", /类型|种类|有效期|正面|反面|照片|扫描|签发|机关|地址|住址|父|母|配偶|紧急|推荐/],
   [/研究方向|研究领域|research (?:direction|interest|area)/i, "researchDirection"],
   [/成绩排名|专业排名|绩点排名|年级排名|班级排名|学习成绩排名/, "rank"],
+  [/学硕|专硕|硕士类型|学术型硕士|专业型硕士/, "masterType"],
   [/主修课程|专业课程|核心课程|主要课程/, "courses"],
   [/调剂|是否服从/, "acceptAdjust", /工作地|城市|地点/],
-  [/招聘信息来源|信息来源|获知渠道|了解渠道|得知渠道|从何处得知/, "jobSource"],
+  [/工作地(?:点)?(?:变更|调剂)|调剂工作地|服从工作地|接受异地/, "acceptRelocate", /城市名|哪些城市|意向城市/],
+  [/招聘信息来源|信息来源|获知渠道|获取渠道|了解渠道|得知渠道|从何处得知|何处得到|从哪里得到|得到招聘信息/, "jobSource"],
   [/(?:^|[^a-z])qq(?:号|号码)?(?:$|[^a-z])/i, "qq"],
   [/个人主页|个人网站|作品链接|作品集|个人博客|github|portfolio|personal (?:website|homepage)/i, "homepage", /linkedin|领英/i],
   [/实验室|课题组/, "lab", /是否|安全/],
@@ -59,6 +67,7 @@ const LABEL_KEYS: Array<[RegExp, string, RegExp?]> = [
   [/^身高/, "height"],
   [/^体重/, "weight"],
   [/色盲|色弱/, "colorVision"],
+  [/^血型/, "bloodType"],
   [/独生子女/, "onlyChild"],
   [/宗教信仰/, "religion"],
   [/参加工作时间/, "firstWorkDate"],
@@ -185,6 +194,8 @@ export function learnFromPage(base: ApplicationProfile, user: { preferredCities:
       }
     }
     if (!key || !Object.hasOwn(LEARNABLE_FACTS, key) || PER_COMPANY.has(key) || handled.has(key)) continue;
+    // A 本科 block's 「学硕/专硕」 answered 「无」 says nothing about the 硕士 one.
+    if (VALUE_GUARD[key] && !VALUE_GUARD[key].test(value)) continue;
     handled.add(key);
     const ref = key === "preferredCities" ? "user:preferredCities" : `extras:${key}`;
     const stored = key === "preferredCities" ? (preferredCities ?? user.preferredCities ?? "") : (profile.extras[key] || "");

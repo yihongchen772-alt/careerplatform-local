@@ -64,6 +64,51 @@ function inheritedJdFits(jdUrl, landing, pageUrls) {
   return !seen.length || seen.some((realm) => allowed.has(realm));
 }
 
+// Recruiting platforms that serve many companies, each on its own subdomain or
+// path (starsea.zhiye.com, yunfan.zhiye.com …). Applicants sign up at each
+// company with the same phone and usually the same password, so an account kept
+// for one company is offered — never sent anywhere else — at another company on
+// the same platform. Only these: an ordinary domain's subdomains may belong to
+// different owners (xx.github.io), and nothing is shared across them.
+const SHARED_PLATFORMS = ["zhiye.com", "beisen.com", "italent.cn", "mokahr.com", "hotjob.cn", "dayee.com", "feishu.cn", "zhaopin.com", "zhipin.com", "liepin.com", "51job.com", "lagou.com", "nowcoder.com", "shixiseng.com", "wintalent.cn"];
+
+function originOf(realm) {
+  try {
+    return new URL(String(realm || "").replace(/\?.*$/, "")).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** 「zhiye.com」 for any company's 北森 site; null for a site on no shared platform. */
+function loginPlatform(realm) {
+  let host;
+  try {
+    host = new URL(String(realm || "").replace(/\?.*$/, "")).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  return SHARED_PLATFORMS.find((platform) => host === platform || host.endsWith(`.${platform}`)) || null;
+}
+
+/** Another company's part of the same site, or of the same recruiting platform. */
+function sameAccountSpace(a, b) {
+  if (!a || !b || a === b) return false;
+  const origin = originOf(a);
+  if (origin && origin === originOf(b)) return true;
+  const platform = loginPlatform(a);
+  return !!platform && platform === loginPlatform(b);
+}
+
+/** What a typed login name is: a phone number, an email address, or some other account name. */
+function loginIdKind(value) {
+  const text = String(value || "").trim();
+  if (!text || text.length > 80 || /\s/.test(text.replace(/^\+86\s+/, ""))) return null;
+  if (/^(?:\+?86[-\s]?)?1[3-9]\d{9}$/.test(text.replace(/[-\s]/g, ""))) return "phone";
+  if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(text)) return "email";
+  return text.length >= 3 ? "account" : null;
+}
+
 /** 「app.mokahr.com/bytedance」 — how a realm is shown to the applicant. */
 function realmLabel(realm) {
   return String(realm || "").replace(/^https?:\/\//i, "");
@@ -102,16 +147,20 @@ function createLoginStore({ dir }) {
       return {
         logins: Array.isArray(data.logins) ? data.logins.filter((login) => login && typeof login.id === "string" && typeof login.realm === "string") : [],
         never: Array.isArray(data.never) ? data.never.filter((value) => typeof value === "string") : [],
+        ids: Array.isArray(data.ids) ? data.ids.filter((entry) => entry && typeof entry.id === "string" && typeof entry.realm === "string" && typeof entry.value === "string") : [],
+        idsOff: data.idsOff === true,
       };
     } catch {
-      return { logins: [], never: [] };
+      return { logins: [], never: [], ids: [], idsOff: false };
     }
   }
   function write(data) {
     const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, logins: data.logins, never: data.never }), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, logins: data.logins, never: data.never, ids: data.ids || [], idsOff: data.idsOff === true }), { mode: 0o600 });
     fs.renameSync(tmp, file);
   }
+  const shownId = (entry) => ({ id: entry.id, realm: entry.realm, site: realmLabel(entry.realm), value: entry.value, kind: entry.kind, lastUsedAt: entry.lastUsedAt || entry.createdAt || null });
+  const MAX_IDS = 300;
   const visible = (login) => ({ id: login.id, realm: login.realm, site: realmLabel(login.realm), username: login.username, createdAt: login.createdAt, updatedAt: login.updatedAt, lastUsedAt: login.lastUsedAt || null });
 
   return {
@@ -119,11 +168,30 @@ function createLoginStore({ dir }) {
     forRealm(realm) {
       return read().logins.filter((login) => login.realm === realm).map(visible);
     },
-    /** Accounts on the same host but another company's part of it. */
+    /** Accounts kept for another company on the same host or the same recruiting platform. */
     nearby(realm) {
-      let origin;
-      try { origin = new URL(realm.replace(/\?.*$/, "")).origin; } catch { return []; }
-      return read().logins.filter((login) => login.realm !== realm && login.realm.startsWith(origin)).map(visible);
+      return read().logins.filter((login) => sameAccountSpace(realm, login.realm)).sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0)).map(visible);
+    },
+    /** The same account and password already kept for another company on this platform. */
+    keptNearby(realm, username, password) {
+      return read().logins.some((login) => sameAccountSpace(realm, login.realm) && login.username === username && open(login.password) === password);
+    },
+    /**
+     * The one account to fill at a company of a platform where none is kept yet:
+     * every account kept on the platform is the same name and password. Two
+     * different ones and the applicant picks from the key icon.
+     */
+    onlyNearby(realm) {
+      const found = new Map();
+      for (const login of read().logins) {
+        if (!sameAccountSpace(realm, login.realm)) continue;
+        const password = open(login.password);
+        if (password === null) continue;
+        const key = `${login.username}\u0000${password}`;
+        const previous = found.get(key);
+        if (!previous || (login.lastUsedAt || 0) > (previous.lastUsedAt || 0)) found.set(key, { ...visible(login), password });
+      }
+      return found.size === 1 ? [...found.values()][0] : null;
     },
     list() {
       return read().logins.map(visible).sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
@@ -179,6 +247,53 @@ function createLoginStore({ dir }) {
     neverList() {
       return read().never.map((realm) => ({ realm, site: realmLabel(realm) }));
     },
+    // ---- 手机号 / 邮箱 typed to log in (or to get a 验证码), kept to fill next time ----
+    idsEnabled() {
+      return !read().idsOff;
+    },
+    setIdsEnabled(enabled) {
+      const data = read();
+      data.idsOff = !enabled;
+      write(data);
+    },
+    rememberId(realm, rawValue) {
+      const value = String(rawValue || "").trim().replace(/^\+86[-\s]?(?=1\d{10}$)/, "");
+      const kind = loginIdKind(value);
+      if (!realm || !kind) return null;
+      const data = read();
+      if (data.idsOff || data.never.includes(realm)) return null;
+      const now = Date.now();
+      const existing = data.ids.find((entry) => entry.realm === realm && entry.value === value);
+      if (existing) existing.lastUsedAt = now;
+      else data.ids.push({ id: crypto.randomUUID(), realm, value, kind, createdAt: now, lastUsedAt: now });
+      data.ids = data.ids.sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0)).slice(0, MAX_IDS);
+      write(data);
+      return kind;
+    },
+    /**
+     * What to put in a login box asking for `want` (phone / email / account = either):
+     * the last one used at this very site, else at another company of the same platform.
+     */
+    idFor(realm, want) {
+      const data = read();
+      if (data.idsOff || data.never.includes(realm)) return null;
+      const fits = (entry) => (want === "account" ? true : entry.kind === want);
+      const recent = (list) => list.filter(fits).sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0))[0] || null;
+      const here = recent(data.ids.filter((entry) => entry.realm === realm));
+      if (here) return { ...shownId(here), from: "site" };
+      const near = recent(data.ids.filter((entry) => sameAccountSpace(realm, entry.realm)));
+      return near ? { ...shownId(near), from: "platform" } : null;
+    },
+    idList() {
+      return read().ids.sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0)).map(shownId);
+    },
+    removeId(id) {
+      const data = read();
+      const before = data.ids.length;
+      data.ids = data.ids.filter((entry) => entry.id !== id);
+      if (data.ids.length !== before) write(data);
+      return data.ids.length !== before;
+    },
     removeNever(realm) {
       const data = read();
       data.never = data.never.filter((value) => value !== realm);
@@ -187,4 +302,4 @@ function createLoginStore({ dir }) {
   };
 }
 
-module.exports = { createLoginStore, loginRealm, realmLabel, noteLanding, inheritedJdFits };
+module.exports = { createLoginStore, loginRealm, realmLabel, noteLanding, inheritedJdFits, loginPlatform, loginIdKind, sameAccountSpace };

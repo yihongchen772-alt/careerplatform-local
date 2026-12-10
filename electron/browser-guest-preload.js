@@ -189,6 +189,133 @@ function PASSWORD_ONLY_HINT(el) {
   return USERNAME_HINT.test(desc) && !OTP_INPUT_HINT.test(desc);
 }
 
+// ---- 登录用的手机号 / 邮箱 ----
+// Like Chrome remembering a login name: the phone or email typed into a small
+// login form (手机号 + 获取验证码, 账号 + 密码) is told to the main process when
+// 获取验证码 / 登录 / 注册 is clicked, and an empty box like it is marked so the
+// main process can fill the one last used there. Never a box of someone else
+// (紧急联系人 …) and never a box in a long form: those belong to 一键填写.
+const ID_PHONE = /手机|电话|mobile|phone|\btel\b|cellphone/i;
+const ID_EMAIL = /邮箱|e-?mail|\bmail\b|邮件/i;
+const ID_ACCOUNT = /账号|帐号|帳號|用户名|登录名|user\s*name|username|account|login\s*id|\buser\b/i;
+const NOT_OWN = /紧急|联系人|父亲|母亲|配偶|家庭|家属|推荐人|内推人|邀请人|referr|emergency|contact|guardian|parent/i;
+const LOGIN_ACTION = /获取(?:短信|手机)?(?:验证码|动态码|校验码)|发送(?:短信)?验证码|发送短信|免费获取|登\s*录|登\s*入|注\s*册|log\s*in|sign\s*in|sign\s*up|register/i;
+const ID_SUBMIT = /获取(?:短信|手机)?(?:验证码|动态码|校验码)|发送(?:短信)?验证码|发送短信|免费获取|登\s*录|登\s*入|注\s*册|log\s*in|sign\s*in|sign\s*up|register|下一步|继续|next|continue/i;
+const ACTION_WORDS = /(?:免费)?获取(?:短信|手机)?(?:验证码|动态码|校验码)|发送(?:短信)?验证码|重新(?:获取|发送)|\d+\s*(?:s|秒)(?:后重新获取|后重发)?/gi;
+const TEXT_INPUT = /^(?:text|email|tel|number|)$/i;
+
+function shortText(el) {
+  return String(el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, "");
+}
+
+// The box's own words: attributes, its <label>, and its row without the 获取验证码 button beside it.
+function ownLabelText(input) {
+  const parts = [describe(input)];
+  if (input.id) {
+    try { const label = document.querySelector(`label[for="${CSS.escape(input.id)}"]`); if (label) parts.push(label.textContent); } catch { /* odd id */ }
+  }
+  const wrapLabel = input.closest("label");
+  if (wrapLabel) parts.push(wrapLabel.textContent);
+  const row = input.closest("[class*='item'], [class*='field'], [class*='row'], [class*='group']") || input.parentElement;
+  if (row && row.querySelectorAll("input").length <= 2) {
+    const copy = row.cloneNode(true);
+    copy.querySelectorAll("button, a, [role='button'], [class*='btn'], [class*='button'], [class*='code'], [class*='send']").forEach((node) => node.remove());
+    parts.push(copy.textContent);
+  }
+  return parts.join(" ").replace(ACTION_WORDS, " ").replace(/\s+/g, " ").slice(0, 160);
+}
+
+/** phone / email / either (手机号/邮箱) / account, for a box that asks for one's own login name. */
+function idKindOf(input) {
+  if (!visible(input) || input.disabled || input.readOnly) return null;
+  const type = (input.getAttribute("type") || "text").toLowerCase();
+  if (!TEXT_INPUT.test(type) || input.maxLength === 1 || input.getAttribute("autocomplete") === "one-time-code") return null;
+  if (NOT_USERNAME.test(describe(input))) return null;
+  const text = ownLabelText(input);
+  if (NOT_OWN.test(text) || /验证码|校验码|动态码|密码|password|captcha|搜索|search/i.test(text)) return null;
+  const phone = type === "tel" || ID_PHONE.test(text);
+  const email = type === "email" || ID_EMAIL.test(text);
+  if (phone && email) return "either";
+  if (phone) return "phone";
+  if (email) return "email";
+  return ID_ACCOUNT.test(text) || input.getAttribute("autocomplete") === "username" ? "account" : null;
+}
+
+const actionButtons = (node) => Array.from(node.querySelectorAll("button, a, [role='button'], input[type='submit'], input[type='button'], [class*='btn'], [class*='button'], [class*='code'], [class*='send'], [class*='login'], [class*='submit']"));
+
+/** The small block around a login box: a password or 验证码 box, or a 获取验证码 / 登录 button, and at most 6 boxes. */
+function loginScopeOf(el) {
+  let node = el.parentElement;
+  for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+    const boxes = Array.from(node.querySelectorAll("input")).filter((input) => visible(input) && /^(?:text|email|tel|number|password|)$/i.test(input.getAttribute("type") || "text"));
+    if (boxes.length > 6) return null;
+    if (passwordInputs(node).length) return node;
+    if (boxes.some((input) => input !== el && OTP_INPUT_HINT.test(describe(input)))) return node;
+    if (actionButtons(node).some((button) => { const text = shortText(button); return text.length <= 12 && LOGIN_ACTION.test(text); })) return node;
+    if (node === document.body) return null;
+  }
+  return null;
+}
+
+const askedLoginIds = new WeakSet();
+// A box found not to be a login box is looked at again only after a while:
+// a long 网申 form with a moving banner would otherwise be read every 400 ms.
+const notLoginIdAt = new WeakMap();
+function checkForLoginIdBox() {
+  const kinds = [];
+  let hasPassword = false;
+  const now = Date.now();
+  for (const input of Array.from(document.querySelectorAll("input"))) {
+    if (input.value || askedLoginIds.has(input) || now - (notLoginIdAt.get(input) || 0) < 2000) continue;
+    const kind = idKindOf(input);
+    const scope = kind ? loginScopeOf(input) : null;
+    if (!scope) { notLoginIdAt.set(input, now); continue; }
+    askedLoginIds.add(input);
+    input.setAttribute("data-cp-login-id", kind);
+    if (passwordInputs(scope).length) hasPassword = true;
+    if (!kinds.includes(kind)) kinds.push(kind);
+  }
+  if (kinds.length) ipcRenderer.send("browser-guest:login-id-form", { kinds, hasPassword });
+}
+
+// From the clicked 获取验证码 / 登录: the smallest block (at most 6 boxes) holding a typed login name.
+function loginIdScopeFrom(el) {
+  let node = el.parentElement;
+  for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+    const boxes = Array.from(node.querySelectorAll("input")).filter((input) => visible(input) && /^(?:text|email|tel|number|password|)$/i.test(input.getAttribute("type") || "text"));
+    if (boxes.length > 6) return null;
+    if (boxes.some((input) => input.value && idKindOf(input))) return node;
+    if (node === document.body) return null;
+  }
+  return null;
+}
+
+let lastLoginId = "";
+function reportLoginIds(from) {
+  const scope = loginIdScopeFrom(from);
+  if (!scope) return;
+  for (const input of Array.from(scope.querySelectorAll("input"))) {
+    const value = String(input.value || "").trim();
+    const kind = value && value.length <= 80 ? idKindOf(input) : null;
+    if (!kind || value === lastLoginId) continue;
+    lastLoginId = value;
+    // The box's kind goes along: half a phone number typed into a 手机号 box is not kept.
+    ipcRenderer.send("browser-guest:login-id", { value, kind });
+  }
+}
+document.addEventListener("click", (event) => {
+  const target = event.target && event.target.closest ? event.target.closest("button, a, [role='button'], input[type='submit'], input[type='button'], [class*='btn'], [class*='button'], [class*='code'], [class*='send'], [class*='login'], [class*='submit'], span, div") : null;
+  if (!target) return;
+  const text = shortText(target);
+  if (!text || text.length > 12 || !ID_SUBMIT.test(text)) return;
+  reportLoginIds(target);
+}, true);
+document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (event.key !== "Enter" || !target || target.tagName !== "INPUT") return;
+  if (target.type === "password" || idKindOf(target) || OTP_INPUT_HINT.test(describe(target))) reportLoginIds(target);
+}, true);
+
 let announced = false;
 let lastOtpKey = "";
 let timer = null;
@@ -197,6 +324,7 @@ function checkForPasswordBox() {
   const present = passwordInputs(document).length > 0;
   if (present && !announced) ipcRenderer.send("browser-guest:login-form");
   announced = present;
+  checkForLoginIdBox();
 
   const otp = detectOtpBox(document);
   const otpKey = otp.visible ? `1:${otp.otpKind}:${otp.emailLikely ? 1 : 0}` : "0";

@@ -363,7 +363,8 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
       pushAttrs(cur);
     }
     const tokenStr = attrTokens.join(" ");
-    if (tokenStr) {
+    // 「emergencyContactPhone」 is someone else's phone: no label from it, so the box stays 他人信息 / 手填.
+    if (tokenStr && !/emergency|contact|family|parent|father|mother|spouse|guardian|referr|relative|sibling|kin\b|urgent/i.test(tokenStr)) {
       for (const [re, mapped] of ATTR_LABEL_HINTS) {
         if (re.test(tokenStr)) return mapped;
       }
@@ -2268,7 +2269,13 @@ async function fillFields(pairs, taskId) {
       el.focus();
       setControlValue(el, query, nativeInputSetter);
       el.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: query }) : new Event("input", { bubbles: true }));
-      for (let waited = 0, sawList = 0; waited < 3000 && !hit && sawList < 800; waited += 100) {
+      // Some school boxes search on the end of IME input or on keyup, not on input.
+      if (typeof CompositionEvent === "function") el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: query }));
+      el.dispatchEvent(new KeyboardEvent("keyup", { key: query.slice(-1) || "a", bubbles: true }));
+      // 北森 shows a list at once (hot schools, or the last search) and the matches for what was typed
+      // only after its server answers: keep reading for a while after the first list shows
+      // (on a slow laptop 0.8s was not enough: 「列表里没有」 for 东南大学-like names).
+      for (let waited = 0, sawList = 0; waited < 5000 && !hit && sawList < 2600; waited += 100) {
         await sleep(100);
         const items = findAll(ITEM_SEL).filter(shown);
         if (!items.length) continue;
@@ -2621,6 +2628,9 @@ async function fillCustomSelects(pairs, taskId) {
     document.body.click();
   }
   // Option lists can load from the network a moment after opening.
+  // 北森's 民族 / 学历 lists come from its server after the click: on a slow laptop they took longer
+  // than the 0.45–0.6s waited before (写入没成功 on Windows, 12 月). waitFor returns as soon as they show.
+  const OPTIONS_WAIT_MS = 1200;
   async function waitFor(read, ms) {
     for (let waited = 0; ; waited += 150) {
       const found = read();
@@ -2680,7 +2690,7 @@ async function fillCustomSelects(pairs, taskId) {
     open(container);
     await sleep(250);
     assertActive();
-    if (!(await waitFor(columns, 1000)).length) return false;
+    if (!(await waitFor(columns, 2000)).length) return false;
     let rest = clean(value).replace(/[\s/,，、|>\-]+/g, "");
     let previous = "";
     for (let level = 0; level < 5; level++) {
@@ -2738,7 +2748,7 @@ async function fillCustomSelects(pairs, taskId) {
   async function fillTree(container, p, searchInput, single = true) {
     const wanted = clean(p.value).replace(/[\s/,，、|>\-]+/g, "");
     const reads = (node) => { const t = treeText(node), b = areaBase(t); return t === wanted || (b.length >= 2 && wanted.includes(b)) || (wanted.length >= 2 && t.includes(wanted)); };
-    if (!(await waitFor(treeNodes, 600)).length) return false;
+    if (!(await waitFor(treeNodes, OPTIONS_WAIT_MS + 300)).length) return false;
     if (searchInput) {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
       setter.call(searchInput, String(p.value));
@@ -2919,7 +2929,7 @@ async function fillCustomSelects(pairs, taskId) {
       open(container);
       await sleep(160);
       assertActive();
-      const texts = [...new Set((await waitFor(() => visibleOptions(container), 450)).map(optionText).filter(Boolean))];
+      const texts = [...new Set((await waitFor(() => visibleOptions(container), OPTIONS_WAIT_MS)).map(optionText).filter(Boolean))];
       close();
       await sleep(60);
       assertActive();
@@ -2987,11 +2997,11 @@ async function fillCustomSelects(pairs, taskId) {
           !!opt.querySelector?.("input[type='checkbox']:checked");
         for (const tok of tokens) {
           assertActive();
-          let opts = await waitFor(() => visibleOptions(container), 450);
+          let opts = await waitFor(() => visibleOptions(container), OPTIONS_WAIT_MS);
           if (!opts.length) {
             open(container);
             await sleep(220);
-            opts = await waitFor(() => visibleOptions(container), 450);
+            opts = await waitFor(() => visibleOptions(container), OPTIONS_WAIT_MS);
           }
           const subPair = { ...p, value: tok, alternatives: [] };
           let hit = pick(opts, subPair);
@@ -3041,7 +3051,7 @@ async function fillCustomSelects(pairs, taskId) {
     open(container);
     await sleep(300);
     assertActive();
-    let options = await waitFor(() => visibleOptions(container), container.closest(".cascader-plugins-wrap") ? 900 : 600);
+    let options = await waitFor(() => visibleOptions(container), container.closest(".cascader-plugins-wrap") ? 2000 : OPTIONS_WAIT_MS + 600);
     if (hasExistingValue(container) && !siteDefault()) { close(); skipped.push(p.id); continue; }
     if (!options.length && container.matches(".phoenix-select") && areaPanel()) {
       let ok = false;
@@ -4269,8 +4279,9 @@ const BASIC_FIELD_RULES = [
   { keys: ["身高"], get: (p) => p.height, learn: "height" },
   { keys: ["体重"], get: (p) => p.weight, learn: "weight" },
   { keys: ["色盲", "色弱", "辨色"], get: (p) => p.colorVision, learn: "colorVision" },
+  { keys: ["血型"], not: /是否|有无/, get: (p) => p.bloodType, learn: "bloodType" },
   { keys: ["独生子女"], get: (p) => p.onlyChild, learn: "onlyChild", yesNo: true },
-  { keys: ["是否有亲属在", "是否有亲友", "亲属在本公司", "亲友在公司", "亲友在本公司", "亲友受雇", "亲属在职", "回避关系"], not: /姓名|电话|联系方式|部门|职务|说明/, get: (p) => p.relativeInCompany, learn: "relativeInCompany", yesNo: "options-only" },
+  { keys: ["是否有亲属在", "是否有亲友", "亲属在本公司", "亲友在公司", "亲友在本公司", "亲友受雇", "亲属在职", "回避关系", "朋友在本公司", "朋友在公司", "亲属在本单位", "亲友在本单位", "是否有亲属正在", "亲属正在或曾在", "亲属曾在"], not: /姓名|电话|联系方式|部门|职务|说明/, get: (p) => p.relativeInCompany, learn: "relativeInCompany", yesNo: "options-only" },
   { keys: ["宗教信仰"], get: (p) => p.religion, learn: "religion" },
   { keys: ["参加工作时间", "首次参加工作"], get: (p) => p.firstWorkDate, date: true, learn: "firstWorkDate" },
   { keys: ["计算机水平", "计算机等级", "计算机能力"], get: (p) => p.computerLevel, learn: "computerLevel" },
@@ -4315,6 +4326,8 @@ const BASIC_FIELD_RULES = [
   { keys: ["是否接受转正", "能否转正", "转正意向", "可否转正"], get: (p) => p.acceptConvert || (p.recruitmentType === "实习" ? "是" : null), yesNo: true },
   { keys: ["主修课程", "专业课程", "核心课程", "主要课程"], get: (p) => p.courses, learn: "courses" },
   { keys: ["是否接受调剂", "服从调剂", "接受调剂", "岗位调剂", "方向调剂", "是否服从", "接受其他岗位", "考虑其他岗位"], not: /工作地|城市|地点/, get: (p) => p.acceptAdjust, learn: "acceptAdjust" },
+  // 「是否接受工作地变更」/「可接受调剂工作地」: where, not which job. A city list is not a yes/no.
+  { keys: ["接受工作地变更", "工作地变更", "工作地点变更", "调剂工作地", "工作地调剂", "工作地点调剂", "服从工作地", "接受异地"], when: (field) => !(field.options || []).some((option) => /[市省]$|北京|上海|深圳|广州|杭州|成都|武汉|南京|西安|苏州/.test(String(option))), get: (p) => p.acceptRelocate, learn: "acceptRelocate", yesNo: true },
   // The job being applied for: the one this tab was opened for (比亚迪 / 钉钉表单's 「投递岗位」).
   { keys: ["投递岗位", "应聘岗位", "申请岗位", "应聘职位", "申请职位", "报考岗位", "投递职位"], not: /是否|期望|意向|第二|其他/, get: (p) => p.appliedJob },
   // 工作年限：优先用保存的工作年限，否则在校生按应届生匹配。
@@ -4342,7 +4355,7 @@ const BASIC_FIELD_RULES = [
     yesNo: true,
   },
   // 是否有交换生经历 (是 / 否) or a box for the exchange itself.
-  { keys: ["交换生经历", "交换经历", "海外交换", "交换学习", "海外经历", "海外学习经历"], not: /是否接受|愿意|意向/, get: (p) => p.exchange, learn: "exchange", yesNo: true },
+  { keys: ["交换生经历", "交换经历", "海外交换", "交换学习", "海外经历", "海外学习经历"], not: /是否接受|愿意|意向|时长|多久|月数|年限/, get: (p) => p.exchange, learn: "exchange", yesNo: true },
   { keys: ["是否学生干部", "是否担任学生干部", "是否担任过学生干部", "是否为学生干部"], get: (p) => (p.campus || []).some((row) => row.role) ? "是" : null },
   // Still studying full time, read from the education rows (蔚来's 是否为全日制在校学生, 应届, 学习形式).
   { keys: ["全日制在校", "全日制学生", "是否为在校学生", "是否在校学生"], get: (p) => studyingNow(p) && studyMode(p) === "全日制" ? "是" : null },
@@ -4365,7 +4378,7 @@ const BASIC_FIELD_RULES = [
   { keys: ["学习形式", "教育形式", "就读方式", "学历类型", "学历性质", "培养方式", "受教育类型", "教育类型", "教育方式", "招生类别"], get: (p) => studyMode(p) },
   // 国籍 is not the country of residence (studying in 新加坡 is still 中国): 民族 / 政治面貌 / 籍贯 say 中国.
   { keys: ["国籍"], not: /父|母|配偶|家庭|亲属|紧急/, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
-  { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "how did you hear about us", "how did you hear", "where did you hear", "referral source", "source of application"], get: (p) => p.jobSource, learn: "jobSource" },
+  { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "何处得到", "从哪里得到", "得到招聘信息", "获取渠道", "how did you hear about us", "how did you hear", "where did you hear", "referral source", "source of application"], get: (p) => p.jobSource, learn: "jobSource" },
   // LinkedIn: only fill when saved homepage is actually a LinkedIn URL (never put GitHub into LinkedIn).
   { keys: ["linkedin", "领英"], get: (p) => (/linkedin\.com/i.test(String(p.homepage || "")) ? p.homepage : null) },
   // Seen filled by hand on 腾讯、网易、歌尔、中国移动 after v1.20.
@@ -4375,7 +4388,12 @@ const BASIC_FIELD_RULES = [
   { keys: ["毕业论文/设计/作品", "毕业论文", "毕业设计", "学位论文", "论文题目", "thesis", "dissertation"], get: (p) => p.thesis || paperRows(p)[0]?.title || null, learn: "thesis" },
   // 央国企 / 银行 / 军工院所高频专属字段自动推导
   { keys: ["专业技术职务", "技术职称", "专业技术资格", "职称等级", "现任职称", "最高职称"], get: (p) => p.professionalTitle || "无" },
-  { keys: ["有无违法", "违法违纪", "犯罪记录", "受过何种处分", "处分记录", "违规违纪", "治安处罚", "失信记录", "不良记录"], get: () => "无", yesNo: true },
+  { keys: ["职称"], not: /是否|有无|时间|日期|证书|编号|评定|取得|获得/, get: (p) => p.professionalTitle || "无" },
+  // 「是否有内推码」: 是 when 内推码保险箱 holds one for this company. Never 否 on a guess: that can hide the code box.
+  { keys: ["是否有内推码", "是否有推荐码", "有无内推码", "是否有内推人"], get: (p) => ((p.customFields || []).some((item) => /内推码|推荐码/.test(String(item?.label || "")) && String(item?.value || "").trim()) ? "是" : null), yesNo: true },
+  { keys: ["有无违法", "违法违纪", "违法记录", "违法犯罪", "犯罪记录", "受过何种处分", "处分记录", "纪律处分", "违纪", "违规违纪", "被公司解雇", "被解雇", "被开除", "治安处罚", "失信记录", "不良记录"], not: /亲属|家庭|父|母|配偶/, get: () => "无", yesNo: true },
+  // 「是否直博或硕博连读」: only a 博士 can have been one.
+  { keys: ["是否直博", "直博或硕博", "硕博连读", "本博连读", "是否直博生"], get: (p) => (educationRows(p).some((row) => /博士|phd|doctor/i.test(String(row.degree || ""))) || /博士|phd|doctor/i.test(String(p.degree || "")) ? null : "否"), yesNo: true },
   { keys: ["服从工作地点", "服从地点", "接受地点调剂", "接受城市调剂", "服从调剂到", "服从分配", "服从单位", "服从外派", "接受外派", "接受出差", "愿意出差", "适应出差", "出差意愿", "可否出差", "能否出差", "服从安排", "服从岗位", "工作地点调配", "异地调派", "地点调配", "异地调剂", "工作地调剂"], get: (p) => p.acceptAdjust || "是", yesNo: true },
   { keys: ["填表人签名", "本人签名", "申请人签名", "应聘人签名"], get: (p) => p.name },
   { keys: ["毕(结)业", "毕结业", "毕业情况", "学历状态", "是否毕业"], not: /时间|日期|院校|学校|论文|编号/, get: (p) => studyingNow(p) ? "在读" : "毕业" },
@@ -4914,6 +4932,10 @@ const NOT_A_DATE = /原因|理由|说明|契机|部门|证明|方式/;
 
 function educationFieldKind(haystack, inSection, bare = "") {
   if (/院系|所在学院|学院名称|系别|^学院$|研究所/.test(bare || haystack) && !/学校|院校|大学|university|school/i.test(haystack)) return "department";
+  // 「所在校区」, 北森's 「学硕/专硕」 and iTalent's 「海外学习经历时长」 sit in each education block.
+  if (inSection && /^(?:所在)?校区(?:名称)?$/.test(bare)) return "campusZone";
+  if (inSection && /学硕|专硕|学术型硕士|专业型硕士|硕士类型|学位性质/.test(bare)) return "masterType";
+  if (inSection && /海外|留学|境外|国外/.test(bare) && /时长|多久|月数|年限|时间长度/.test(bare)) return "abroadDuration";
   if (inSection && /^是否为?第一学历$/.test(bare)) return "firstDegree";
   // 「是否最高学历」 asks it of each row (京东 puts the rows in 基本信息, 中车 in 教育经历).
   if (/^是否为?最高学历$/.test(bare)) return "highest";
@@ -4978,6 +5000,16 @@ function awardPick(text) {
   if (/评优|表彰/.test(text)) return "honor";
   if (CERT_AWARD.test(text)) return "certificate";
   return "";
+}
+
+/** 「2023-11 获中国工业与应用数学学会颁发的全国大学生数学建模竞赛一等奖（国家级）」 from a saved award's own facts. */
+function awardSentence(award) {
+  const name = String(award?.name || "").trim();
+  if (!name) return null;
+  const date = String(award.date || "").trim().replace(/^(\d{4})[-./年](\d{1,2}).*$/, (_m, y, mo) => `${y}-${mo.padStart(2, "0")}`);
+  const issuer = String(award.issuer || "").trim();
+  const level = String(award.level || "").trim();
+  return `${date ? `${date} ` : ""}获${issuer && !name.includes(issuer) ? `${issuer}颁发的` : ""}${name}${level && !name.includes(level) ? `（${level}）` : ""}`;
 }
 
 function awardFieldKind(haystack, bare, inSection) {
@@ -5456,7 +5488,12 @@ function rowDateValue(field, kind, row) {
 }
 
 function repeatFieldValue(field, info, profile) {
-  if (info.unmatched) return null;
+  if (info.unmatched) {
+    if (info.group === "education" && info.kind === "years" && info.pageDates) return studyYearsOption(field, info.pageDates);
+    // No row abroad at all: whichever block this is, its 海外学习时长 is 无.
+    if (info.group === "education" && info.kind === "abroadDuration" && educationRows(profile).length && !educationRows(profile).some((row) => /海外|留学|境外|国外|abroad|overseas/i.test(`${row.mode || ""} ${row.country || ""}`) || (row.country && !/中国|china/i.test(String(row.country))))) return matchFieldOption(field, "无");
+    return null;
+  }
   if (info.record) {
     const list = listKey(info.group);
     return repeatFieldValue(field, { ...info, record: null, row: 0, degreeHint: 0, pick: "" }, { ...profile, [list]: [info.record] });
@@ -5626,6 +5663,8 @@ function repeatFieldValue(field, info, profile) {
     const value = info.kind === "date" ? formatDateForField(field, award.date)
       : isGradeBox ? awardGrade()
       : info.kind === "summary" ? [award.name, award.level, award.issuer, award.date, award.description].filter(Boolean).join("；")
+      // 北森 asks 「获奖描述」 for every award; most saved awards have only a name. Say what is known, nothing more.
+      : info.kind === "description" && !String(award.description || "").trim() && !field.options?.length ? awardSentence(award)
       : award[info.kind];
     return matchFieldOption(field, value);
   }
@@ -5663,7 +5702,14 @@ function repeatFieldValue(field, info, profile) {
   const row = info.degreeHint ? rows.find((item) => degreeLevel(item.degree) === info.degreeHint) : rows[info.row];
   if (!row) return null;
   if (info.kind === "summary") return [row.school, row.degree, row.major, [row.start, row.end].filter(Boolean).join(" 至 "), row.gpa && `GPA ${row.gpa}`].filter(Boolean).join("；");
-  if (info.kind === "years") return studyYearsOption(field, row);
+  if (info.kind === "years") return studyYearsOption(field, row) || (info.pageDates ? studyYearsOption(field, info.pageDates) : null);
+  // The school one studies at now: 网申资料's 所在校区 belongs to the latest row only.
+  if (info.kind === "campusZone") return row === rows[0] ? matchFieldOption(field, row.campusZone || profile.campusZone || null) : null;
+  if (info.kind === "masterType") return degreeLevel(row.degree) === degreeLevel("硕士") ? matchFieldOption(field, profile.masterType || null) : null;
+  if (info.kind === "abroadDuration") {
+    const abroad = /海外|留学|境外|国外|abroad|overseas/i.test(`${row.mode || ""} ${row.country || ""}`) || (row.country && !/中国|china/i.test(String(row.country)));
+    return abroad ? null : matchFieldOption(field, "无");
+  }
   if (info.kind === "mode") return studyFormValue(field, row);
   if (info.kind === "country") return schoolCountryValue(field, row);
   if (info.kind === "location") return matchFieldOption(field, row.location || row.city || null);
@@ -6021,9 +6067,20 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
       block.row = remapped.get(key);
     }
     const groupBlocks = [...blocks.values()].filter((other) => other.group === block.group);
+    // 就读时间 already shown in this block (2020.09 / 2024-06 …): first and last date.
+    const pageDates = block.group !== "education" ? null : (() => {
+      const dates = [];
+      for (const other of block.fields) {
+        if (!["start", "end", "range"].includes(repeats.get(other.id)?.kind) || !other.hasValue) continue;
+        for (const m of String(other.currentValue || "").matchAll(/((?:19|20)\d{2})\s*[-./年]\s*(\d{1,2})/g)) dates.push(`${m[1]}-${m[2].padStart(2, "0")}`);
+      }
+      dates.sort();
+      return dates.length >= 2 && dates[0] !== dates[dates.length - 1] ? { start: dates[0], end: dates[dates.length - 1] } : null;
+    })();
     for (const field of block.fields) {
       const info = repeats.get(field.id);
       info.row = block.row; info.unmatched = block.unmatched;
+      if (pageDates && info.kind === "years") info.pageDates = pageDates;
       info.all = info.kind === "summary" && (info.foreign || (groupBlocks.length === 1 && block.fields.length === 1));
       const summaryMapping = info.all && (profile.mappings || []).find((item) => item.fieldKey === field.mappingKey && (item.ref === `summary:${block.group}` || item.ref?.startsWith(`summary:${block.group}:`)));
       if (summaryMapping) {
@@ -6073,6 +6130,9 @@ function isOtherChoiceBox(field) {
   return /^(?:本科|硕士|博士|研究生)?(?:其他|其它)(?:学校|院校|专业|院系|学院|资质(?:[/／]证书)?|证书|行业|城市|地点)(?:名称|说明)?\d*$/.test(bareLabel(field));
 }
 
+// 推荐码 / 内推码: filled from 内推码保险箱 when one is saved for the company; otherwise left empty on purpose.
+const REFERRAL_CODE_BOX = /^(?:内推码|推荐码|内推人?编码|推荐人?编码|内推编号|推荐编号|内推code|referral\s*code)[*＊]?$/i;
+
 function fillDetail(field, pair, filledSet, failedSet, reasons = {}) {
   const own = displayLabel(field);
   const label = field.section && !own.includes(field.section) && (sectionGroup(field.section) || THIRD_PARTY.test(field.section)) ? `${field.section} · ${own}` : own;
@@ -6091,6 +6151,7 @@ function fillDetail(field, pair, filledSet, failedSet, reasons = {}) {
   if (field.readonlyPicker) return { label, state: field.suggestion ? `日期需在网页上点选：${field.suggestion}` : "日期需在网页上点选", source: "manual", confidence: "low" };
   if (isNeverGuessField(field)) return { label, state: "敏感或需核对，请手填", source: "manual", deliberate: true, confidence: "low" };
   if (isOtherChoiceBox(field) && !pair) return { label, state: "列表里选不到时才需要填", source: "manual", deliberate: true, confidence: "low" };
+  if (!pair && REFERRAL_CODE_BOX.test(bareLabel(field))) return { label, state: "没有这家公司的内推码，空着就行", source: "manual", deliberate: true, confidence: "low" };
   if (pair && failedSet.has(pair.label || pair.id)) return { label, state: reasons[pair.label || pair.id] || "写入没成功，请手填", source: "manual", confidence: "low" };
   return { label, state: "没有对应资料，请手填", source: "manual", confidence: "low" };
 }
@@ -8356,11 +8417,14 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       // while row > 0 core education/work anchors stay guarded against row-0 leakage.
       const rowUniqueMemoryKeys = new Set(["学校", "专业", "学历", "公司", "职位", "开始时间", "结束时间"]);
       const memKey = fieldMemoryKey(field);
-      const allowRepeatMemory = !repeat || (!repeat.unmatched && (
+      // 学硕/专硕 belongs to the 硕士 block, 所在校区 to the school one studies at now.
+      const rowRecord = repeat?.group === "education" ? educationRows(profile)[repeat.row] : null;
+      const notThisRow = !!repeat && ((repeat.kind === "masterType" && !!rowRecord && degreeLevel(rowRecord.degree) !== degreeLevel("硕士")) || (repeat.kind === "campusZone" && repeat.row > 0));
+      const allowRepeatMemory = !notThisRow && (!repeat || (!repeat.unmatched && (
         (repeat.group === "education" && repeat.row === 0 && !repeat.degreeHint) ||
         (["mode", "level", "category", "years", "firstDegree", "highest"].includes(repeat.kind)) ||
         (memKey && !rowUniqueMemoryKeys.has(memKey))
-      ));
+      )));
       const rememberedValue = allowRepeatMemory ? matchRememberedField(field, profile.fieldMemories, pageContext) : null;
       if (rememberedValue) {
         pairs.push({ id: field.id, value: rememberedValue, source: "remembered-field", label: field.label, tag: field.tag, remembered: true, ...(atsAutoParsed ? { forceOverwrite: true } : {}) });
@@ -9284,6 +9348,13 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
         ? nonSearchEdited + recordsTyped
         : (formFields.length >= 3 ? answers.filter((answer) => answer.kind === "field" && !SEARCH_BOX.test(answer.questionLabel || "")).length : 0))
     : 0;
+  // Which boxes those are: saving runs on every blur, so the caller counts each box once per page
+  // (summing handTyped on every blur had 填写统计 show thousands of typed boxes on one Moka form).
+  const typedKeyOf = (answer) => `${answer.fieldKey || ""}|${answer.questionLabel || ""}`;
+  const handTypedKeys = !discover ? []
+    : nonSearchEdited > 0 || recordsTyped > 0
+      ? [...answers.filter((answer) => answer.userEdited && !SEARCH_BOX.test(answer.questionLabel || "")).map(typedKeyOf), ...records.map((record) => `record|${record.captureKey || record.category}`)]
+      : formFields.length >= 3 ? answers.filter((answer) => answer.kind === "field" && !SEARCH_BOX.test(answer.questionLabel || "")).map(typedKeyOf) : [];
   if (!discover) { answers.length = 0; records.length = 0; withdrawals.length = 0; savedFields.length = 0; emptyEdits.length = 0; }
   if (!answers.length && !records.length && !withdrawals.length && (!draft.fields.length || adapter.getDraftSignature?.() === signature)) return { saved: 0, draftSaved: draft.fields.length > 0 && adapter.getDraftSignature?.() === signature };
   savedFields.push(...emptyEdits);
@@ -9304,7 +9375,7 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
     // Staging is not confirmation. Retain AI draft provenance so a later
     // capture cannot mistake an untouched generated value for a user answer.
   }
-  return { handTyped, saved: body.saved ?? 0, pending: body.pending ?? 0, autoConfirmed: body.autoConfirmed ?? 0, pendingTotal: body.pendingTotal, draftSaved: body.draftSaved, unchanged: body.unchanged ?? 0, learned: Array.isArray(body.learned) ? body.learned : [] };
+  return { handTyped, handTypedKeys, saved: body.saved ?? 0, pending: body.pending ?? 0, autoConfirmed: body.autoConfirmed ?? 0, pendingTotal: body.pendingTotal, draftSaved: body.draftSaved, unchanged: body.unchanged ?? 0, learned: Array.isArray(body.learned) ? body.learned : [] };
 }
 
 // Values are referenced from the saved profile, never reconstructed by the model.

@@ -242,12 +242,25 @@ export type DesktopBridgeRect = { x: number; y: number; width: number; height: n
 export type SavedLoginAccount = { id: string; username: string };
 export type SavedLogin = { id: string; realm: string; site: string; username: string; createdAt: number; updatedAt: number; lastUsedAt: number | null };
 /** What the key icon knows about the tab's login form. */
-export type LoginState = { site: string; realm: string; accounts: SavedLoginAccount[]; nearby: (SavedLoginAccount & { site: string })[]; filled: string | null };
+/** filledFrom: the other company of the same recruiting platform whose kept account was filled in. */
+export type LoginState = { site: string; realm: string; accounts: SavedLoginAccount[]; nearby: (SavedLoginAccount & { site: string })[]; filled: string | null; filledFrom?: string | null };
+/** 我的清单: a Markdown file the applicant opened in 求职罗盘. */
+export type MdListFile = { path: string; name: string; folder: string; addedAt: number | null; openedAt: number | null; exists: boolean; modifiedAt: number | null; size: number };
+export type MdListAddResult = { added: string[]; skipped: { name: string; reason: string }[]; files: MdListFile[] };
+/** A 手机号 / 邮箱 / 账号 typed to log in at a site. */
+export type SavedLoginId = { id: string; realm: string; site: string; value: string; kind: "phone" | "email" | "account"; lastUsedAt: number | null };
 export type LoginOffer = { tabId: number; site: string; username: string; update: boolean };
 
 export type DesktopBridge = {
   navigate(url: string): Promise<void>;
   openUrl?(url: string, options?: { positionId?: string; resumeVersionId?: string; variantId?: string }): Promise<{ tabId: number; reused: boolean }>;
+  listsRecent?(): Promise<MdListFile[]>;
+  listsPick?(): Promise<MdListAddResult>;
+  listsAdd?(paths: string[]): Promise<MdListAddResult>;
+  listsRead?(path: string): Promise<{ ok: true; content: string; name: string; modifiedAt: number } | { ok: false; message: string }>;
+  listsRemove?(path: string): Promise<MdListFile[]>;
+  listsReveal?(path: string): Promise<void>;
+  pathForFile?(file: File): string;
   back(): Promise<void>;
   forward(): Promise<void>;
   reload(): Promise<void>;
@@ -347,6 +360,9 @@ export type DesktopBridge = {
   loginCopy?(id: string): Promise<{ ok: boolean; message?: string }>;
   loginDelete?(id: string): Promise<{ ok: boolean }>;
   loginNeverRemove?(realm: string): Promise<void>;
+  loginIds?(): Promise<{ enabled: boolean; ids: SavedLoginId[] }>;
+  loginIdDelete?(id: string): Promise<{ ok: boolean }>;
+  loginIdsEnabled?(enabled: boolean): Promise<{ enabled: boolean }>;
   onLoginOffer?(callback: (payload: LoginOffer) => void): () => void;
   onLoginState?(callback: (payload: { tabId: number; state: LoginState | null }) => void): () => void;
   otpState?(tabId?: number): Promise<{ visible: boolean; emailLikely: boolean; otpKind?: "sms" | "email" | "unknown" } | null>;
