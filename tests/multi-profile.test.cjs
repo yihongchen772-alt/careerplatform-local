@@ -268,6 +268,34 @@ test("cross-profile AI Key sync decrypts with source .secret and re-encrypts wit
   }
 });
 
+test("v3.2.1: AI Key sync never points a 档案 at a provider whose key it could not bring over", (t) => {
+  const root = createTempRoot(t);
+  const mainSecret = ensureProfileSecret(root);
+  const mainDb = initMinimalProfileDb(root, { userName: "示例本人" });
+  mainDb
+    .prepare('UPDATE "User" SET "defaultAiProvider" = ?, "agentAiProvider" = ?, "agentAiModel" = ? WHERE "id" = ?')
+    .run("gemini", "gemini", "gemini-2.5-pro", "local-user");
+  const now = new Date().toISOString();
+  const insert = mainDb.prepare('INSERT INTO "AiKey" ("id", "userId", "provider", "apiKeyEncrypted", "model", "baseUrl", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  insert.run("k1", "local-user", "gemini", encryptAiKeyWithSecret("AIzaSy-sealed-elsewhere", "another-computers-secret-0000000000"), null, null, now, now);
+  insert.run("k2", "local-user", "deepseek", encryptAiKeyWithSecret("sk-test-readable-0000", mainSecret), null, null, now, now);
+  mainDb.close();
+
+  const partner = createProfile(root, { name: "示例档案" });
+  ensureProfileSecret(partner.dataDir);
+  initMinimalProfileDb(partner.dataDir, { userName: null }).close();
+
+  const res = syncAiKeysForProfile(root, partner.id, { overwrite: true });
+  assert.deepEqual(res.providers, ["deepseek"]);
+  const db = new DatabaseSync(path.join(partner.dataDir, "local.db"), { readOnly: true });
+  try {
+    const user = db.prepare('SELECT "defaultAiProvider", "agentAiProvider", "agentAiModel" FROM "User" WHERE "id" = ?').get("local-user");
+    assert.deepEqual({ ...user }, { defaultAiProvider: null, agentAiProvider: null, agentAiModel: null });
+  } finally {
+    db.close();
+  }
+});
+
 test("browser-view and render-bridge isolate Chromium partitions, history, and saved logins per profile", async (t) => {
   const root = createTempRoot(t);
   ensureProfileSecret(root);

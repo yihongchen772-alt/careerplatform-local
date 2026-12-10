@@ -27,12 +27,18 @@ declare global {
             ok: true;
             stagingId: string;
             sender: { hostname: string; platform: string; sizeMb: string };
-            preview: { exportedAt: string; counts: { label: string; n: number }[]; files: number };
+            preview: {
+              exportedAt: string;
+              counts: { label: string; n: number }[];
+              files: number;
+              owner?: import("@/lib/restore-guard").BackupPerson;
+              current?: { person: import("@/lib/restore-guard").BackupPerson; summary: string };
+            };
           }
         | { ok: false; message: string }
       >;
       confirmImport: (stagingId: string) => Promise<
-        | { ok: true; data: { restored: number; skipped: number; filesMigrated: number; filesFailed: number } }
+        | { ok: true; data: { restored: number; skipped: number; filesMigrated: number; filesFailed: number } & Partial<import("@/lib/restore-guard").UnreadableSecrets> }
         | { ok: false; message: string }
       >;
       discardStaged: (stagingId?: string) => Promise<{ ok: boolean }>;

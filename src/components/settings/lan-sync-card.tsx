@@ -29,12 +29,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
+import { restoreGuard } from "@/lib/restore-guard";
+import { RestoreGuardNotice, settleRestoreSecrets, useActiveProfile } from "@/components/settings/restore-guard-notice";
 
-type PendingLanImport = {
-  stagingId: string;
-  sender: { hostname: string; platform: string; sizeMb: string };
-  preview: { exportedAt: string; counts: { label: string; n: number }[]; files: number };
-};
+type LanPull = Extract<Awaited<ReturnType<NonNullable<Window["desktopLanSync"]>["pull"]>>, { ok: true }>;
+type PendingLanImport = Pick<LanPull, "stagingId" | "sender" | "preview">;
 
 function formatCode(code: string): string {
   const digits = code.replace(/\D/g, "");
@@ -63,6 +62,11 @@ export function LanSyncCard() {
   const [pulling, setPulling] = useState(false);
   const [importing, setImporting] = useState(false);
   const [pending, setPending] = useState<PendingLanImport | null>(null);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const profile = useActiveProfile();
+  const guard = pending?.preview.owner && pending.preview.current
+    ? restoreGuard({ backup: pending.preview.owner, current: pending.preview.current.person, currentSummary: pending.preview.current.summary, isMainProfile: profile?.isDefault ?? true, profileName: profile?.name ?? null })
+    : null;
 
   useEffect(() => {
     let active = true;
@@ -176,6 +180,7 @@ export function LanSyncCard() {
         toast.error(res.message);
         return;
       }
+      setAcknowledged(false);
       setPending({
         stagingId: res.stagingId,
         sender: res.sender,
@@ -201,6 +206,7 @@ export function LanSyncCard() {
       toast.success(`${parts.join("，")}，刷新页面即可看到最新数据`);
       setPending(null);
       setPeerCode("");
+      await settleRestoreSecrets(res.data, profile);
     } finally {
       setImporting(false);
     }
@@ -427,8 +433,9 @@ export function LanSyncCard() {
           <AlertDialogHeader>
             <AlertDialogTitle>确认同步覆盖本机数据？</AlertDialogTitle>
             <AlertDialogDescription>
-              已通过 AES-256-GCM 解密并校验来自另一台电脑的数据包。确认后将用该副本替换本机当前数据，无法撤销。
+              已通过 AES-256-GCM 解密并校验来自另一台电脑的数据包。确认后将用该副本替换本机{guard?.target ?? "当前档案"}的数据，无法撤销。
             </AlertDialogDescription>
+            {guard && <RestoreGuardNotice guard={guard} acknowledged={acknowledged} onAcknowledgedChange={setAcknowledged} />}
             {pending && (
               <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
                 <p>
@@ -449,7 +456,7 @@ export function LanSyncCard() {
             <AlertDialogCancel disabled={importing} onClick={() => void handleCancelImport()}>
               取消
             </AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={importing} onClick={handleConfirmImport}>
+            <AlertDialogAction variant="destructive" disabled={importing || (!!guard?.ackLabel && !acknowledged)} onClick={handleConfirmImport}>
               {importing ? "正在恢复..." : "确认覆盖同步到本机"}
             </AlertDialogAction>
           </AlertDialogFooter>

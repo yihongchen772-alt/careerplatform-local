@@ -639,9 +639,16 @@ function syncAiKeysForProfile(rootUserData, targetProfileId, { sourceProfileId, 
       const curPrefs = targetDb
         .prepare(`SELECT ${prefFields.map((f) => `"${f}"`).join(", ")} FROM "User" WHERE "id" = ? LIMIT 1`)
         .get(targetUserId);
+      // Only point at a provider this 档案 now has a key for: a source key that
+      // could not be opened was skipped above, and its preference goes with it.
+      const held = new Set(
+        targetDb.prepare(`SELECT "provider" FROM "AiKey" WHERE "userId" = ?`).all(targetUserId).map((row) => row.provider),
+      );
       for (const field of prefFields) {
         const incoming = chosenUserPrefs[field];
         if (!incoming) continue;
+        const provider = field === "agentAiModel" ? chosenUserPrefs.agentAiProvider : incoming;
+        if (!provider || !held.has(provider)) continue;
         if (overwrite || !curPrefs || !curPrefs[field]) {
           targetDb.prepare(`UPDATE "User" SET "${field}" = ? WHERE "id" = ?`).run(incoming, targetUserId);
         }

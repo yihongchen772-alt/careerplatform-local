@@ -15,6 +15,8 @@ import { fetchBackupFile } from "@/lib/fetch-backup-file";
 import { FILE_FIELDS, MAX_BACKUP_BYTES, referencedBackupFiles, storedBackupFilename } from "@/lib/backup-files";
 import { TABLES, buildBackupPayload, uploadsDir, type Delegate, type TableName } from "@/lib/backup-core";
 import { backfillRecruitmentTracks } from "@/lib/recruitment-track-backfill";
+import { decryptSecret } from "@/lib/crypto";
+import { holdingsSummary, personOf, settleSealedSecrets, type BackupPerson, type UnreadableSecrets } from "@/lib/restore-guard";
 
 /** Where a backup lands. Downloads exists on both macOS and Windows; fall back to userData. */
 async function backupTargetDir(): Promise<string> {
@@ -181,6 +183,9 @@ export type ImportPreview = {
   exportedAt: string;
   counts: { label: string; n: number }[];
   files: number;
+  /** Whose data the backup holds, and what the 档案 it would replace holds now. */
+  owner: BackupPerson;
+  current: { person: BackupPerson; summary: string };
 };
 
 const COUNT_LABELS: Partial<Record<TableName, string>> = {
@@ -232,19 +237,33 @@ const COUNT_LABELS: Partial<Record<TableName, string>> = {
 /** Read-only: parses and summarises a backup so the user can see what they're about to overwrite. */
 export async function previewBackup(json: string): Promise<ActionResult<ImportPreview>> {
   return toActionResult(async () => {
-    await requireUser();
+    const user = await requireUser();
     const { data, files, exportedAt } = parseBackup(json);
     const counts = (Object.entries(COUNT_LABELS) as [TableName, string][])
       .map(([table, label]) => ({ label, n: data[table]?.length ?? 0 }))
       .filter((c) => c.n > 0);
-    return { exportedAt, counts, files: Object.keys(files).length };
+    const where = { userId: user.id };
+    const [me, applications, positions, resumes, events] = await Promise.all([
+      db.user.findUnique({ where: { id: user.id }, select: { name: true, phone: true, contactEmail: true } }),
+      db.application.count({ where }),
+      db.position.count({ where }),
+      db.resumeVersion.count({ where }),
+      db.calendarEvent.count({ where }),
+    ]);
+    return {
+      exportedAt,
+      counts,
+      files: Object.keys(files).length,
+      owner: personOf(data.user?.[0]),
+      current: { person: personOf(me), summary: holdingsSummary({ applications, positions, resumes, events }) },
+    };
   });
 }
 
 /** Destructive: wipes current data and restores the backup wholesale. */
 export async function importBackup(
   json: string
-): Promise<ActionResult<{ restored: number; skipped: number; filesMigrated: number; filesFailed: number }>> {
+): Promise<ActionResult<{ restored: number; skipped: number; filesMigrated: number; filesFailed: number } & UnreadableSecrets>> {
   return toActionResult(async () => {
     await requireUser();
     const { data, files } = parseBackup(json);
@@ -264,6 +283,15 @@ export async function importBackup(
       cleaned.set(table, keep);
       idsByTable.set(table, new Set(keep.map((r) => String(r.id))));
     }
+    // A backup from another computer carries passwords sealed with that computer's key.
+    const sealed = settleSealedSecrets(cleaned, (value) => {
+      try {
+        decryptSecret(value);
+        return true;
+      } catch {
+        return false;
+      }
+    });
 
     // Allocate fresh immutable names. Old attachments are never overwritten,
     // even if SQLite rejects a row or the process crashes before commit.
@@ -376,7 +404,7 @@ export async function importBackup(
     ]) {
       revalidatePath(p);
     }
-    return { restored, skipped, filesMigrated, filesFailed };
+    return { restored, skipped, filesMigrated, filesFailed, ...sealed };
   });
 }
 

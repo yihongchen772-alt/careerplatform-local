@@ -20,6 +20,8 @@ import {
   type ImportPreview,
   type DataFreshness,
 } from "@/lib/actions/backup";
+import { restoreGuard, type UnreadableSecrets } from "@/lib/restore-guard";
+import { RestoreGuardNotice, settleRestoreSecrets, useActiveProfile } from "@/components/settings/restore-guard-notice";
 
 async function requestBackup<T>(mode: "preview" | "import", json: string): Promise<ActionResult<T>> {
   try {
@@ -50,7 +52,12 @@ export function BackupCard({ initialFreshness }: { initialFreshness: DataFreshne
   const [lastPath, setLastPath] = useState<string | null>(null);
   const [pending, setPending] = useState<{ json: string; preview: ImportPreview } | null>(null);
   const [freshness, setFreshness] = useState(initialFreshness);
+  const [acknowledged, setAcknowledged] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const profile = useActiveProfile();
+  const guard = pending
+    ? restoreGuard({ backup: pending.preview.owner, current: pending.preview.current.person, currentSummary: pending.preview.current.summary, isMainProfile: profile?.isDefault ?? true, profileName: profile?.name ?? null })
+    : null;
 
   async function handleExport() {
     setExporting(true);
@@ -81,6 +88,7 @@ export function BackupCard({ initialFreshness }: { initialFreshness: DataFreshne
         toast.error(res.message);
         return;
       }
+      setAcknowledged(false);
       setPending({ json, preview: res.data });
     } finally {
       setImporting(false);
@@ -91,7 +99,7 @@ export function BackupCard({ initialFreshness }: { initialFreshness: DataFreshne
     if (!pending) return;
     setImporting(true);
     try {
-      const res = await requestBackup<{ restored: number; skipped: number; filesMigrated: number; filesFailed: number }>("import", pending.json);
+      const res = await requestBackup<{ restored: number; skipped: number; filesMigrated: number; filesFailed: number } & UnreadableSecrets>("import", pending.json);
       if (!res.ok) {
         toast.error(res.message);
         return;
@@ -102,6 +110,7 @@ export function BackupCard({ initialFreshness }: { initialFreshness: DataFreshne
       if (res.data.filesFailed > 0) parts.push(`${res.data.filesFailed} 个文件搬运失败（可能已过期或需要登录，需自己重新上传）`);
       toast.success(`${parts.join("，")}，刷新页面查看`);
       setPending(null);
+      await settleRestoreSecrets(res.data, profile);
     } finally {
       setImporting(false);
     }
@@ -175,8 +184,9 @@ export function BackupCard({ initialFreshness }: { initialFreshness: DataFreshne
           <AlertDialogHeader>
             <AlertDialogTitle>确认恢复这个备份？</AlertDialogTitle>
             <AlertDialogDescription>
-              这会清空当前所有数据，换成备份里的内容，无法撤销。
+              这会清空{guard?.target ?? "当前档案"}的所有数据，换成备份里的内容，无法撤销。
             </AlertDialogDescription>
+            {guard && <RestoreGuardNotice guard={guard} acknowledged={acknowledged} onAcknowledgedChange={setAcknowledged} />}
             {pending && (
               <div className="space-y-1 pt-1 text-sm text-muted-foreground">
                 <p>备份时间：{pending.preview.exportedAt.slice(0, 19).replace("T", " ")}</p>
@@ -193,7 +203,7 @@ export function BackupCard({ initialFreshness }: { initialFreshness: DataFreshne
             <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={importing}
+              disabled={importing || (!!guard?.ackLabel && !acknowledged)}
               onClick={handleConfirmImport}
             >
               {importing ? "恢复中..." : "确认恢复"}
