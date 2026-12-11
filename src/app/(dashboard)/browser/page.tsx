@@ -14,10 +14,10 @@ const TERMINAL = ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"] 
 export default async function BrowserPage({
   searchParams,
 }: {
-  searchParams: Promise<{ url?: string; positionId?: string; resumeVersionId?: string; variantId?: string }>;
+  searchParams: Promise<{ url?: string; positionId?: string; resumeVersionId?: string; variantId?: string; lists?: string }>;
 }) {
   const user = await requireUser();
-  const { url, positionId, resumeVersionId, variantId } = await searchParams;
+  const { url, positionId, resumeVersionId, variantId, lists } = await searchParams;
 
   const [resumeVersions, companies, careerCompanies, positions, applications, knownSites, tailorings] = await Promise.all([
     db.resumeVersion.findMany({
@@ -88,6 +88,7 @@ export default async function BrowserPage({
         initialUrl={url}
         initialResumeVersionId={resumeVersionId}
         initialVariantId={variantId}
+        initialListsOpen={lists === "1"}
         knownSites={knownSites}
         profileFacts={{ graduationYear: user.graduationYear ?? null, degree: highestDegree }}
         profileVariants={parsedProfile.variants.map((v) => ({ id: v.id, name: v.name, resumeVersionId: v.resumeVersionId ?? null }))}

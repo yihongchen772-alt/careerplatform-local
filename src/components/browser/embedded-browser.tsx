@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Bot, ClipboardCheck, Compass, Crosshair, Download, History, Pause, Play, RefreshCw, Smartphone, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, ClipboardList, ClipboardCheck, Compass, Crosshair, Download, History, Pause, Play, RefreshCw, Smartphone, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { AiProgress } from "@/components/ui/ai-progress";
@@ -53,6 +53,7 @@ import { Omnibox, type QuickLinks } from "@/components/browser/omnibox";
 import { Infobar } from "@/components/browser/infobar";
 import { LoginOfferInfobar, PasswordKeyButton, PasswordManagerDialog, useSavedLogins } from "@/components/browser/passwords";
 import { NewTabPage } from "@/components/browser/new-tab-page";
+import { MdListsPanel } from "@/components/lists/md-lists-client";
 import { PendingConfirmDialog, isConfirmCandidate } from "@/components/browser/pending-confirm-dialog";
 import { AutopilotBar } from "@/components/browser/autopilot-bar";
 import type { AutopilotMode, AutopilotTabState, AutopilotValidationReport } from "@/lib/autopilot-engine";
@@ -160,7 +161,7 @@ function ToolbarIcon({ label, shortcut, className, ...props }: React.ComponentPr
 }
 
 export function EmbeddedBrowser({
-  initialUrl, initialPositionId, initialResumeVersionId, initialVariantId,
+  initialUrl, initialPositionId, initialResumeVersionId, initialVariantId, initialListsOpen = false,
   knownSites,
   profileFacts,
   profileVariants,
@@ -172,6 +173,8 @@ export function EmbeddedBrowser({
   applications,
 }: {
   initialUrl?: string; initialPositionId?: string; initialResumeVersionId?: string; initialVariantId?: string;
+  /** Came from a 我的清单 link: show the list beside the page. */
+  initialListsOpen?: boolean;
   knownSites: KnownSite[];
   profileFacts?: { graduationYear?: number | null; degree?: string | null };
   profileVariants: { id: string; name: string; resumeVersionId: string | null }[];
@@ -333,8 +336,17 @@ export function EmbeddedBrowser({
   const [heightOverride, setHeightOverride] = useState<boolean | null>(null);
   const autoHeight = heightOverride ?? heightPreference;
   const panelPreference = usePreference("careerplatform.browser.sidePanel", "0") === "1";
-  const [panelOverride, setPanelOverride] = useState<boolean | null>(null);
+  const [panelOverride, setPanelOverride] = useState<boolean | null>(initialListsOpen ? false : null);
   const assistantOpen = panelOverride ?? panelPreference;
+  // 我的清单 beside the page; a link from the 我的清单 page opens it too.
+  const listsPreference = usePreference("careerplatform.browser.listsPanel", "0") === "1";
+  const [listsOverride, setListsOverride] = useState<boolean | null>(initialListsOpen ? true : null);
+  const listsOpen = (listsOverride ?? listsPreference) && !assistantOpen;
+  useEffect(() => {
+    if (!initialListsOpen) return;
+    writePreference("careerplatform.browser.sidePanel", "0");
+    writePreference("careerplatform.browser.listsPanel", "1");
+  }, [initialListsOpen]);
   const [assistantTab, setAssistantTab] = useState<AssistantTab>("preview");
   const [agentOpen, setAgentOpenState] = useState(false);
   // Kept mounted (hidden) once opened, so closing it mid-answer loses nothing.
@@ -595,9 +607,21 @@ export function EmbeddedBrowser({
     setHeightOverride(next);
     writePreference("careerplatform.browser.autoHeight", next ? "1" : "0");
   }
+  function setListsPanel(next: boolean) {
+    setListsOverride(next);
+    writePreference("careerplatform.browser.listsPanel", next ? "1" : "0");
+  }
+  // One side panel at a time, like Chrome's.
+  function openLists() {
+    setAgentOpen(false);
+    setPanelOverride(false);
+    writePreference("careerplatform.browser.sidePanel", "0");
+    setListsPanel(true);
+  }
   function openPanel(tab?: AssistantTab) {
     if (tab) setAssistantTab(tab);
     setAgentOpen(false);
+    if (listsOverride ?? listsPreference) setListsPanel(false);
     setPanelOverride(true);
     writePreference("careerplatform.browser.sidePanel", "1");
   }
@@ -609,6 +633,7 @@ export function EmbeddedBrowser({
   // 小欧 in the side panel (like Gemini in Chrome): one panel at a time.
   function openAgent(text?: string) {
     setPanelOverride(false);
+    if (listsOverride ?? listsPreference) setListsPanel(false);
     setAgentOpen(true);
     if (text) setAgentAsk(text);
   }
@@ -2185,6 +2210,18 @@ export function EmbeddedBrowser({
             </div>
           )}
 
+          <Button
+            size="sm"
+            variant={listsOpen && !agentOpen ? "secondary" : "outline"}
+            className={cn("shrink-0 gap-1", toolbarDensity !== "full" && "px-2", listsOpen && !agentOpen && "text-amber-800 dark:text-amber-200")}
+            onClick={() => (listsOpen && !agentOpen ? setListsPanel(false) : openLists())}
+            aria-label={listsOpen && !agentOpen ? "关闭我的清单" : "我的清单"}
+            title="我的清单：投递清单放在右边，填完一家直接点下一家"
+          >
+            <ClipboardList className="size-3.5" />
+            {toolbarDensity === "full" && "清单"}
+          </Button>
+
           {bridge.autopilotStart && (
             <Button
               size="sm"
@@ -2703,6 +2740,7 @@ export function EmbeddedBrowser({
                 history={history}
                 onOpen={openUrl}
                 onFocusAddress={() => addressRef.current?.focus()}
+                onOpenLists={listsOpen && !agentOpen ? undefined : openLists}
               />
               {lastSessionTabs.length > 0 && bridge.restoreSession && (
                 <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-4">
@@ -2768,6 +2806,16 @@ export function EmbeddedBrowser({
                   <ToolbarIcon label="关闭小欧" onClick={() => setAgentOpen(false)}><X /></ToolbarIcon>
                 </div>
               )}
+            />
+          </div>
+        )}
+
+        {listsOpen && !agentOpen && (
+          <div data-browser-side-panel="" data-lists-panel="" className="assistant-panel flex w-[min(380px,38vw)] min-w-[300px] shrink-0 flex-col border-l bg-card" onPointerEnter={refreshFrame}>
+            <MdListsPanel
+              currentUrl={currentUrl}
+              onOpenUrl={(url) => { void (bridge.openUrl ? bridge.openUrl(url) : bridge.newTab(url)); }}
+              onClose={() => setListsPanel(false)}
             />
           </div>
         )}

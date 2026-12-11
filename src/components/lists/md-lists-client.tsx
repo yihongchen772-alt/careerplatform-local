@@ -1,16 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { FileText, FolderOpen, Globe, ListTree, RefreshCw, Upload, X } from "lucide-react";
+import { ArrowRight, FileText, FolderOpen, Globe, ListTree, LocateFixed, RefreshCw, Upload, X } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { linkContexts, parseMarkdown, type Block, type Inline, type MdLink } from "@/lib/md-lite";
 import { appliedFor, listDisplayName, type AppliedCompany } from "@/lib/md-list-match";
+import { PROGRESS_EVENT, lastOpened, markOpened, nextUnvisited, parseProgress, readProgressRaw, readScroll, saveScroll } from "@/lib/md-list-progress";
+import { getAppliedCompanies } from "@/lib/actions/md-lists";
 import { MdView, type RenderLink } from "@/components/lists/md-view";
-import type { MdListAddResult, MdListFile } from "@/types/desktop-bridge";
+import type { DesktopBridge, MdListAddResult, MdListFile } from "@/types/desktop-bridge";
 
 // The bridge only exists in the desktop App; on the server it is "not there".
 const noop = () => () => {};
@@ -18,6 +20,7 @@ function useDesktopBridge() {
   return useSyncExternalStore(noop, () => window.desktopBridge, () => undefined);
 }
 
+/** The file open last, on the 我的清单 page or in the 网申浏览器's 清单 panel alike. */
 const LAST_KEY = "lists:last";
 
 function when(ms: number | null) {
@@ -29,18 +32,12 @@ function when(ms: number | null) {
 
 type Doc = { path: string; content: string; name: string; modifiedAt: number };
 
-/**
- * 我的清单: Markdown 投递清单 opened from this computer, read fresh each time.
- * Every web link opens in 网申浏览器; links to companies already in 投递记录
- * say so, so the same company is not applied to twice by accident.
- */
-export function MdListsClient({ applied }: { applied: AppliedCompany[] }) {
-  const bridge = useDesktopBridge();
+/** The files opened before, the one being read, and how to change them. */
+function useMdLists(bridge: DesktopBridge | undefined) {
   const [files, setFiles] = useState<MdListFile[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [doc, setDoc] = useState<Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
 
   const read = useCallback(async (path: string, quiet = false) => {
     if (!bridge?.listsRead) return;
@@ -103,34 +100,96 @@ export function MdListsClient({ applied }: { applied: AppliedCompany[] }) {
       else setSelected(null);
     }
   }
-  async function onDrop(event: DragEvent) {
-    event.preventDefault();
-    setDragging(false);
-    const paths = Array.from(event.dataTransfer.files).map((file) => bridge?.pathForFile?.(file) || "").filter(Boolean);
-    if (!paths.length) return void toast.error("没读到文件位置，请用「打开 md 文件」选择");
-    took(await bridge?.listsAdd?.(paths));
-  }
+  return { files, selected, doc, error, open, read, took, remove };
+}
 
+function subscribeProgress(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(PROGRESS_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(PROGRESS_EVENT, onChange);
+  };
+}
+/** Which links of this file were opened, and when. */
+function useOpened(path: string | null) {
+  const raw = useSyncExternalStore(subscribeProgress, () => readProgressRaw(), () => "");
+  return useMemo(() => (path ? parseProgress(raw)[path] : undefined), [raw, path]);
+}
+
+/** The parsed file, its links, and which of them are companies already applied to. */
+function useDocModel(doc: Doc | null, applied: AppliedCompany[]) {
   const parsed = useMemo<Block[] | null>(() => (doc ? parseMarkdown(doc.content) : null), [doc]);
   const contexts = useMemo<Map<Inline, MdLink>>(() => (parsed ? linkContexts(parsed) : new Map()), [parsed]);
   const matches = useMemo(() => new Map([...contexts].map(([node, link]) => [node, appliedFor(link, applied)])), [contexts, applied]);
   const toc = useMemo(() => (parsed ?? []).filter((block): block is Extract<Block, { t: "heading" }> => block.t === "heading" && block.level >= 2 && block.level <= 3), [parsed]);
   const appliedHere = useMemo(() => [...new Map([...matches.values()].filter((match): match is AppliedCompany => !!match).map((match) => [match.name, match])).values()], [matches]);
-  const sites = useMemo(() => new Set([...contexts.values()].map((link) => link.href)).size, [contexts]);
+  const ordered = useMemo(() => [...contexts].map(([node, link]) => ({ href: link.href, applied: !!matches.get(node) })), [contexts, matches]);
+  const sites = useMemo(() => new Set(ordered.map((link) => link.href)).size, [ordered]);
+  return { parsed, contexts, matches, toc, appliedHere, ordered, sites };
+}
 
-  const renderLink: RenderLink = (node, children, key) => {
+/** The same page, give or take a trailing slash or #part. */
+function samePage(a: string | null | undefined, b: string | null | undefined) {
+  const key = (value: string) => {
+    try {
+      const url = new URL(value);
+      return `${url.host}${url.pathname.replace(/\/+$/, "")}${url.search}`.toLowerCase();
+    } catch {
+      return value.trim().replace(/\/+$/, "").toLowerCase();
+    }
+  };
+  return !!a && !!b && key(a) === key(b);
+}
+
+function findLink(root: ParentNode | null, href: string) {
+  return root?.querySelector<HTMLElement>(`[data-list-href="${CSS.escape(href)}"]`) ?? null;
+}
+
+/**
+ * Each web link, with where the user stands with it: a company already in
+ * 投递记录, opened from this list before, the one opened last (上次到这里),
+ * or the page the 网申浏览器 is showing now (正在看).
+ */
+function linkRenderer({
+  contexts, matches, opened, last, current, anchor,
+}: {
+  contexts: Map<Inline, MdLink>;
+  matches: Map<Inline, AppliedCompany | null>;
+  opened: Record<string, number> | undefined;
+  last: string | null;
+  current?: string | null;
+  anchor: (href: string, children: ReactNode, className: string) => ReactNode;
+}): RenderLink {
+  return function renderListLink(node, children, key) {
     if (!contexts.has(node)) return <span key={key} title={node.href}>{children}</span>;
     const match = matches.get(node);
+    const openedAt = opened?.[node.href];
+    const isCurrent = samePage(current, node.href);
+    const isLast = !isCurrent && last === node.href;
     return (
-      <span key={key} className="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5">
-        <Link
-          href={`/browser?url=${encodeURIComponent(node.href)}`}
-          title={`在网申浏览器打开：${node.href}`}
-          className={cn("inline-flex items-baseline gap-0.5 break-all font-medium text-primary underline decoration-primary/30 underline-offset-2 hover:decoration-primary", match && "text-primary/75")}
-        >
-          {children}
-          <Globe className="size-3 shrink-0 translate-y-0.5" aria-hidden />
-        </Link>
+      <span
+        key={key}
+        data-list-href={node.href}
+        className={cn(
+          "inline-flex max-w-full scroll-my-24 flex-wrap items-baseline gap-x-1.5 rounded-md",
+          isCurrent && "-mx-1 bg-primary/10 px-1 ring-1 ring-primary/40",
+          isLast && "-mx-1 bg-amber-400/15 px-1 ring-1 ring-amber-500/45",
+        )}
+      >
+        {anchor(
+          node.href,
+          <>{children}<Globe className="size-3 shrink-0 translate-y-0.5" aria-hidden /></>,
+          cn(
+            "inline-flex items-baseline gap-0.5 break-all text-left font-medium underline underline-offset-2",
+            match ? "text-primary/70 decoration-primary/25" : openedAt ? "text-violet-700 decoration-violet-500/35 hover:decoration-violet-500 dark:text-violet-300" : "text-primary decoration-primary/30 hover:decoration-primary",
+          ),
+        )}
+        {isCurrent && <span className="whitespace-nowrap rounded-full bg-primary/15 px-1.5 py-px text-[11px] font-medium text-primary">正在看</span>}
+        {isLast && <span className="whitespace-nowrap rounded-full bg-amber-500/20 px-1.5 py-px text-[11px] font-medium text-amber-800 dark:text-amber-200">上次到这里</span>}
+        {openedAt && !isLast && !isCurrent && !match && (
+          <span className="whitespace-nowrap rounded-full bg-violet-500/10 px-1.5 py-px text-[11px] text-violet-700 dark:text-violet-300" title="从这份清单打开过">打开过 · {when(openedAt)}</span>
+        )}
         {match && (
           <span
             className={cn("whitespace-nowrap rounded-full px-1.5 py-px text-[11px] font-medium", match.ended ? "bg-muted text-muted-foreground" : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300")}
@@ -142,6 +201,111 @@ export function MdListsClient({ applied }: { applied: AppliedCompany[] }) {
       </span>
     );
   };
+}
+
+/** What the colours mean, and how far through the list the user is. */
+function ListLegend({ ordered, opened }: { ordered: { href: string; applied: boolean }[]; opened: Record<string, number> | undefined }) {
+  const unique = new Map(ordered.map((link) => [link.href, link.applied]));
+  const appliedCount = [...unique.values()].filter(Boolean).length;
+  const openedCount = [...unique].filter(([href, applied]) => !applied && opened?.[href]).length;
+  const left = unique.size - appliedCount - openedCount;
+  return (
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-emerald-500" />已投 {appliedCount}</span>
+      <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-violet-500" />打开过 {openedCount}</span>
+      <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-primary" />还没看 {left}</span>
+      <span className="inline-flex items-center gap-1"><span className="size-2 rounded-sm bg-amber-400 ring-1 ring-amber-500/60" />上次到这里</span>
+    </p>
+  );
+}
+
+function TableOfContents({ toc, root }: { toc: Extract<Block, { t: "heading" }>[]; root: () => ParentNode | null }) {
+  if (toc.length < 4) return null;
+  return (
+    <details className="rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+      <summary className="flex cursor-pointer items-center gap-1.5 text-muted-foreground"><ListTree className="size-4" />目录（{toc.length}）</summary>
+      <ul className="mt-2 columns-1 gap-6 space-y-0.5 sm:columns-2">
+        {toc.map((heading) => (
+          <li key={heading.id} className={cn("break-inside-avoid", heading.level === 3 && "pl-3")}>
+            <button type="button" className="text-left text-primary hover:underline" onClick={() => root()?.querySelector(`[id="${CSS.escape(heading.id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>{heading.text}</button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/**
+ * 我的清单: Markdown 投递清单 opened from this computer, read fresh each time.
+ * Every web link opens in 网申浏览器 with this list beside the page, so the
+ * next one is a click away there; links to companies already in 投递记录 say
+ * so, and coming back here lands where the user left off.
+ */
+export function MdListsClient({ applied }: { applied: AppliedCompany[] }) {
+  const bridge = useDesktopBridge();
+  const { files, selected, doc, error, open, read, took, remove } = useMdLists(bridge);
+  const [dragging, setDragging] = useState(false);
+  const { parsed, contexts, matches, toc, appliedHere, ordered, sites } = useDocModel(doc, applied);
+  const opened = useOpened(doc?.path ?? null);
+  const last = lastOpened(opened);
+  const next = nextUnvisited(ordered, opened, last);
+  const docRef = useRef<HTMLDivElement>(null);
+
+  // Back on this page: the same spot as when a link was clicked.
+  const restoredRef = useRef<string | null>(null);
+  const leavingRef = useRef(false);
+  const lastRef = useRef(last);
+  useEffect(() => { lastRef.current = last; }, [last]);
+  useEffect(() => {
+    const path = doc?.path;
+    if (!path || !parsed || restoredRef.current === path) return;
+    leavingRef.current = false;
+    const frame = requestAnimationFrame(() => {
+      restoredRef.current = path;
+      const saved = readScroll("page", path);
+      if (saved) window.scrollTo({ top: saved });
+      else if (lastRef.current) findLink(docRef.current, lastRef.current)?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [doc?.path, parsed]);
+  useEffect(() => {
+    const path = doc?.path;
+    if (!path) return;
+    let frame = 0;
+    const onScroll = () => {
+      if (leavingRef.current || restoredRef.current !== path) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => saveScroll("page", path, window.scrollY));
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, [doc?.path]);
+
+  const browserHref = (href: string) => `/browser?url=${encodeURIComponent(href)}&lists=1`;
+  function leaveFor(href: string) {
+    if (!doc) return;
+    leavingRef.current = true;
+    saveScroll("page", doc.path, window.scrollY);
+    markOpened(doc.path, href);
+  }
+
+  async function onDrop(event: DragEvent) {
+    event.preventDefault();
+    setDragging(false);
+    const paths = Array.from(event.dataTransfer.files).map((file) => bridge?.pathForFile?.(file) || "").filter(Boolean);
+    if (!paths.length) return void toast.error("没读到文件位置，请用「打开 md 文件」选择");
+    took(await bridge?.listsAdd?.(paths));
+  }
+
+  const renderLink = linkRenderer({
+    contexts, matches, opened, last,
+    anchor: (href, children, className) => (
+      <Link href={browserHref(href)} title={`在网申浏览器打开（旁边带着这份清单）：${href}`} onClick={() => leaveFor(href)} className={className}>{children}</Link>
+    ),
+  });
 
   if (!bridge) {
     return (
@@ -176,7 +340,7 @@ export function MdListsClient({ applied }: { applied: AppliedCompany[] }) {
           <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
             <Upload className="size-8 text-muted-foreground" />
             <p className="max-w-lg text-sm text-muted-foreground">
-              把整理好的投递清单（.md 文件）拖到这里，或点下面的按钮选择。打开过的文件记在左边，每次打开都读最新内容；里面的网申链接点一下就在网申浏览器里打开，投过的公司会标出来。
+              把整理好的投递清单（.md 文件）拖到这里，或点下面的按钮选择。打开过的文件记在左边，每次打开都读最新内容；里面的网申链接点一下就在网申浏览器里打开，清单会跟着显示在网申浏览器右边，填完直接点下一家。
             </p>
             {openButton}
           </CardContent>
@@ -202,6 +366,9 @@ export function MdListsClient({ applied }: { applied: AppliedCompany[] }) {
                 </li>
               ))}
             </ul>
+            <p className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
+              在网申浏览器里也能看清单：工具栏点「清单」，填完一家直接点下一家，不用切回来。
+            </p>
           </aside>
 
           <Card className="min-w-0">
@@ -223,30 +390,175 @@ export function MdListsClient({ applied }: { applied: AppliedCompany[] }) {
                     <Button size="sm" variant="ghost" onClick={() => read(doc.path)} title="重新读取文件"><RefreshCw className="size-4" />刷新</Button>
                     <Button size="sm" variant="ghost" onClick={() => bridge.listsReveal?.(doc.path)}><FolderOpen className="size-4" />在文件夹中显示</Button>
                   </div>
+                  {sites > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ListLegend ordered={ordered} opened={opened} />
+                      <span className="flex-1" />
+                      {last && (
+                        <Button size="sm" variant="outline" onClick={() => findLink(docRef.current, last)?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+                          <LocateFixed className="size-4" />回到上次位置
+                        </Button>
+                      )}
+                      {next && (
+                        <Link href={browserHref(next)} onClick={() => leaveFor(next)} className={buttonVariants({ size: "sm" })}>
+                          下一个没投的<ArrowRight className="size-4" />
+                        </Link>
+                      )}
+                    </div>
+                  )}
                   {appliedHere.length > 0 && (
                     <p className="text-xs leading-relaxed text-muted-foreground">
                       已投过：{appliedHere.slice(0, 12).map((company) => `${company.name}（${company.ended ? "已结束" : company.stageLabel}）`).join("、")}{appliedHere.length > 12 ? ` 等 ${appliedHere.length} 家` : ""}
                     </p>
                   )}
-                  {toc.length >= 4 && (
-                    <details className="rounded-lg border bg-muted/30 px-3 py-2 text-sm">
-                      <summary className="flex cursor-pointer items-center gap-1.5 text-muted-foreground"><ListTree className="size-4" />目录（{toc.length}）</summary>
-                      <ul className="mt-2 columns-1 gap-6 space-y-0.5 sm:columns-2">
-                        {toc.map((heading) => (
-                          <li key={heading.id} className={cn("break-inside-avoid", heading.level === 3 && "pl-3")}>
-                            <button type="button" className="text-left text-primary hover:underline" onClick={() => document.getElementById(heading.id)?.scrollIntoView({ behavior: "smooth", block: "start" })}>{heading.text}</button>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                  <MdView doc={parsed} renderLink={renderLink} />
+                  <TableOfContents toc={toc} root={() => docRef.current} />
+                  <div ref={docRef}><MdView doc={parsed} renderLink={renderLink} /></div>
                 </>
               )}
             </CardContent>
           </Card>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * 我的清单 beside the page in 网申浏览器: a link opens in a tab of its own
+ * (or goes back to the tab already showing it), so one 网申 is filled after
+ * another without leaving the browser.
+ */
+export function MdListsPanel({ currentUrl, onOpenUrl, onClose }: { currentUrl: string | null; onOpenUrl: (url: string) => void; onClose: () => void }) {
+  const bridge = useDesktopBridge();
+  const { files, selected, doc, error, open, read, took } = useMdLists(bridge);
+  const [applied, setApplied] = useState<AppliedCompany[]>([]);
+  const { parsed, contexts, matches, toc, ordered, sites } = useDocModel(doc, applied);
+  const opened = useOpened(doc?.path ?? null);
+  const last = lastOpened(opened);
+  const next = nextUnvisited(ordered, opened, last);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // 投递记录 changes as the user applies (投递成功后自动记录): read it again as pages change.
+  useEffect(() => {
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      void getAppliedCompanies().then((list) => { if (alive) setApplied(list); }).catch(() => {});
+    }, 400);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [currentUrl]);
+
+  const restoredRef = useRef<string | null>(null);
+  const lastRef = useRef(last);
+  useEffect(() => { lastRef.current = last; }, [last]);
+  useEffect(() => {
+    const path = doc?.path;
+    if (!path || !parsed || restoredRef.current === path) return;
+    const frame = requestAnimationFrame(() => {
+      restoredRef.current = path;
+      const box = scrollRef.current;
+      const saved = readScroll("panel", path);
+      if (box && saved) box.scrollTop = saved;
+      else if (lastRef.current) findLink(box, lastRef.current)?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [doc?.path, parsed]);
+  useEffect(() => {
+    const box = scrollRef.current;
+    const path = doc?.path;
+    if (!box || !path) return;
+    let frame = 0;
+    const onScroll = () => {
+      if (restoredRef.current !== path) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => saveScroll("panel", path, box.scrollTop));
+    };
+    box.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      box.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, [doc?.path, parsed]);
+
+  function go(href: string) {
+    if (doc) markOpened(doc.path, href);
+    onOpenUrl(href);
+  }
+  const renderLink = linkRenderer({
+    contexts, matches, opened, last, current: currentUrl,
+    anchor: (href, children, className) => (
+      <button type="button" title={`在新标签页打开：${href}`} onClick={() => go(href)} className={className}>{children}</button>
+    ),
+  });
+  const existing = (files ?? []).filter((file) => file.exists);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-2 border-b px-3 py-2">
+        <FileText className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <p className="text-sm font-medium">我的清单</p>
+        {existing.length > 0 && (
+          <select
+            aria-label="选择清单"
+            value={selected ?? ""}
+            onChange={(event) => open(event.target.value)}
+            className="h-7 min-w-0 flex-1 truncate rounded-md border bg-background px-1.5 text-xs"
+          >
+            {existing.map((file) => <option key={file.path} value={file.path}>{listDisplayName(file.name)}</option>)}
+          </select>
+        )}
+        {!existing.length && <span className="flex-1" />}
+        <button type="button" aria-label="打开 md 文件" title="打开 md 文件…" onClick={async () => took(await bridge?.listsPick?.())} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><FolderOpen className="size-4" /></button>
+        <button type="button" aria-label="关闭清单" title="关闭清单" onClick={onClose} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X className="size-4" /></button>
+      </div>
+      {doc && parsed && sites > 0 && (
+        <div className="space-y-2 border-b px-3 py-2">
+          <ListLegend ordered={ordered} opened={opened} />
+          <div className="flex gap-2">
+            {next ? (
+              <Button size="sm" className="flex-1" onClick={() => {
+                go(next);
+                requestAnimationFrame(() => findLink(scrollRef.current, next)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+              }}>
+                下一个没投的<ArrowRight className="size-4" />
+              </Button>
+            ) : (
+              <p className="flex-1 self-center text-xs text-muted-foreground">这份清单都看过了</p>
+            )}
+            {last && (
+              <Button size="sm" variant="outline" title="滚到上次打开的那一条" onClick={() => findLink(scrollRef.current, last)?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+                <LocateFixed className="size-4" />上次位置
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
+        {!bridge?.listsRecent ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">请把求职罗盘桌面 App 更新到最新版。</p>
+        ) : files && files.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 py-8 text-center">
+            <Upload className="size-7 text-muted-foreground" />
+            <p className="text-sm text-muted-foreground">打开一份整理好的投递清单（.md 文件），里面的网申链接点一下就在这里新开标签页，填完直接点下一家。</p>
+            <Button size="sm" onClick={async () => took(await bridge.listsPick?.())}><FolderOpen className="size-4" />打开 md 文件…</Button>
+          </div>
+        ) : error ? (
+          <p className="rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">{error}</p>
+        ) : !doc || !parsed ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">{selected ? "正在读取…" : "选一个清单"}</p>
+        ) : (
+          <>
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate">{when(doc.modifiedAt)} 修改 · {sites} 个链接</span>
+              <button type="button" onClick={() => read(doc.path)} className="inline-flex items-center gap-1 rounded px-1 hover:bg-muted hover:text-foreground"><RefreshCw className="size-3" />刷新</button>
+            </div>
+            <TableOfContents toc={toc} root={() => scrollRef.current} />
+            <MdView doc={parsed} renderLink={renderLink} className="text-[13px]" />
+          </>
+        )}
+      </div>
     </div>
   );
 }

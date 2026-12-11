@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, Clock, Compass, FileEdit, ListChecks, NotebookPen, Radar, Search, Sparkles } from "lucide-react";
+import { Building2, ClipboardList, Clock, Compass, FileEdit, ListChecks, NotebookPen, Radar, Search, Sparkles } from "lucide-react";
 import { displayUrl, type QuickLinks } from "@/components/browser/omnibox";
 import { cn } from "@/lib/utils";
 import type { DesktopBridgeHistoryEntry } from "@/types/desktop-bridge";
@@ -111,11 +111,14 @@ export function NewTabPage({
   history,
   onOpen,
   onFocusAddress,
+  onOpenLists,
 }: {
   links: QuickLinks;
   history: DesktopBridgeHistoryEntry[];
   onOpen: (url: string, inNewTab: boolean) => void;
   onFocusAddress: () => void;
+  /** Shows 我的清单 beside the page; absent while it is already showing. */
+  onOpenLists?: () => void;
 }) {
   const [tileKind, setTileKind] = useState<"全部" | "进度页" | "候选岗位" | "企业官网">("全部");
   const allTiles: Tile[] = [
@@ -153,6 +156,15 @@ export function NewTabPage({
           <Search className="size-4" />
           输入网址，或搜索企业官网 / 岗位（⌘L 聚焦地址栏）
         </button>
+        {onOpenLists && (
+          <button
+            type="button"
+            onClick={onOpenLists}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/[0.07] px-3.5 py-1.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-500/15 dark:text-amber-200"
+          >
+            <ClipboardList className="size-3.5" />按我的清单投：清单放在右边，一家接一家点
+          </button>
+        )}
         {exams.length > 0 && (
           <div className="mt-6 w-full max-w-xl rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] p-3">
             <p className="mb-1.5 flex items-center gap-1.5 px-1 text-xs font-medium text-amber-800 dark:text-amber-300"><NotebookPen className="size-3.5" />待完成的笔试 / 测评</p>

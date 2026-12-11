@@ -350,7 +350,8 @@ test("v2.7.0: browser wiring — controls' box watched, overlays complete, toast
   assert.ok(/overlayOpen = [^;]*keyMenuOpen \|\| passwordsOpen/.test(src));
   assert.ok(src.includes('className="mx-1 min-w-[7.5rem] flex-1"'), "the address bar can't be squeezed to nothing");
   assert.ok(src.includes("data-density={toolbarDensity}"));
-  assert.equal((src.match(/data-browser-side-panel=""/g) || []).length, 2);
+  // 小欧, 填写助手 and (v3.2.2) 我的清单.
+  assert.equal((src.match(/data-browser-side-panel=""/g) || []).length, 3);
   // The overlay branch no longer waits on a capture of a page that's already gone.
   assert.ok(!src.includes("captureFrame().finally"));
 
