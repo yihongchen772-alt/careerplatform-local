@@ -120,6 +120,9 @@ export const applicationSchema = z.object({
 });
 
 export const applicationCoreUpdateSchema = z.object({
+  /** Fixing a name recorded wrong (by hand, or from a mail that never said the job). */
+  companyName: z.string().trim().min(1, "公司名不能为空").max(100).optional(),
+  title: z.string().trim().min(1, "岗位名不能为空").max(200).optional(),
   appliedDate: z.coerce.date(),
   recruitmentType: z.enum(LEGACY_RECRUITMENT_TYPES).optional().nullable(),
   referrer: z.string().optional(),

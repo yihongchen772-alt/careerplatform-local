@@ -278,7 +278,12 @@ export default async function ApplicationDetailPage({
           />
           <ApplicationEditForm
             applicationId={application.id}
+            // Keyed by the names so a rename elsewhere (or this form's own
+            // save) starts the form from what is stored.
+            key={`${application.company.name}|${application.title}`}
             initial={{
+              companyName: application.company.name,
+              title: application.title,
               appliedDate: application.appliedDate,
               recruitmentType: resolvedTrack,
               referrer: application.referrer,

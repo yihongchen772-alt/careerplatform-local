@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import type { ApplicationStage } from "@prisma/client";
 import { Button } from "@/components/ui/button";
 import { STAGE_LABELS } from "@/lib/stage-labels";
+import { UNKNOWN_JOB_TITLE } from "@/lib/unknown-job";
 import { dismissAutoStageUpdates, undoAutoStageUpdate } from "@/lib/actions/auto-progress";
 import { dismissMailDraft, dismissMailSchedules, undoMailSchedule, writeMailSchedule } from "@/lib/actions/schedule";
 import { absoluteWhen, clock, meetingSummary, nextActionsForMail } from "@/lib/interview-schedule";
@@ -258,10 +259,13 @@ export function AutoProgressBanner({
                     </>}
                   </p>
                   <p className="mt-0.5 truncate text-xs text-muted-foreground" title={item.evidence ?? undefined}>
-                    {item.source === "email-new" ? "收到投递成功邮件，之前没记过" : fromMail ? "来自邮件" : "来自官网"}{item.evidence ? `：${item.evidence}` : ""} · {new Date(item.enteredAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                    {item.source === "email-new" ? "邮件里有这家，之前没记过投递" : fromMail ? "来自邮件" : "来自官网"}{item.evidence ? `：${item.evidence}` : ""} · {new Date(item.enteredAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                   </p>
-                  {stageActions.length > 0 && (
+                  {(stageActions.length > 0 || item.title === UNKNOWN_JOB_TITLE) && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {item.title === UNKNOWN_JOB_TITLE && (
+                        <Link href={`/applications/${item.applicationId}#application-info`} className="inline-flex items-center rounded-md border border-primary/40 bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10">邮件没写岗位，补上岗位名 →</Link>
+                      )}
                       {stageActions.map((a) => (
                         <Link key={a.href} href={a.href} className="inline-flex items-center rounded-md border border-border/60 bg-background/70 px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary">{a.label} →</Link>
                       ))}

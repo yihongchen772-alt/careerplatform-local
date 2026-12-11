@@ -24,10 +24,11 @@ export async function undoAutoStageUpdate(id: string): Promise<ActionResult<null
     });
     if (!entry) throw new UserFacingError("这条自动更新已撤销或不存在");
     if (entry.autoSource === NEW_APPLICATION_SOURCE) {
-      // A 投递 recorded from a 「投递成功」 mail: undo removes it again, as
-      // long as nothing has been added to it since.
+      // A 投递 recorded from a mail: undo removes it again, as long as the
+      // user has added nothing to it since (steps mail or the portal wrote
+      // by themselves go with it).
       await db.$transaction(async (tx) => {
-        if (await tx.stageHistory.count({ where: { applicationId: entry.applicationId } }) > 1) {
+        if (await tx.stageHistory.count({ where: { applicationId: entry.applicationId, autoSource: null } }) > 0) {
           throw new UserFacingError("这条投递后来又有了新进度，要删掉请到投递详情里删除");
         }
         await tx.application.delete({ where: { id: entry.applicationId } });

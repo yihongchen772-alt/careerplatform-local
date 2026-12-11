@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { updateApplication } from "@/lib/actions/applications";
 import { toDateKey } from "@/lib/dates";
+import { UNKNOWN_JOB_TITLE } from "@/lib/unknown-job";
 import { RECRUITMENT_TYPES, normalizeRecruitmentType, type RecruitmentType } from "@/lib/recruitment-track";
 
 type ResumeOption = { id: string; name: string };
@@ -27,6 +29,8 @@ export function ApplicationEditForm({
 }: {
   applicationId: string;
   initial: {
+    companyName: string;
+    title: string;
     appliedDate: Date;
     recruitmentType?: string | null;
     referrer: string | null;
@@ -39,6 +43,12 @@ export function ApplicationEditForm({
   inferredCity?: string;
   resumeVersions: ResumeOption[];
 }) {
+  const router = useRouter();
+  const [companyName, setCompanyName] = useState(initial.companyName);
+  // A 投递 recorded from a mail that never named the job: an empty box to fill, not text to delete.
+  const unknownTitle = initial.title === UNKNOWN_JOB_TITLE;
+  const [title, setTitle] = useState(unknownTitle ? "" : initial.title);
+  const [saved, setSaved] = useState({ companyName: initial.companyName, title: unknownTitle ? "" : initial.title });
   const [appliedDate, setAppliedDate] = useState(toDateKey(initial.appliedDate));
   const [recruitmentType, setRecruitmentType] = useState<RecruitmentType>(
     normalizeRecruitmentType(initial.recruitmentType) ?? "秋招"
@@ -57,7 +67,14 @@ export function ApplicationEditForm({
     try {
       const trimmedCity = city.trim();
       const cityChanged = trimmedCity !== initialCity.trim();
+      const nextCompany = companyName.trim();
+      const nextTitle = title.trim();
+      // Left empty: keep what is stored (the 「岗位待补充」 placeholder).
+      const retitled = !!nextTitle && nextTitle !== saved.title;
+      const renamed = nextCompany !== saved.companyName || retitled;
       await updateApplication(applicationId, {
+        ...(nextCompany !== saved.companyName ? { companyName: nextCompany } : {}),
+        ...(retitled ? { title: nextTitle } : {}),
         appliedDate: new Date(appliedDate),
         recruitmentType,
         referrer: referrer || undefined,
@@ -69,6 +86,10 @@ export function ApplicationEditForm({
         setInitialCity(trimmedCity);
         setCitySource(null);
       }
+      if (renamed) {
+        setSaved({ companyName: nextCompany, title: nextTitle });
+        router.refresh();
+      }
       toast.success("已保存");
     } catch {
       toast.error("保存失败，请重试");
@@ -78,12 +99,22 @@ export function ApplicationEditForm({
   }
 
   return (
-    <Card>
+    <Card id="application-info" className="scroll-mt-20">
       <CardHeader>
         <CardTitle>投递信息</CardTitle>
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="application-company" className="text-xs text-muted-foreground">公司</Label>
+              <Input id="application-company" value={companyName} onChange={(e) => setCompanyName(e.target.value)} maxLength={100} required />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="application-title" className="text-xs text-muted-foreground">岗位</Label>
+              <Input id="application-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required={!unknownTitle} placeholder={unknownTitle ? "邮件里没写岗位，在这里补上" : undefined} aria-invalid={unknownTitle && !title.trim() ? true : undefined} />
+            </div>
+          </div>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">招聘轨道</Label>
             <Select

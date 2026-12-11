@@ -174,9 +174,25 @@ export async function updateApplication(
       ? normalizeRecruitmentType(data.recruitmentType)
       : undefined;
 
+  // A new company name is the user saying it was filed under the wrong
+  // company: never let an alias or AI match put it straight back there.
+  let company: { companyId: string; portalId: string | null } | null = null;
+  if (data.companyName) {
+    const current = await db.company.findUnique({ where: { id: application.companyId }, select: { name: true } });
+    if (current?.name !== data.companyName) {
+      const companyId = await resolveCompanyId(data.companyName, { aiUserId: user.id, notCompany: { id: application.companyId } });
+      if (companyId !== application.companyId) {
+        const portals = await db.applicationPortal.findMany({ where: { companyId }, select: { id: true }, take: 2 });
+        company = { companyId, portalId: portals.length === 1 ? portals[0].id : null };
+      }
+    }
+  }
+
   await db.application.update({
     where: { id: applicationId },
     data: {
+      ...(company ?? {}),
+      ...(data.title && data.title !== application.title ? { title: data.title } : {}),
       appliedDate: data.appliedDate,
       ...(nextRecruitmentType !== undefined ? { recruitmentType: nextRecruitmentType } : {}),
       referrer: data.referrer || null,

@@ -8,6 +8,8 @@ import { ApplicationsView } from "@/components/applications/applications-view";
 import { PortalSyncButton } from "@/components/applications/portal-sync-button";
 import { AutoProgressBanner } from "@/components/applications/auto-progress-banner";
 import { CompanyNameBanner } from "@/components/applications/company-name-banner";
+import { MailOnlyBanner } from "@/components/applications/mail-only-banner";
+import { loadMailOnlyCompanies } from "@/lib/mail-missing-load";
 import { tidyCompanyName } from "@/lib/application-identity";
 import { ScanHealthBanner } from "@/components/applications/scan-health-banner";
 import { getScanHealth } from "@/lib/scan-health";
@@ -35,7 +37,7 @@ export default async function ApplicationsPage({
   const scanHealth = await getScanHealth(user.id);
 
   const now = currentTimeMs();
-  const [applications, resumeVersions, portals, settings, autoUpdates, autoSchedules, mailConflicts, justFinished] = await Promise.all([
+  const [applications, resumeVersions, portals, settings, autoUpdates, autoSchedules, mailConflicts, justFinished, mailOnly] = await Promise.all([
     db.application.findMany({
       where: { userId: user.id },
       include: {
@@ -72,6 +74,7 @@ export default async function ApplicationsPage({
     loadAutoScheduleItems(user.id),
     loadMailScheduleConflicts(user.id),
     loadJustFinished(user.id, new Date(now)),
+    loadMailOnlyCompanies(user.id),
   ]);
   const untidyNames = [...new Set(applications.map((app) => app.company.name))].flatMap((from) => {
     const to = tidyCompanyName(from);
@@ -103,6 +106,7 @@ export default async function ApplicationsPage({
 
       {scanHealth.failing && <ScanHealthBanner error={scanHealth.error} since={scanHealth.since?.toISOString() ?? null} lastOkAt={scanHealth.lastOkAt?.toISOString() ?? null} />}
       <AutoProgressBanner items={autoUpdates} schedules={autoSchedules} conflicts={mailConflicts} />
+      <MailOnlyBanner companies={mailOnly} />
       <CompanyNameBanner pairs={untidyNames} />
 
       <JustFinishedStrip items={justFinished} now={now} />

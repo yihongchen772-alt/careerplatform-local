@@ -388,7 +388,12 @@ test("读信时照规则办：「忽略」的不读也不问 AI，「不进日�
   assert.equal(kept.mailAppliedAt, null);
   const auto = await db.personalTask.findFirst({ where: { sourceMailKey: "acc1:32" } });
   assert.ok(auto.mailAppliedAt, "a mail no rule names goes on by itself");
-  assert.equal(auto.mailOutcome, "event");
+  // v3.2.3: nothing was on record for 示例物流, so the mail records the 投递
+  // at 一面 and the time goes on that step.
+  assert.equal(auto.mailOutcome, "stage");
+  const recordedApp = await db.application.findUnique({ where: { id: auto.applicationId }, include: { company: true } });
+  assert.equal(recordedApp.company.name, "示例物流");
+  assert.equal(recordedApp.currentStage, "INTERVIEW_1");
   assert.equal(await db.calendarEvent.count({ where: { title: { contains: "示例传媒" } } }), 0);
   assert.equal(await db.calendarEvent.count({ where: { title: { contains: "示例物流" } } }), 1);
 });

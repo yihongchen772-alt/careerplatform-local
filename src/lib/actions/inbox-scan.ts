@@ -16,7 +16,7 @@ import { classifyAutoTransition } from "@/lib/application-flow";
 import { writeAutoStage } from "@/lib/auto-progress";
 import { applyMailSchedule, mergeDuplicateMailEvents } from "@/lib/mail-schedule";
 import { SCAN_ALERT_STREAK } from "@/lib/scan-health";
-import { alreadyRecorded, createApplicationFromMail, type KnownApplication } from "@/lib/mail-new-application";
+import { alreadyRecorded, createApplicationFromMail, newProgressStage, recordedUnderCompany, UNKNOWN_JOB_TITLE, type KnownApplication } from "@/lib/mail-new-application";
 import { resolveCompanyId } from "@/lib/company-resolver";
 import { rereadMailTimes } from "@/lib/mail-reread";
 import { parseActionDeadlineDate } from "@/lib/mail-time";
@@ -24,7 +24,7 @@ import { EXAM_OR_INTERVIEW, completeMailDraft, extractMailAccessCode, extractMai
 import { resolveMailApplication, type MatchableApplication } from "@/lib/mail-application-match";
 import { localStamp, mailBeforeStage } from "@/lib/dates";
 import { rescueMail } from "@/lib/mail-rescue";
-import { effectiveRecruitmentType, resolveRecruitmentType } from "@/lib/recruitment-track";
+import { detectRecruitmentType, effectiveRecruitmentType, resolveRecruitmentType } from "@/lib/recruitment-track";
 import { mailRuleFor, parseMailRules } from "@/lib/mail-rules";
 
 const TERMINAL_STAGES: ApplicationStage[] = ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"];
@@ -422,30 +422,59 @@ async function runScan(
             console.error("[inbox-scan] progress update failed", error);
           }
         }
-        // 「投递成功」 for a 投递 not on record yet: record it, with 撤销.
+        // A 投递 not on record yet, with 撤销: a 「投递成功」 mail, or a
+        // 测评 / 笔试 / 面试 / offer from a company with nothing on record at
+        // all (applied on a phone, through a 内推 link, and never written down).
         const fresh = c.newApplication;
-        const freshCompany = fresh?.company.trim() ?? "";
-        const freshTitle = fresh?.title.trim() ?? "";
+        const freshCompany = fresh?.company.trim() || (fresh ? "" : c.company?.trim() ?? "");
+        const progressStage = afterthought || matched ? null : newProgressStage(stage, `${c.type} ${c.stageLabel ?? ""} ${email.subject}`);
+        const freshTitle = fresh?.title.trim() || (progressStage ? c.jobTitle?.trim() ?? "" : "");
         const freshTrack = resolveRecruitmentType({
           title: freshTitle || c.jobTitle,
           emailSubject: email.subject,
           emailBody: `${c.summary} ${email.snippet}`,
           companyName: freshCompany,
         });
-        if (created && taskId && autoApply && !matched && freshCompany && freshTitle && !alreadyRecorded(freshCompany, freshTitle, known, freshTrack)) {
+        // A progress mail only records a 投递 when the company has none at
+        // all: with one on record it is that one, just not told apart.
+        const progressTrack = progressStage ? detectRecruitmentType({ title: freshTitle || c.jobTitle, emailSubject: email.subject, emailBody: `${c.summary} ${email.snippet}` }) : null;
+        const recordNew = progressStage
+          ? !!freshCompany && !alreadyRecorded(freshCompany, "", known, progressTrack)
+          : !!fresh && !!freshCompany && !!freshTitle && !alreadyRecorded(freshCompany, freshTitle, known, freshTrack);
+        let createdAppId: string | null = null;
+        if (created && taskId && autoApply && !matched && recordNew) {
           try {
-            const companyId = await resolveCompanyId(freshCompany);
+            // The directory (aliases, then AI) can tell DJI is 大疆: one on
+            // record under that company is this one, not a new 投递.
+            const companyId = await resolveCompanyId(freshCompany, { aiUserId: userId });
+            const there = await db.application.findMany({ where: { userId, companyId }, select: { title: true, recruitmentType: true } });
             const id = taskId;
-            const createdAppId = await db.$transaction(async (tx) => {
-              const applicationId = await createApplicationFromMail(tx, { userId, companyId, title: freshTitle, appliedAt: email.date, subject: email.subject, body: `${c.summary} ${email.snippet}`, recruitmentType: freshTrack });
-              await tx.personalTask.update({ where: { id }, data: { applicationId } });
-              return applicationId;
-            });
-            known.push({ title: freshTitle, companyNames: [freshCompany], recruitmentType: freshTrack });
-            const newActive: ActiveApplication = { id: createdAppId, title: freshTitle, recruitmentType: freshTrack, currentStage: "APPLIED", companyName: freshCompany, careerUrls: [], aliases: [] };
-            activeApplications.unshift(newActive);
-            everyApplication.unshift(newActive);
-            recorded += 1;
+            if (recordedUnderCompany(freshCompany, progressStage ? "" : freshTitle, there, progressStage ? progressTrack : freshTrack)) {
+              known.push({ title: freshTitle, companyNames: [freshCompany], recruitmentType: freshTrack });
+            } else {
+              createdAppId = await db.$transaction(async (tx) => {
+                const applicationId = await createApplicationFromMail(tx, {
+                  userId,
+                  companyId,
+                  title: freshTitle,
+                  appliedAt: email.date,
+                  subject: email.subject,
+                  body: `${c.summary} ${email.snippet}`,
+                  recruitmentType: freshTrack,
+                  stage: progressStage,
+                  stageLabel: c.stageLabel?.trim() || null,
+                  positionId: matchedPosition,
+                });
+                await tx.personalTask.update({ where: { id }, data: { applicationId } });
+                return applicationId;
+              });
+              const title = freshTitle || UNKNOWN_JOB_TITLE;
+              known.push({ title, companyNames: [freshCompany], recruitmentType: freshTrack });
+              const newActive: ActiveApplication = { id: createdAppId, title, recruitmentType: freshTrack, currentStage: progressStage ?? "APPLIED", companyName: freshCompany, careerUrls: [], aliases: [] };
+              activeApplications.unshift(newActive);
+              everyApplication.unshift(newActive);
+              recorded += 1;
+            }
           } catch (error) {
             console.error("[inbox-scan] recording a new application failed", error);
           }
@@ -456,7 +485,7 @@ async function runScan(
         if (created && taskId && autoApply && draft && !keepOffCalendar) {
           const id = taskId;
           try {
-            const placed = await db.$transaction((tx) => applyMailSchedule(tx, { taskId: id, userId, stage: matched ? stage : null }));
+            const placed = await db.$transaction((tx) => applyMailSchedule(tx, { taskId: id, userId, stage: matched ? stage : createdAppId ? progressStage : null }));
             if (placed.status === "stage" || placed.status === "event") scheduled += 1;
             else if (placed.status === "conflict") conflicts += 1;
           } catch (error) {
