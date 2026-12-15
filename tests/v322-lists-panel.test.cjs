@@ -67,7 +67,7 @@ test("v3.2.2 lists: the 网申浏览器 has a 清单 button and side panel; list
   const browser = read("src/components/browser/embedded-browser.tsx");
   assert.match(browser, /aria-label=\{listsOpen && !agentOpen \? "关闭我的清单" : "我的清单"\}/);
   assert.match(browser, /<MdListsPanel\s+currentUrl=\{currentUrl\}/);
-  assert.match(browser, /bridge\.openUrl \? bridge\.openUrl\(url\) : bridge\.newTab\(url\)/, "a list link opens in a tab of its own, or goes back to the one showing it");
+  assert.match(browser, /if \(!bridge\.openUrl\) \{\s*void bridge\.newTab\(url\);[\s\S]{0,80}?await bridge\.openUrl\(url\)/, "a list link opens in a tab of its own, or goes back to the one showing it");
   assert.match(browser, /function openLists\(\) \{[\s\S]*?setAgentOpen\(false\);[\s\S]*?setPanelOverride\(false\)/, "one side panel at a time");
   assert.match(browser, /onOpenLists=\{listsOpen && !agentOpen \? undefined : openLists\}/);
   assert.match(read("src/app/(dashboard)/browser/page.tsx"), /initialListsOpen=\{lists === "1"\}/);

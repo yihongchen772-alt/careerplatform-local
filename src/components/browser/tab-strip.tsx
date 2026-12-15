@@ -105,6 +105,7 @@ export function TabStrip({
                   aria-label={
                     tab.fillState.status === "ready" ? "待确认提交"
                       : tab.fillState.status === "needs_login" ? "需登录"
+                      : tab.fillState.status === "needs_user" ? "待你操作"
                       : tab.fillState.status === "recorded" ? "已记录"
                       : tab.fillState.status === "skipped" ? "已跳过"
                       : tab.fillState.status === "queued" || tab.fillState.status === "loading" ? "排队中"
@@ -115,7 +116,7 @@ export function TabStrip({
                   className={cn(
                     "size-2 shrink-0 rounded-full",
                     tab.fillState.status === "ready" && "bg-emerald-500",
-                    tab.fillState.status === "needs_login" && "bg-amber-500",
+                    (tab.fillState.status === "needs_login" || tab.fillState.status === "needs_user") && "bg-amber-500",
                     (tab.fillState.status === "queued" || tab.fillState.status === "loading" || tab.fillState.status === "filling") && "bg-sky-500",
                     tab.fillState.status === "recorded" && "bg-muted-foreground/45",
                     tab.fillState.status === "skipped" && "bg-slate-400",

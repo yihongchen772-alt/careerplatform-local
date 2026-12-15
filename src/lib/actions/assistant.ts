@@ -858,7 +858,7 @@ export async function applyAssistantAction(
           throw new UserFacingError("这些岗位暂时没有可打开的网申链接，请先在候选池补充岗位链接或公司官网链接");
         }
         return {
-          done: `已送入网申浏览器批量预填队列（共 ${jobs.length} 个岗位）`,
+          done: `已送入网申浏览器批量连投（共 ${jobs.length} 个岗位）：逐个打开岗位页、点投递、填到提交前停下，提交要你自己点`,
           batchJobs: jobs.slice(0, 15),
         };
       }

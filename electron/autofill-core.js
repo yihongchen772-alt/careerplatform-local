@@ -4399,6 +4399,24 @@ const BASIC_FIELD_RULES = [
   { keys: ["毕(结)业", "毕结业", "毕业情况", "学历状态", "是否毕业"], not: /时间|日期|院校|学校|论文|编号/, get: (p) => studyingNow(p) ? "在读" : "毕业" },
   { keys: ["毕业证书编号", "学位证书编号", "学历证书编号", "毕结业证书号"], get: (p) => p.certificateNo || (studyingNow(p) ? "暂未取得" : null) },
   { keys: ["邮政编码", "邮编", "postal code", "zip code"], get: (p) => p.postalCode || derivePostalCode(p.address || p.currentCity || p.hometown) },
+  { keys: ["类院校", "类高校", "类学校", "类大学"], when: (field) => /^是否(?:为|属于)?.{1,8}?类(?:院校|高校|学校|大学)/.test(bareLabel(field)), get: (p, field) => tradeSchoolAnswer(p, field), yesNo: true },
+  // 「毕业学校分布」: home or abroad, for the highest degree's school.
+  { keys: ["学校分布", "院校分布", "毕业学校分布", "毕业院校分布"], get: (p) => { const country = schoolCountry(highestEducation(p)?.school); return country ? (country === "中国" ? "中国" : /香港|澳门|台湾/.test(country) ? "港澳台" : "海外") : null; } },
+  // 「留学生学历学位是否通过教育部认证」: 非留学生 when no saved school is abroad; a degree abroad still
+  // being studied for is not certified yet. A finished one abroad is the applicant's to answer.
+  { keys: ["教育部认证", "留服认证", "留学服务中心认证", "学历学位认证", "学历认证", "学位认证"], when: (field) => /留学|海外|境外|国外/.test(fieldHaystack(field)) || (field.options || []).some((option) => /非留学生|不适用/.test(String(option))), get: (p, field) => {
+    const rows = educationRows(p).filter((row) => row.school);
+    if (!rows.length || !rows.every((row) => schoolCountry(row.school))) return null;
+    const abroad = rows.filter((row) => schoolCountry(row.school) !== "中国");
+    if (!abroad.length) return (field.options || []).find((option) => /^(?:非留学生|不适用|无|非海外留学生|国内学历)$/.test(String(option).trim())) || (field.options?.length ? null : "非留学生");
+    const now = new Date();
+    const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    return abroad.every((row) => educationEndKey(row) >= thisMonth) ? "否" : null;
+  } },
+  // 「曾获取国家奖学金次数」: counted from the saved awards (国家励志 / 助学金 are other awards).
+  { keys: ["国家奖学金"], when: (field) => /次数|几次|多少次/.test(fieldHaystack(field)), get: (p) => ((p.awards || []).some((a) => a?.name) ? String(p.awards.filter((a) => /国家奖学金/.test(a?.name || "") && !/励志|助学/.test(a?.name || "")).length) : null) },
+  // 「获奖证书情况」 as one box: every saved award, one sentence each.
+  { keys: ["获奖证书情况", "获奖证书", "获奖及证书", "所获奖项及证书"], not: /是否|有无|编号|名称|时间|日期/, get: (p) => { const lines = (p.awards || []).map(awardSentence).filter(Boolean); return lines.length ? lines.join("；") : null; } },
   { keys: ["填表日期", "填写日期", "申请日期", "填报日期", "date of application", "application date"], get: () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; }, date: true },
 ];
 
@@ -4498,6 +4516,82 @@ function schoolCountryValue(field, row) {
   }
   return matchFieldOption(field, placeForField(field, country));
 }
+// 985 / 211 are closed lists (no school has been added since 2011), so a Chinese school outside
+// them is a clear 否. 双一流 is longer than what is listed here: only a 是 is ever read from it.
+const SCHOOLS_985 = new Set("北京大学 清华大学 中国人民大学 北京航空航天大学 北京理工大学 中国农业大学 北京师范大学 中央民族大学 南开大学 天津大学 大连理工大学 东北大学 吉林大学 哈尔滨工业大学 复旦大学 同济大学 上海交通大学 华东师范大学 南京大学 东南大学 浙江大学 中国科学技术大学 厦门大学 山东大学 中国海洋大学 武汉大学 华中科技大学 湖南大学 中南大学 中山大学 华南理工大学 四川大学 电子科技大学 重庆大学 西安交通大学 西北工业大学 西北农林科技大学 兰州大学 国防科技大学".split(" "));
+const SCHOOLS_211 = new Set([...SCHOOLS_985, ..."北京交通大学 北京工业大学 北京科技大学 北京化工大学 北京邮电大学 北京林业大学 北京中医药大学 北京外国语大学 中国传媒大学 中央财经大学 对外经济贸易大学 北京体育大学 中央音乐学院 中国政法大学 华北电力大学 中国矿业大学 中国石油大学 中国地质大学 天津医科大学 河北工业大学 太原理工大学 内蒙古大学 辽宁大学 大连海事大学 延边大学 东北师范大学 哈尔滨工程大学 东北农业大学 东北林业大学 华东理工大学 东华大学 上海外国语大学 上海财经大学 上海大学 海军军医大学 第二军医大学 苏州大学 南京航空航天大学 南京理工大学 河海大学 江南大学 南京农业大学 中国药科大学 南京师范大学 安徽大学 合肥工业大学 福州大学 南昌大学 郑州大学 武汉理工大学 华中农业大学 华中师范大学 中南财经政法大学 湖南师范大学 暨南大学 华南师范大学 广西大学 海南大学 西南大学 西南交通大学 西南财经大学 四川农业大学 贵州大学 云南大学 西藏大学 西北大学 西安电子科技大学 长安大学 陕西师范大学 空军军医大学 第四军医大学 青海大学 宁夏大学 新疆大学 石河子大学".split(" ")]);
+const SCHOOLS_DOUBLE_FIRST_MORE = new Set("南方科技大学 上海科技大学 中国科学院大学 首都师范大学 外交学院 中国人民公安大学 北京协和医学院 宁波大学 南京信息工程大学 南京邮电大学 南京林业大学 南京医科大学 南京中医药大学 天津工业大学 天津中医药大学 上海海洋大学 上海中医药大学 上海体育大学 上海音乐学院 中国美术学院 中央美术学院 中央戏剧学院 中国音乐学院 华南农业大学 广州医科大学 广州中医药大学 成都理工大学 成都中医药大学 西南石油大学 河南大学 湘潭大学 山西大学".split(" "));
+const TIER_YES_LABEL = /985|211|双一流/;
+const TIER_NOT = /学科|专业|是否有|有无|计划|专项|平台/;
+// The tiers a 是否985 / 是否211 / 是否双一流 question accepts: every 985 school is a 211 and a 双一流 one.
+function tierAsked(label) {
+  const text = String(label || "");
+  return [...new Set([
+    ...(/985|211|双一流/.test(text) ? ["985"] : []),
+    ...(/211|双一流/.test(text) ? ["211"] : []),
+    ...(/双一流/.test(text) ? ["双一流"] : []),
+  ])];
+}
+// 「哈尔滨工业大学（深圳）」「中国石油大学(华东)」「北京师范大学珠海校区」 are the school itself;
+// 「…分校」「…成贤学院」 can be schools of their own, so they keep their names.
+function schoolBaseName(school) {
+  return String(school || "").replace(/[（(][^）)]*[）)]/g, "").replace(/\s+/g, "").replace(/(大学|学院).{2,4}校区$/, "$1").trim();
+}
+/** 海外 / 港澳台 / 985 / 211 / 双一流 / 其他 (a Chinese school outside the lists), or null when unknown. */
+function schoolTier(school) {
+  const name = schoolBaseName(school);
+  if (!name) return null;
+  const country = schoolCountry(school);
+  if (country && country !== "中国") return /香港|澳门|台湾/.test(country) ? "港澳台" : "海外";
+  if (SCHOOLS_985.has(name)) return "985";
+  if (SCHOOLS_211.has(name)) return "211";
+  if (SCHOOLS_DOUBLE_FIRST_MORE.has(name)) return "双一流";
+  return country === "中国" ? "其他" : null;
+}
+// 「是否石油石化类院校」「是否电力类高校」: 行业特色院校 carry the trade in their names.
+const SCHOOL_TRADES = [
+  [/石油|石化/, /石油|石化/], [/电力|电网/, /电力/], [/师范/, /师范/], [/医|药/, /医|药/], [/农|林/, /农|林业|林学/],
+  [/邮电|通信/, /邮电|通信/], [/地质|矿/, /地质|矿/], [/海事|海洋|航运|船舶/, /海事|海洋|海运|船舶/], [/航空|航天/, /航空|航天/],
+  [/政法|法学/, /政法|法学|法律/], [/外语|外国语|语言/, /外语|外国语|语言/], [/体育/, /体育/],
+  [/艺术|美术|音乐|戏剧|传媒/, /艺术|美术|音乐|戏剧|传媒|电影/], [/民族/, /民族/], [/交通|铁路|铁道/, /交通|铁道|铁路/], [/财经|财政|金融/, /财经|财政|金融/],
+];
+function tradeSchoolAnswer(profile, field) {
+  const asked = /^是否(?:为|属于)?(.{1,8}?)类(?:院校|高校|学校|大学)/.exec(bareLabel(field))?.[1] || "";
+  const trade = SCHOOL_TRADES.find(([label]) => label.test(asked));
+  if (!trade) return null;
+  const rows = educationRows(profile).filter((row) => row.school);
+  if (!rows.length) return null;
+  if (rows.some((row) => trade[1].test(schoolBaseName(row.school)))) return "是";
+  // A no only for schools whose names tell the whole story: 985 / 211 ones and schools abroad.
+  return rows.every((row) => ["985", "211", "海外"].includes(schoolTier(row.school))) ? "否" : null;
+}
+// Where a school is when nothing saved says so: abroad, its country; a Chinese school, the city
+// that starts its name (南京航空航天大学 → 南京). 东南大学 says nothing, so nothing is written.
+const SCHOOL_NAME_CITIES = "北京 上海 天津 重庆 南京 广州 深圳 杭州 武汉 成都 西安 长沙 合肥 苏州 厦门 青岛 大连 哈尔滨 长春 沈阳 济南 郑州 福州 昆明 贵阳 南宁 南昌 太原 石家庄 兰州 乌鲁木齐 呼和浩特 海口 银川 西宁 拉萨 威海 宁波 无锡 常州 徐州 扬州 温州 绍兴 烟台 珠海 佛山 东莞 汕头 湘潭 桂林 洛阳 秦皇岛 保定 唐山 镇江 南通 舟山 三亚 延安 遵义 赣州 景德镇 泉州 漳州 淮阴 盐城 宜宾 绵阳 齐齐哈尔 佳木斯 吉首 大理 喀什 塔里木 石河子".split(" ");
+// Well-known schools whose names carry no city.
+const SCHOOL_CITIES = {
+  清华大学: "北京", 中国人民大学: "北京", 中国农业大学: "北京", 中央民族大学: "北京", 华北电力大学: "北京", 中国传媒大学: "北京", 中央财经大学: "北京", 对外经济贸易大学: "北京", 中央音乐学院: "北京", 中国政法大学: "北京", 中国科学院大学: "北京", 外交学院: "北京",
+  复旦大学: "上海", 同济大学: "上海", 华东师范大学: "上海", 华东理工大学: "上海", 东华大学: "上海", 海军军医大学: "上海", 第二军医大学: "上海",
+  南开大学: "天津", 河北工业大学: "天津", 东南大学: "南京", 河海大学: "南京", 中国药科大学: "南京", 江南大学: "无锡", 中国矿业大学: "徐州",
+  浙江大学: "杭州", 中国科学技术大学: "合肥", 安徽大学: "合肥", 山东大学: "济南", 中国海洋大学: "青岛",
+  华中科技大学: "武汉", 中南财经政法大学: "武汉", 华中农业大学: "武汉", 华中师范大学: "武汉", 湖南大学: "长沙", 中南大学: "长沙", 湖南师范大学: "长沙", 国防科技大学: "长沙",
+  中山大学: "广州", 华南理工大学: "广州", 暨南大学: "广州", 华南师范大学: "广州", 南方科技大学: "深圳",
+  四川大学: "成都", 电子科技大学: "成都", 西南交通大学: "成都", 西南财经大学: "成都", 西南大学: "重庆",
+  西北工业大学: "西安", 西北大学: "西安", 长安大学: "西安", 陕西师范大学: "西安", 空军军医大学: "西安", 第四军医大学: "西安", 西北农林科技大学: "杨凌",
+  吉林大学: "长春", 东北师范大学: "长春", 东北大学: "沈阳", 辽宁大学: "沈阳", 东北农业大学: "哈尔滨", 东北林业大学: "哈尔滨", 延边大学: "延吉", 内蒙古大学: "呼和浩特",
+  广西大学: "南宁", 海南大学: "海口", 贵州大学: "贵阳", 云南大学: "昆明", 西藏大学: "拉萨", 青海大学: "西宁", 宁夏大学: "银川", 新疆大学: "乌鲁木齐",
+};
+function schoolPlace(school) {
+  const country = schoolCountry(school);
+  if (country && country !== "中国") return country;
+  // 「哈尔滨工业大学（深圳）」「北京师范大学珠海校区」 are where the campus is, or unknown.
+  const raw = String(school || "").replace(/\s+/g, "");
+  const campus = /[（(]([^）)]+)[）)]/.exec(raw)?.[1] || /(.{2,4})(?:校区|分校)/.exec(raw)?.[1];
+  if (campus) return SCHOOL_NAME_CITIES.find((city) => campus.includes(city)) || null;
+  const name = schoolBaseName(school);
+  return SCHOOL_CITIES[name] || SCHOOL_NAME_CITIES.find((city) => name.startsWith(city)) || null;
+}
+
 // 学习形式 for one education row: a school abroad takes the form's 海外 / 留学 choice; else 全日制 or not.
 function studyFormValue(field, row) {
   if (!row) return null;
@@ -4942,13 +5036,16 @@ function educationFieldKind(haystack, inSection, bare = "") {
   // 教育背景里的「毕业论文/设计/作品」只填最高学历行，不把硕士论文复制到本科行。
   if (inSection && /^(?:毕业论文(?:[/／]设计[/／]作品)?|毕业设计|学位论文|thesis|dissertation)$/.test(bare)) return "thesis";
   if (/^(?:教育经历|教育背景|学习经历|education(?:background|experience)?)$/.test(bare)) return "summary";
+  // 「是否985院校」「院校类型（办学层次）」 ask about that row's school (see schoolTier).
+  if (TIER_YES_LABEL.test(bare) && !TIER_NOT.test(bare)) return "tierYes";
+  if (/(?:院校|学校|高校|大学)(?:类型|类别|层次|等级)|办学层次/.test(bare) && !/性质|公办|民办|所在|地区|城市|省份|国家/.test(bare)) return "tier";
   if (/英语|外语|cet|toefl|ielts|托福|雅思|语言/i.test(haystack)) return null;
   if (/最高(?:学历|学位)|highest/i.test(haystack)) return null;
   // 学校所在国家/地区: where that row's school is, not where the applicant lives.
   if (/国家|国别|country/i.test(haystack) && (inSection || /学校|院校|school|university|college/i.test(haystack)) && !/城市|省份|city|province|国籍|nationality|奖|证书|项目|级|重点|计划|专项|助学|scholarship|award/i.test(haystack)) return "country";
   if ((inSection || /学校|院校|school|university/i.test(haystack)) && /(?:学校|院校)所在地|school.?location/i.test(haystack)) return "location";
   if (inSection && /^(?:学习形式|就读方式|教育形式|受教育类型|教育类型|教育方式)$/.test(bare)) return "mode";
-  if (/学校|院校|school|university|college|institution/i.test(haystack)) return /城市|所在地|地区|省份|类型|性质|层次|排名|city|type|rank/i.test(haystack) ? null : "school";
+  if (/学校|院校|school|university|college|institution/i.test(haystack)) return /城市|所在地|地区|省份|类型|类别|性质|层次|分布|排名|city|type|rank/i.test(haystack) ? null : "school";
   if (/专业|major|field of study|area of study/i.test(haystack)) {
     const cleanForCat = String(haystack || "").replace(/先选\S*?(?:后|再)/g, "");
     return /技能|证书|资格|排名|方向|课程|实践|能力|第二专业|辅修|双学位|人数|规模|描述|介绍|简介|说明|概况/.test(haystack) || /专业门类|专业大类|学科门类|一级学科|专业代码|最高学历专业/.test(cleanForCat) ? null : "major";
@@ -5190,8 +5287,10 @@ function resolveRepeatField(field, rowIndexes) {
   // 「本科学历类型」 asks 全日制 or not, like 学历类型; 「其他学校」 is only for a school
   // the list lacks (51job), not a second copy of the one just picked.
   if (/^(?:本科|硕士|博士|研究生|最高|第一)?学历(?:类型|性质)$|^培养方式$/.test(bare)) return null;
+  // 「留学生学历学位是否通过教育部认证」 asks about certification, not for a degree.
+  if (/认证|验证|鉴定/.test(bare) && /学历|学位/.test(bare)) return null;
   if (isOtherChoiceBox(field)) return null;
-  const isFirstDegreeQ = /^是否为?(?:第一|最高)学历$/.test(bare);
+  const isFirstDegreeQ = /^是否为?(?:第一|最高)学历$/.test(bare) || (TIER_YES_LABEL.test(bare) && !TIER_NOT.test(bare));
   if (!isFirstDegreeQ && (/^(?:是否|有无|是不是)/.test(bare) || (field.options?.length && field.options.every((option) => /^(?:是|否|有|无|yes|no)$/i.test(String(option).trim()))))) return null;
   const haystack = fieldHaystack(field);
   const section = String(field.section || "");
@@ -5255,6 +5354,7 @@ function resolveRepeatField(field, rowIndexes) {
     : info.kind === "degree" && info.group === "education" && isDegreeTitleField(field) ? "degree:title"
     : info.kind === "name" && info.group === "award" && /竞赛名称/.test(bare) ? "name:contest"
     : info.kind === "responsibilities" && info.group === "project" && /成果|业绩|成就|achievement/i.test(bare) ? "responsibilities:result"
+    : info.kind === "tierYes" ? `tierYes:${tierAsked(bare).join("/")}`
     : info.kind;
   const key = `${info.group}${pickTag}:${kindTag}:${group === info.group ? "in" : "out"}`;
   // The 月 / 日 dropdown of a split date continues its 年 dropdown's row; so does
@@ -5264,17 +5364,26 @@ function resolveRepeatField(field, rowIndexes) {
   const cascade = !!last && choice(field) && last.choice && last.section === section && last.blockKey === (field.blockKey || "") && last.key === `${info.group}:${info.kind}` && (["school", "major", "department"].includes(info.kind) || (info.group === "language" && info.kind === "name")) && !field.datePart;
   rowIndexes?.set("__last", { label: field.label, section, blockKey: field.blockKey || "", key: `${info.group}:${info.kind}`, choice: choice(field) });
   const continuesDate = field.datePart === "month" || field.datePart === "day" || cascade;
-  const counted = continuesDate ? Math.max(0, (rowIndexes?.get(key) || 1) - 1) : rowIndexes?.get(key) || 0;
-  if (!continuesDate) rowIndexes?.set(key, counted + 1);
-  const anchor = info.group === "experience" ? "company" : info.group === "education" ? "school" : info.group === "paper" ? "title" : "name";
-  const anchorKey = `${info.group}${pickTag}:anchor:${group === info.group ? "in" : "out"}`;
-  if (info.kind === anchor && kindTag === anchor) rowIndexes?.set(anchorKey, counted);
-  const ordinal = sectionOrdinal(section);
   // The degree field's own label ("学历（本科及以上）") is a requirement, not a row.
   // 「硕士、博士学历需填写本科教育经历」是一句说明，不是「这一栏是硕士」。
   const degreeHeading = group === "education" && section.length <= 14 && !/需|须|请|填写|、/.test(section) ? section : "";
-  const hint = info.group === "education" ? degreeLevel(`${info.kind === "degree" ? "" : field.label || ""} ${degreeHeading}`) : 0;
-  let row = ordinal ?? (info.kind === "summary" ? counted : Math.max(counted, rowIndexes?.get(anchorKey) || 0));
+  // 国企 forms ask 第一学历 / 第二学历 (院校、专业、学历) as boxes of their own: the degrees in the
+  // order they were earned. They name their row, so they use none of the counted rows.
+  const nthMatch = info.group === "education" && !["firstDegree", "highest"].includes(info.kind)
+    ? /第\s*([一二三123])\s*(?:学历|学位)/.exec(`${field.label || ""} ${degreeHeading}`)
+    : null;
+  const nthDegree = nthMatch ? ({ 一: 1, 二: 2, 三: 3 }[nthMatch[1]] || Number(nthMatch[1])) : 0;
+  // 「是否985」「院校类型」 outside an education block are one question about the applicant: they
+  // name their row (本科 / 第一学历 / 最高) or ask of all of them, and use none of the counted rows.
+  const loose = info.group === "education" && (info.kind === "tier" || info.kind === "tierYes") && group !== "education" && !field.blockKey;
+  const counted = continuesDate ? Math.max(0, (rowIndexes?.get(key) || 1) - 1) : rowIndexes?.get(key) || 0;
+  if (!continuesDate && !nthDegree && !loose) rowIndexes?.set(key, counted + 1);
+  const anchor = info.group === "experience" ? "company" : info.group === "education" ? "school" : info.group === "paper" ? "title" : "name";
+  const anchorKey = `${info.group}${pickTag}:anchor:${group === info.group ? "in" : "out"}`;
+  if (info.kind === anchor && kindTag === anchor && !nthDegree) rowIndexes?.set(anchorKey, counted);
+  const ordinal = sectionOrdinal(section);
+  const hint = info.group === "education" && !nthDegree ? degreeLevel(`${info.kind === "degree" ? "" : field.label || ""} ${degreeHeading}`) : 0;
+  let row = loose ? 0 : ordinal ?? (info.kind === "summary" ? counted : Math.max(counted, rowIndexes?.get(anchorKey) || 0));
   if (field.blockKey && rowIndexes) {
     const block = `block:${info.group}:${field.blockKey}`;
     if (!rowIndexes.has(block)) {
@@ -5284,7 +5393,19 @@ function resolveRepeatField(field, rowIndexes) {
     row = rowIndexes.get(block);
   }
   // A box for the whole list inside another module (智联's 校内活动 in 教育经历) takes all of it.
-  return { ...info, row, degreeHint: hint, foreign: !!group && group !== info.group, blockKey: field.blockKey || `${info.group}${pickTag}:${hint ? `degree${hint}` : row}` };
+  return { ...info, row, degreeHint: hint, ...(nthDegree ? { nthDegree } : {}), ...(loose ? { loose: true } : {}), foreign: !!group && group !== info.group, blockKey: field.blockKey || `${info.group}${pickTag}:${nthDegree ? `nth${nthDegree}` : hint ? `degree${hint}` : row}` };
+}
+
+// The education row a box names: by level (本科院校 → the 本科 row) or by order (第一学历 → the
+// first degree earned, 本科 or 大专; 第二学历 → the next one). undefined when it names none.
+function namedEducationRow(rows, info) {
+  if (info?.nthDegree) {
+    const ranked = rows.filter((row) => degreeLevel(row.degree) >= 1)
+      .sort((a, b) => degreeLevel(a.degree) - degreeLevel(b.degree) || String(a.start || "").localeCompare(String(b.start || "")));
+    return ranked[info.nthDegree - 1] || null;
+  }
+  if (info?.degreeHint) return rows.find((item) => degreeLevel(item.degree) === info.degreeHint) || null;
+  return undefined;
 }
 
 // Highest degree first (the order most forms and resume extraction use),
@@ -5699,7 +5820,8 @@ function repeatFieldValue(field, info, profile) {
   }
   const rows = educationRows(profile);
   // "本科院校" must never receive the 硕士 row just because it came first.
-  const row = info.degreeHint ? rows.find((item) => degreeLevel(item.degree) === info.degreeHint) : rows[info.row];
+  const named = namedEducationRow(rows, info);
+  const row = named === undefined ? rows[info.row] : named;
   if (!row) return null;
   if (info.kind === "summary") return [row.school, row.degree, row.major, [row.start, row.end].filter(Boolean).join(" 至 "), row.gpa && `GPA ${row.gpa}`].filter(Boolean).join("；");
   if (info.kind === "years") return studyYearsOption(field, row) || (info.pageDates ? studyYearsOption(field, info.pageDates) : null);
@@ -5712,7 +5834,32 @@ function repeatFieldValue(field, info, profile) {
   }
   if (info.kind === "mode") return studyFormValue(field, row);
   if (info.kind === "country") return schoolCountryValue(field, row);
-  if (info.kind === "location") return matchFieldOption(field, row.location || row.city || null);
+  if (info.kind === "location") return matchFieldOption(field, row.location || row.city || schoolPlace(row.school));
+  if (info.kind === "tier") {
+    const tier = schoolTier(row.school);
+    if (!tier || tier === "其他") return null;
+    if (!field.options?.length) return tier;
+    for (const item of [tier, ...(SCHOOL_TIER_SYNONYMS[tier] || [])]) {
+      const hit = matchFieldOption(field, item);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (info.kind === "tierYes") {
+    const asked = tierAsked(bareLabel(field));
+    const answer = (school) => {
+      const tier = schoolTier(school);
+      if (!tier) return null;
+      if (asked.includes(tier)) return "是";
+      // 双一流 is longer than the list kept here: a Chinese school missing from it is unknown.
+      return tier === "其他" && asked.includes("双一流") ? null : "否";
+    };
+    // 「是否985」 naming no row asks of the applicant: answered only when every school gives the same answer.
+    const ofAll = info.loose && named === undefined && !/最高/.test(bareLabel(field));
+    const answers = ofAll ? [...new Set(rows.filter((item) => item.school).map((item) => answer(item.school)))] : [answer(row.school)];
+    if (answers.length !== 1 || !answers[0]) return null;
+    return yesNoAnswer(field, answers[0], true) || matchFieldOption(field, answers[0]);
+  }
   if (info.kind === "department") return matchFieldOption(field, row.department || row.college || null);
   if (info.kind === "firstDegree") {
     const lv = degreeLevel(row.degree);
@@ -6457,13 +6604,14 @@ function repeatFieldGoesToAi(info, profile) {
     const row = (profile.projects || [])[info.row];
     return !!(row && !row.responsibilities && row.description);
   }
-  if (["description", "responsibilities", "summary", "link", "teamSize", "thesis"].includes(info.kind)) return false;
+  if (["description", "responsibilities", "summary", "link", "teamSize", "thesis", "tier", "tierYes"].includes(info.kind)) return false;
   const saved = info.group === "education" ? educationRows(profile) : info.group === "experience" ? profile.experiences || [] : profile.projects || [];
-  return saved.length === 0 && info.row === 0 && !info.degreeHint;
+  return saved.length === 0 && info.row === 0 && !info.degreeHint && !info.nthDegree;
 }
 
 const SCHOOL_TIER_SYNONYMS = {
-  海外: ["海外院校", "海外高校", "境外院校", "国外院校", "国外高校", "QS100", "QS前100", "海外", "留学"],
+  海外: ["海外院校", "海外高校", "境外院校", "国外院校", "国外高校", "海外", "境外", "国外", "QS100", "QS前100", "留学"],
+  港澳台: ["港澳台院校", "港澳台高校", "港澳台", "境外院校", "境外高校", "海外院校", "海外"],
   985: ["985", "985高校", "985院校", "985工程", "985/211", "985/211/双一流", "双一流"],
   211: ["211", "211高校", "211院校", "211工程", "双一流"],
   双一流: ["双一流", "双一流院校", "双一流高校", "一流大学"],
@@ -6497,8 +6645,14 @@ function customValueAlternatives(value, kind = "", field = null) {
       if (item !== v && !out.includes(item)) out.push(item);
     }
   }
-  if (/^(?:中国|中国大陆|中国内地)$/.test(v) && (!field || /学历所在地|学历所在区域|学历所在地区|院校地点|学校地点|学校所在|国家|地区|区域/i.test(fieldHaystack(field)))) {
-    for (const item of ["中国大陆", "中国内地", "国内", "大陆", "内地", "中国", "China", "Mainland China"]) {
+  // 「国家奖学金次数」: 0 → 无 / 0次, 2 → 2次 / 2次及以上.
+  if (/^\d$/.test(v) && field && /次数|几次|多少次/.test(fieldHaystack(field))) {
+    const n = Number(v);
+    const items = n === 0 ? ["0次", "无", "没有", "未获得", "0 次"] : [`${n}次`, `${n} 次`, ...(n >= 2 ? [`${n}次及以上`, `${n}次以上`] : []), ...(n >= 3 ? ["3次及以上", "3次以上"] : [])];
+    for (const item of items) if (item !== v && !out.includes(item)) out.push(item);
+  }
+  if (/^(?:中国|中国大陆|中国内地)$/.test(v) && (!field || /学历所在地|学历所在区域|学历所在地区|院校地点|学校地点|学校所在|学校分布|院校分布|国家|地区|区域/i.test(fieldHaystack(field)))) {
+    for (const item of ["中国大陆", "中国内地", "国内", "境内", "大陆", "内地", "中国", "国内院校", "国内高校", "China", "Mainland China"]) {
       if (item !== v && !out.includes(item)) out.push(item);
     }
   }
@@ -7697,15 +7851,71 @@ function inspectPageState() {
     }
   }
 
-  // 4. CTA scanning with STRICT Submit vs Next separation.
-  const SUBMIT_RE = /^(?:确认)?(?:提交|立即提交|提交申请|提交简历|确认投递|立即投递|完成投递|完成申请|提交并投递|保存并提交|submit(?:\s+application)?|confirm\s+(?:and\s+)?submit|finish\s+application|complete\s+application)$/i;
-  const SUBMIT_CONTAINS = /提交申请|确认投递|立即提交|提交简历|保存并提交|submit\s+application|confirm\s+submit/i;
-  const NEXT_RE = /^(?:下一步(?:[：:].{0,10})?|保存并继续|保存并下一步|保存，下一步|继续填写|继续下一步|下一项|next(?:\s+step)?|save\s*(?:&|and)\s*continue|continue)$/i;
-  const APPLY_RE = /^(?:立即申请|投递简历|立即投递|申请该职位|申请职位|我要应聘|马上申请|立即报名|投递该职位|apply(?:\s+now)?|easy\s+apply)$/i;
+  // 4. CTA scanning. Real portals draw their buttons as <div>s (北森 phoenix-button) or put the
+  // text in a <span> inside the <button> (飞书 atsx-btn), so walk the short CTA-looking text nodes
+  // and climb to the element a person would actually click.
+  // 投递 / 申请 / Apply is the way into the form on a job page but the final submit on a form
+  // page: it is only ever an "apply" entry when the page holds no form (see below).
+  const SUBMIT_RE = /^(?:确认)?(?:提交|立即提交|提交申请|提交简历|提交报名|提交信息|确认提交|确认投递|确认申请|完成投递|完成申请|提交并投递|保存并提交|预览并提交|提交并完成|submit(?:\s+(?:my\s+)?application)?|confirm\s+(?:and\s+)?submit|finish\s+application|complete\s+application|send\s+application)$/i;
+  const SUBMIT_CONTAINS = /提交申请|确认投递|立即提交|提交简历|保存并提交|预览并提交|确认提交|提交并投递|submit\s+application|confirm\s+(?:and\s+)?submit/i;
+  const NEXT_RE = /^(?:下一步(?:[：:].{0,10})?|保存并继续|保存并下一步|保存[，,]\s*下一步|继续填写|继续下一步|下一项|下一页|next(?:\s+step)?|save\s*(?:&|and)\s*continue|continue)$/i;
+  const APPLY_RE = /^(?:投递|立即投递|马上投递|去投递|我要投递|投递简历|投个简历|投递职位|投递该职位|投递此职位|申请|立即申请|马上申请|我要申请|去申请|申请职位|申请该职位|申请此职位|申请岗位|应聘|立即应聘|我要应聘|应聘职位|应聘该职位|立即报名|我要报名|apply|apply\s+now|apply\s+online|apply\s+for\s+(?:this\s+)?(?:job|position|role)|start\s+(?:your\s+)?application)$/i;
+  // Sends the résumé the site already holds in one click: never pressed for the user.
+  const QUICK_APPLY_RE = /一键投递|快速投递|一键申请|快速申请|极速投递|直接投递|一键应聘|闪电投递|quick\s*apply|1-click\s*apply|one[-\s]click\s*apply/i;
   const UPLOAD_RE = /上传简历|导入简历|解析简历|选择简历|upload\s*(?:resume|cv)|attach\s*(?:resume|cv)/i;
-  qAll("[data-cp-cta-kind]").forEach((el) => el.removeAttribute("data-cp-cta-kind"));
-  const ctas = {};
-  const clickable = qAll("button, a, [role='button'], input[type='submit'], input[type='button']").filter((el) => visible(el) && !el.closest("header, nav, footer"));
+  const APPLIED_RE = /^(?:已投递|已申请|已报名|已应聘|已投递简历|投递成功|applied|already\s+applied)$/i;
+  const CTA_HINT = /投|申请|应聘|报名|提交|下一步|下一页|下一项|继续|保存|预览|上传|导入|解析|选择简历|apply|applied|submit|next|continue|upload|attach/i;
+  const CLICK_SEL = "button, a, [role='button'], input[type='submit'], input[type='button']";
+  const textOf = (el) => clean(el.tagName === "INPUT" ? el.value : (el.innerText || el.textContent || el.getAttribute("aria-label") || ""));
+  const isButtonish = (el) => {
+    if (el.matches && el.matches(CLICK_SEL)) return true;
+    const cls = typeof el.className === "string" ? el.className : "";
+    if (/(?:^|[\s_-])(?:btn|button)(?:$|[\s_-])|[a-z](?:Btn|Button)(?:$|[\s_-])/.test(cls)) return true;
+    try { return window.getComputedStyle(el).cursor === "pointer"; } catch { return false; }
+  };
+  // The button is the largest element around the text that still says only that text and looks
+  // clickable; the click goes to the innermost element and bubbles up to whichever one listens.
+  const clickTarget = (hit) => {
+    if (!hit) return null;
+    const text = textOf(hit);
+    let best = null;
+    let el = hit;
+    for (let depth = 0; el && el !== document.body && depth < 7; depth++, el = el.parentElement) {
+      if (depth > 0 && textOf(el) !== text) break;
+      if (isButtonish(el)) {
+        best = el;
+        if (el.matches && el.matches(CLICK_SEL)) break;
+      }
+    }
+    return best ? { el: best, hit } : null;
+  };
+  const candidates = [];
+  const seenTargets = new Set();
+  const consider = (target) => {
+    if (!target || seenTargets.has(target.el)) return;
+    seenTargets.add(target.el);
+    const { el, hit } = target;
+    if (!visible(el) || el.closest("header, nav, footer")) return;
+    const text = textOf(el);
+    if (!text || text.length > 36) return;
+    candidates.push({ el, hit, text });
+  };
+  for (const root of roots) {
+    const start = root === document ? document.body : root;
+    if (!start) continue;
+    const walker = document.createTreeWalker(start, NodeFilter.SHOW_TEXT);
+    for (let n = 0; walker.nextNode() && n < 30000; n++) {
+      const raw = walker.currentNode.nodeValue;
+      if (!raw || raw.length > 60) continue;
+      const t = clean(raw);
+      if (!t || t.length > 24 || !CTA_HINT.test(t)) continue;
+      const parent = walker.currentNode.parentElement;
+      if (!parent || parent.closest("script, style, noscript, template, option, select, textarea")) continue;
+      consider(clickTarget(parent));
+    }
+  }
+  qAll("input[type='submit'], input[type='button'], button[aria-label], [role='button'][aria-label]").forEach((el) => consider({ el, hit: el }));
+
   const makeHint = (el) => {
     if (el.id) return `#${el.id}`;
     const autoId = el.getAttribute("data-automation-id");
@@ -7713,40 +7923,61 @@ function inspectPageState() {
     const cls = String(el.className || "").trim().split(/\s+/).filter((c) => c && !/^(?:active|hover|focus)/.test(c)).slice(0, 2).join(".");
     return `${el.tagName.toLowerCase()}${cls ? "." + cls : ""}`;
   };
-  for (const el of clickable) {
-    const text = clean(el.tagName === "INPUT" ? el.value : (el.innerText || el.textContent || el.getAttribute("aria-label") || ""));
-    if (!text || text.length > 36) continue;
-    const disabled = !!el.disabled || el.getAttribute("aria-disabled") === "true" || /\b(?:is-disabled|disabled|ant-btn-loading)\b/.test(String(el.className || ""));
-    if (SUBMIT_RE.test(text) || SUBMIT_CONTAINS.test(text)) {
-      if (!ctas.submit) {
-        el.setAttribute("data-cp-cta-kind", "submit");
-        ctas.submit = { selectorHint: makeHint(el), text, disabled, kind: "submit" };
-      }
-      continue;
-    }
-    if (NEXT_RE.test(text) && !SUBMIT_CONTAINS.test(text) && !/提交|投递|submit/i.test(text)) {
-      if (!ctas.next) {
-        el.setAttribute("data-cp-cta-kind", "next");
-        ctas.next = { selectorHint: makeHint(el), text, disabled, kind: "next" };
-      }
-      continue;
-    }
-    if (APPLY_RE.test(text)) {
-      if (!ctas.apply) {
-        el.setAttribute("data-cp-cta-kind", "apply");
-        ctas.apply = { selectorHint: makeHint(el), text, disabled, kind: "apply" };
-      }
-      continue;
-    }
-    if (UPLOAD_RE.test(text) && !ctas.resumeUpload) {
-      el.setAttribute("data-cp-cta-kind", "open_upload");
-      ctas.resumeUpload = { selectorHint: makeHint(el), text, disabled, kind: "open_upload" };
-    }
+  const isDisabled = (el) =>
+    !!el.disabled ||
+    el.getAttribute("aria-disabled") === "true" ||
+    /\b(?:is-disabled|disabled|ant-btn-loading)\b|--disabled\b/.test(String(el.className || ""));
+  qAll("[data-cp-cta-kind]").forEach((el) => el.removeAttribute("data-cp-cta-kind"));
+  qAll("[data-cp-cta-hit]").forEach((el) => el.removeAttribute("data-cp-cta-hit"));
+  const found = { submit: [], next: [], apply: [], quickApply: [], resumeUpload: [], applied: [] };
+  // 下一页 in a list's page bar turns the page of jobs; it is not a form step. Class names are
+  // read word by word so a wrapper called pageRoot or jquery-box is not taken for a pager / query.
+  const classWords = (el) => `${typeof el.className === "string" ? el.className : (el.getAttribute && el.getAttribute("class")) || ""} ${el.id || ""}`.split(/\s+/).filter(Boolean);
+  const PAGER_WORD = /(?:^|[-_])(?:pagination|pager|paging)(?:$|[-_])|(?:Pagination|Pager|Paging)(?:$|[-_A-Z])|^(?:pagination|pager|paging)[A-Z]|^semi-page$/;
+  const SEARCH_WORD = /(?:^|[-_])(?:search|filters?|query|sift)(?:$|[-_])|(?:Search|Filters?|Query|Sift)(?:$|[-_A-Z])|^(?:search|filters?|query)[A-Z]/;
+  const inPager = (el) => {
+    for (let p = el, i = 0; p && i < 8; i++, p = p.parentElement) if (classWords(p).some((w) => PAGER_WORD.test(w))) return true;
+    return false;
+  };
+  for (const c of candidates) {
+    const { text } = c;
+    if (/上一步|上一页|返回|previous|^back$/i.test(text)) continue;
+    if (inPager(c.hit) || inPager(c.el)) continue;
+    if (SUBMIT_RE.test(text) || SUBMIT_CONTAINS.test(text)) found.submit.push(c);
+    else if (QUICK_APPLY_RE.test(text)) found.quickApply.push(c);
+    else if (NEXT_RE.test(text) && !/提交|投递|submit/i.test(text)) found.next.push(c);
+    else if (APPLY_RE.test(text)) found.apply.push(c);
+    else if (APPLIED_RE.test(text)) found.applied.push(c);
+    else if (UPLOAD_RE.test(text)) found.resumeUpload.push(c);
   }
 
-  // 5. Lightweight form & validation stats.
+  // 5. Lightweight form & validation stats. A job page's own search box and city / 类别 filters
+  // are not an application form.
+  // Also 分页 / 跳页 boxes, and the boxes of a filter form whose own button is 搜索 / 查询.
+  const SEARCHY = /搜索|查找|搜一搜|关键词|关键字|search|keyword|query|筛选|filter/i;
+  const searchForms = new Map();
+  const isSearchForm = (form) => {
+    if (!form) return false;
+    if (searchForms.has(form)) return searchForms.get(form);
+    const buttons = Array.from(form.querySelectorAll("button, [role='button'], input[type='submit'], input[type='button'], a"));
+    const yes = buttons.some((b) => /^(?:搜索|查询|筛选|搜 索|查 询|search|go)$/i.test(clean(b.tagName === "INPUT" ? b.value : b.textContent))) &&
+      !buttons.some((b) => /提交|投递|申请|下一步|保存|submit|apply|next/i.test(clean(b.tagName === "INPUT" ? b.value : b.textContent)));
+    searchForms.set(form, yes);
+    return yes;
+  };
+  const isSearchControl = (el) => {
+    if (el.type === "search" || el.getAttribute("role") === "searchbox") return true;
+    const own = `${el.getAttribute("placeholder") || ""} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("name") || ""} ${el.id || ""}`;
+    if (SEARCHY.test(own)) return true;
+    let p = el.parentElement;
+    for (let i = 0; p && i < 6; i++, p = p.parentElement) {
+      if (p.getAttribute && p.getAttribute("role") === "search") return true;
+      if (classWords(p).some((w) => SEARCH_WORD.test(w) || PAGER_WORD.test(w))) return true;
+    }
+    return isSearchForm(el.closest("form, .el-form, .ant-form, .arco-form, .semi-form"));
+  };
   const formControls = qAll("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='password']):not([type='file']):not([type='checkbox']):not([type='radio']), textarea, select, .ant-select, .el-select, .arco-select, .semi-select, .next-select, .phoenix-select, .select__control, [role='combobox']:not(input):not(select)")
-    .filter((el) => visible(el) && !el.closest("header, nav, footer"));
+    .filter((el) => visible(el) && !el.closest("header, nav, footer") && !isSearchControl(el));
   const passwordBoxes = qAll("input[type='password']").filter(visible);
   const agreementBoxes = qAll("input[type='checkbox']").filter((cb) => {
     if (cb.disabled || cb.closest("header, nav, footer")) return false;
@@ -7768,23 +7999,130 @@ function inspectPageState() {
   const uploadMissing = fileInputs.filter((f) => !(f.files && f.files.length)).length;
   const fieldStats = { total: formControls.length, emptyRequired, validationErrors, uncheckedAgreements, uploadMissing };
 
-  // 6. State classification.
-  const hasLoginWall =
-    (passwordBoxes.length > 0 && formControls.length <= 3) ||
-    (/(?:账号登录|密码登录|手机登录|短信登录|微信扫码登录|sign in|log in)/i.test(bodyText.slice(0, 1200)) && formControls.length <= 2 && !ctas.submit && !ctas.next);
-  const hasSuccessText = /(?:投递成功|成功投递|申请成功|成功申请|报名成功|简历已投递|申请已提交|投递已完成|application submitted|successfully applied|thank you for applying)/i.test(bodyText) && formControls.length < 3;
-  const hasJdText = /(?:岗位职责|工作职责|职位描述|岗位描述|job description|responsibilities)/i.test(bodyText) && /(?:任职要求|岗位要求|职位要求|任职资格|requirements|qualifications)/i.test(bodyText);
-  const hasReviewHeading = /(?:确认信息|预览并提交|核对信息|确认投递|review\s*(?:&|and)\s*submit|application\s+summary)/i.test(bodyText.slice(0, 1500));
+  // A page that holds a form turns its 投递 / 申请 button into that form's submit: a job page
+  // with a two-box quick form (姓名 + 手机 + 简历) sends the application with that button.
+  // Several 投递 buttons and no job description is a list of jobs, not a form.
+  const fileSlots = fileInputs.filter((f) => visible(f) || !!(f.closest(".ant-upload, .el-upload, .arco-upload, .semi-upload, .next-upload, [class*='upload' i]") && visible(f.closest(".ant-upload, .el-upload, .arco-upload, .semi-upload, .next-upload, [class*='upload' i]")))).length;
+  const hasJdText = /(?:岗位职责|工作职责|职位描述|岗位描述|职位详情|岗位详情|工作内容|职位职责|job description|responsibilities|what you(?:['’]ll| will) do)/i.test(bodyText) && /(?:任职要求|岗位要求|职位要求|任职资格|任职条件|岗位资格|应聘条件|requirements|qualifications|what we(?:['’]re| are) looking for)/i.test(bodyText);
+  // A job page can repeat its own button (Moka shows 申请职位 three times); a list repeats it per job.
+  const hasPagination = qAll("[class*='pagination' i], [class*='pager' i], [class*='paging' i], .semi-page")
+    .some((el) => classWords(el).some((w) => PAGER_WORD.test(w)) && visible(el));
+  const rawApply = found.apply.length + found.quickApply.length;
+  const listOfJobs = formControls.length < 8 && !found.next.length && (
+    (rawApply >= 3 && (!hasJdText || rawApply >= 5 || hasPagination)) ||
+    (hasPagination && rawApply === 0 && !found.submit.length && fileSlots === 0)
+  );
+  const formLike = !listOfJobs && (formControls.length + fileSlots >= 2 || (formControls.length >= 1 && (found.next.length > 0 || found.submit.length > 0)));
+  if (formLike && found.apply.length) {
+    found.submit.push(...found.apply);
+    found.apply = [];
+  }
+  // Which 网申 system draws this page. On these, 投递 / 申请 opens the application form; a
+  // company's own site may instead send its stored online resume at once. Known from the host or,
+  // on a company's own domain, from where the page loads its code.
+  const host = location.hostname.toLowerCase();
+  const ATS_HOSTS = [
+    ["feishu", /(?:^|\.)jobs\.feishu\.cn$|(?:^|\.)jobs\.bytedance\.com$/],
+    ["moka", /(?:^|\.)mokahr\.com$/],
+    ["beisen", /(?:^|\.)(?:zhiye\.com|italent\.cn|beisen\.com)$/],
+    ["hotjob", /(?:^|\.)hotjob\.cn$/],
+    ["workday", /(?:^|\.)myworkday(?:jobs|site)\.com$/],
+    ["dayee", /(?:^|\.)(?:dayee\.com|wintalent\.cn)$/],
+    ["greenhouse", /(?:^|\.)greenhouse\.io$/],
+    ["lever", /(?:^|\.)lever\.co$/],
+    ["smartrecruiters", /(?:^|\.)smartrecruiters\.com$/],
+    ["icims", /(?:^|\.)icims\.com$/],
+    ["successfactors", /successfactors\.(?:com|eu|cn)$|(?:^|\.)jobs\.sap\.com$/],
+    ["taleo", /(?:^|\.)taleo\.net$/],
+    ["oracle", /(?:^|\.)oraclecloud\.com$/],
+    ["avature", /(?:^|\.)avature\.net$/],
+  ];
+  let ats = (ATS_HOSTS.find(([, re]) => re.test(host)) || [null])[0];
+  if (!ats) {
+    const assets = Array.from(document.querySelectorAll("script[src], link[href]")).slice(0, 300)
+      .map((el) => el.getAttribute("src") || el.getAttribute("href") || "").join(" ");
+    if (/atsx-throne|feishucdn\.com\/obj\/atsx/i.test(assets)) ats = "feishu";
+    else if (/mokahr\.com/i.test(assets)) ats = "moka";
+    else if (/beisen\.com|bstatics\.com/i.test(assets) || /Powered by Beisen/i.test(clean(document.body ? document.body.innerText.slice(-800) : ""))) ats = "beisen";
+    else if (/hotjob\.cn/i.test(assets)) ats = "hotjob";
+    else if (/myworkday(?:jobs)?\.com/i.test(assets)) ats = "workday";
+  }
+  // Job boards where 申请职位 / 投递 sends the resume stored on the board right away: never pressed
+  // for the applicant, the same as 一键投递.
+  const directSendSite = /(?:^|\.)(?:51job\.com|zhaopin\.com|liepin\.com|zhipin\.com|lagou\.com|shixiseng\.com|nowcoder\.com|yingjiesheng\.com|58\.com|ganji\.com|kanzhun\.com|dajie\.com|chinahr\.com|linkedin\.com|indeed\.com|glassdoor\.com|jobsdb\.com|jobstreet\.com|mycareersfuture\.gov\.sg)$/i.test(host);
+  if (directSendSite && found.apply.length) {
+    found.quickApply.push(...found.apply);
+    found.apply = [];
+  }
+  const pick = (list) => list.find((c) => !isDisabled(c.el)) || list[0] || null;
+  const ctas = {};
+  const mark = (key, kind, list) => {
+    const chosen = pick(list);
+    if (!chosen) return;
+    chosen.el.setAttribute("data-cp-cta-kind", kind);
+    if (chosen.hit && chosen.hit !== chosen.el) chosen.hit.setAttribute("data-cp-cta-hit", kind);
+    let disabled = isDisabled(chosen.el);
+    for (let p = chosen.hit; !disabled && p && p !== chosen.el; p = p.parentElement) disabled = isDisabled(p);
+    ctas[key] = { selectorHint: makeHint(chosen.el), text: chosen.text, disabled, kind };
+  };
+  mark("submit", "submit", found.submit);
+  mark("next", "next", found.next);
+  mark("apply", "apply", found.apply);
+  mark("quickApply", "quick_apply", found.quickApply);
+  mark("resumeUpload", "open_upload", found.resumeUpload);
+  const applyCount = found.apply.length + found.quickApply.length;
 
+  // 6. State classification.
+  const LOGIN_FIELD = /手机|电话|邮箱|账号|帐号|用户名|登录名|mobile|phone|e-?mail|account|user\s*name|login/i;
+  const loginInputs = visibleInputs.filter((inp) => {
+    const t = (inp.getAttribute("type") || "text").toLowerCase();
+    if (!/^(?:text|tel|email|number|)$/.test(t)) return false;
+    return LOGIN_FIELD.test(describe(inp));
+  });
+  const onLoginUrl =
+    /^(?:accounts?|passport|login|sso|auth|signin)\./i.test(location.hostname) ||
+    /(?:^|\/|#)(?:login|signin|sign-in|logon|passport|sso)(?:[/?#.]|$)/i.test(`${location.pathname}${location.hash}`);
+  const loginDialog = qAll("[role='dialog'], [class*='modal' i], [class*='dialog' i], [class*='login' i]")
+    .filter((box) => visible(box) && box.getBoundingClientRect().height > 120)
+    .find((box) => Array.from(box.querySelectorAll("input")).some((inp) => visible(inp) && (inp.type === "password" || LOGIN_FIELD.test(describe(inp)))) && /登录|注册|验证码|sign\s*in|log\s*in/i.test(clean(box.textContent).slice(0, 400)));
+  // Many 校招 sites (北森 zhiye among them) log in with a WeChat QR code only: no text box at
+  // all, just the code and a privacy tick box.
+  const QR_LOGIN = /(?:微信|企业微信|钉钉|飞书|app|APP)?扫(?:码|一扫)(?:即可|快速)?(?:登录|登陆|注册)|微信(?:一键)?登录|scan (?:the )?qr code|scan to (?:log ?in|sign in)/i;
+  const qrLoginBox = qAll("[role='dialog'], [class*='modal' i], [class*='dialog' i], [class*='login' i], [class*='qrcode' i], [class*='qr-code' i]")
+    .filter((box) => visible(box) && box.getBoundingClientRect().height > 120)
+    .find((box) => QR_LOGIN.test(clean(box.textContent).slice(0, 400)));
+  // A QR box drawn inline next to a 投递 button is only a side widget; a pop-up one is the wall.
+  const qrInDialog = !!qrLoginBox && !!qrLoginBox.closest("[role='dialog'], [class*='modal' i], [class*='dialog' i]");
+  const loginPageText = QR_LOGIN.test(bodyText.slice(0, 2000)) || /欢迎登录|请(?:先)?登录|登录\s*[\/|或]\s*注册|账号登录|密码登录|验证码登录/.test(bodyText.slice(0, 1500));
+  const hasLoginWall =
+    (passwordBoxes.length > 0 && formControls.length <= 4) ||
+    (onLoginUrl && (loginInputs.length > 0 || passwordBoxes.length > 0)) ||
+    (onLoginUrl && loginPageText && formControls.length <= 3 && !ctas.apply && !ctas.quickApply && !ctas.submit) ||
+    (!!loginDialog && formControls.length <= 6) ||
+    (!!qrLoginBox && formControls.length <= 3 && !ctas.submit && (qrInDialog || (!ctas.apply && !ctas.quickApply))) ||
+    (/(?:账号登录|密码登录|手机登录|短信登录|验证码登录|微信扫码登录|扫码登录)/.test(bodyText.slice(0, 1500)) && loginInputs.length > 0 && formControls.length <= 3 && !ctas.submit);
+  const hasSuccessText = /(?:投递成功|成功投递|申请成功|成功申请|报名成功|提交成功|简历已投递|申请已提交|投递已完成|已成功投递|application submitted|successfully applied|thank you for applying|your application has been (?:submitted|received))/i.test(bodyText) && formControls.length < 3;
+  const hasReviewHeading = /(?:确认信息|预览并提交|核对信息|确认投递|review\s*(?:&|and)\s*submit|application\s+summary)/i.test(bodyText.slice(0, 1500));
+  const alreadyApplied = found.applied.length > 0 && !found.apply.length && !found.quickApply.length && !formLike;
+  const jobClosed = !ctas.apply && !ctas.quickApply && formControls.length < 2 &&
+    /(?:该|此|这个)?(?:职位|岗位)(?:招聘)?已(?:经)?(?:关闭|下线|失效|结束|停止招聘|过期|截止)|(?:职位|岗位)不存在|招聘已(?:经)?结束|已停止招聘|停止(?:接收|投递)简历|this (?:job|position|posting) (?:is )?no longer (?:available|accepting)|(?:job|position|posting) (?:has been |is )?(?:closed|expired)/i.test(bodyText.slice(0, 3000));
+
+  // A 验证码 box on a login page or in a login pop-up is part of logging in: the pause says
+  // 登录, and the run picks up again by itself once the login is done.
+  const loginFirst = hasLoginWall && (onLoginUrl || !!loginDialog || !!qrLoginBox || passwordBoxes.length > 0);
+  if (loginFirst) otpKind = null;
   let state = "UNKNOWN";
   if (captchaReason) state = "CAPTCHA_GATE";
+  else if (loginFirst) state = "LOGIN_WALL";
   else if (otpKind) state = "OTP_GATE";
   else if (hasLoginWall) state = "LOGIN_WALL";
-  else if (hasSuccessText) state = "SUBMITTED_SUCCESS";
-  else if ((ctas.resumeUpload || fileInputs.length > 0) && formControls.length <= 2 && !ctas.submit) state = "RESUME_IMPORT_STEP";
+  else if (hasSuccessText || alreadyApplied) state = "SUBMITTED_SUCCESS";
+  else if (jobClosed) state = "JOB_CLOSED";
+  else if ((ctas.resumeUpload || fileInputs.length > 0) && formControls.length <= 2 && !ctas.submit && !ctas.apply && !ctas.quickApply) state = "RESUME_IMPORT_STEP";
   else if (ctas.submit && (!ctas.next || hasReviewHeading)) state = "REVIEW_AND_SUBMIT";
+  else if (listOfJobs) state = "JOB_LIST";
   else if (formControls.length >= 2 || ctas.next) state = "FORM_STEP";
-  else if (ctas.apply && (hasJdText || formControls.length < 2)) state = "JOB_LISTING";
+  else if (ctas.apply || ctas.quickApply) state = "JOB_LISTING";
 
   const fieldSig = formControls.slice(0, 8).map((el) => clean(el.getAttribute("name") || el.getAttribute("placeholder") || el.getAttribute("aria-label") || el.id || el.tagName).slice(0, 16)).join(",");
   const pageFingerprint = `${location.origin}${location.pathname}${location.hash}|${state}|${stepInfo ? `${stepInfo.current}/${stepInfo.total}` : "0"}|${formControls.length}|${fieldSig}`;
@@ -7798,6 +8136,10 @@ function inspectPageState() {
     ctas,
     fieldStats,
     pageFingerprint,
+    ...(alreadyApplied ? { alreadyApplied: true } : {}),
+    applyCount,
+    ats,
+    ...(directSendSite ? { directSendSite: true } : {}),
   };
 }
 
@@ -7813,13 +8155,33 @@ function clickAutopilotAction(actionKind, expectedText = "") {
   const qAll = (sel) => roots.flatMap((r) => Array.from(r.querySelectorAll ? r.querySelectorAll(sel) : []));
   const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
   const visible = (el) => { if (!el?.getBoundingClientRect) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
-  const DANGEROUS_TEXT = /提交申请|确认投递|立即提交|提交简历|保存并提交|完成投递|完成申请|submit\s*application|confirm\s*(?:and\s+)?submit|滑块|安全验证|人机验证|captcha|robot/i;
+  const DANGEROUS_TEXT = /提交申请|确认投递|立即提交|提交简历|保存并提交|预览并提交|确认提交|完成投递|完成申请|一键投递|快速投递|一键申请|快速申请|极速投递|直接投递|submit\s*application|confirm\s*(?:and\s+)?submit|quick\s*apply|滑块|安全验证|人机验证|captcha|robot/i;
+
+  // 投递 / 申请 only opens the form from a job page. Once the page itself holds a form, the
+  // same words send the application, so the click is refused (checked again at click time).
+  if (actionKind === "apply") {
+    const SEARCHY = /搜索|查找|搜一搜|关键词|关键字|search|keyword|query|筛选|filter/i;
+    const boxes = qAll("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='password']):not([type='checkbox']):not([type='radio']), textarea, select")
+      .filter((el) => {
+        if (!visible(el) || el.closest("header, nav, footer") || el.type === "search") return false;
+        if (SEARCHY.test(`${el.getAttribute("placeholder") || ""} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("name") || ""} ${el.id || ""}`)) return false;
+        for (let p = el.parentElement, i = 0; p && i < 6; i++, p = p.parentElement) {
+          const words = `${typeof p.className === "string" ? p.className : ""} ${p.id || ""}`.split(/\s+/);
+          if (words.some((w) => /(?:^|[-_])(?:search|filters?|query|sift|pagination|pager)(?:$|[-_])|(?:Search|Filters?|Query|Sift|Pagination|Pager)(?:$|[-_A-Z])|^(?:search|filters?|query|pagination|pager)[A-Z]/.test(w))) return false;
+        }
+        return true;
+      });
+    if (boxes.length >= 2) return { clicked: false, refused: true, reason: "SAFETY_REFUSED_FORM_PRESENT" };
+  }
 
   let target = qAll(`[data-cp-cta-kind="${actionKind}"]`).find(visible) || null;
   if (!target && expectedText) {
     target = qAll("button, a, [role='button'], input[type='button']").find((el) => visible(el) && clean(el.innerText || el.value || el.textContent) === clean(expectedText)) || null;
   }
   if (!target) return { clicked: false, refused: false, reason: "CTA_NOT_FOUND" };
+  // Found by its words, but the scanner filed it as something else (提交 / 一键投递): never.
+  const filedAs = target.getAttribute("data-cp-cta-kind");
+  if (filedAs && filedAs !== actionKind) return { clicked: false, refused: true, reason: "SAFETY_REFUSED_DANGEROUS_TARGET", text: clean(target.innerText || target.textContent) };
   if (target.disabled || target.getAttribute("aria-disabled") === "true") return { clicked: false, refused: false, reason: "CTA_DISABLED" };
   const text = clean(target.tagName === "INPUT" ? target.value : (target.innerText || target.textContent || target.getAttribute("aria-label") || ""));
   if (DANGEROUS_TEXT.test(text) || target.closest("[class*='captcha' i], [id*='captcha' i], .geetest_panel, .nc-container")) {
@@ -7828,9 +8190,18 @@ function clickAutopilotAction(actionKind, expectedText = "") {
   if (expectedText && clean(expectedText) && text !== clean(expectedText) && !text.includes(clean(expectedText))) {
     return { clicked: false, refused: false, reason: "CTA_TEXT_MISMATCH", text };
   }
+  // Div buttons (北森 phoenix-button) listen on an inner wrapper: click the innermost element
+  // that carries the text and let the event bubble up to whichever one listens.
+  const hit = (target.querySelector && target.querySelector(`[data-cp-cta-hit="${actionKind}"]`)) || target;
+  for (let p = hit; p && p !== target; p = p.parentElement) {
+    if (p.disabled || p.getAttribute?.("aria-disabled") === "true" || /--disabled\b|\bis-disabled\b/.test(String(p.className || ""))) {
+      return { clicked: false, refused: false, reason: "CTA_DISABLED" };
+    }
+  }
   target.scrollIntoView?.({ block: "center" });
-  target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-  target.click();
+  hit.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  hit.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  hit.click();
   return { clicked: true, refused: false, actionKind, text };
 }
 
@@ -8403,7 +8774,8 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         : repeat;
       const structured = repeatCtx ? repeatFieldValue(field, repeatCtx, profile) : null;
       if (structured) {
-        const row = repeat.record || (repeat.degreeHint ? educationRows(profile).find((item) => degreeLevel(item.degree) === repeat.degreeHint) : rowsForGroup(profile, repeat.group)[repeat.row]);
+        const named = repeat.group === "education" ? namedEducationRow(educationRows(profile), repeat) : undefined;
+        const row = repeat.record || (named === undefined ? rowsForGroup(profile, repeat.group)[repeat.row] : named);
         const alts = repeat.group === "skill" && repeat.kind === "level"
           ? skillLevelAlternatives(structured)
           : field.tag === "custom-select" || field.tag === "select"
@@ -8421,7 +8793,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       const rowRecord = repeat?.group === "education" ? educationRows(profile)[repeat.row] : null;
       const notThisRow = !!repeat && ((repeat.kind === "masterType" && !!rowRecord && degreeLevel(rowRecord.degree) !== degreeLevel("硕士")) || (repeat.kind === "campusZone" && repeat.row > 0));
       const allowRepeatMemory = !notThisRow && (!repeat || (!repeat.unmatched && (
-        (repeat.group === "education" && repeat.row === 0 && !repeat.degreeHint) ||
+        (repeat.group === "education" && repeat.row === 0 && !repeat.degreeHint && !repeat.nthDegree) ||
         (["mode", "level", "category", "years", "firstDegree", "highest"].includes(repeat.kind)) ||
         (memKey && !rowUniqueMemoryKeys.has(memKey))
       )));

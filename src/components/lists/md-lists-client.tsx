@@ -6,6 +6,7 @@ import { ArrowRight, FileText, FolderOpen, Globe, ListTree, LocateFixed, Refresh
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { linkContexts, parseMarkdown, type Block, type Inline, type MdLink } from "@/lib/md-lite";
 import { appliedFor, listDisplayName, type AppliedCompany } from "@/lib/md-list-match";
@@ -111,6 +112,37 @@ function subscribeProgress(onChange: () => void) {
     window.removeEventListener(PROGRESS_EVENT, onChange);
   };
 }
+// 打开后自动领航 in the side panel: on unless turned off, and remembered.
+const LISTS_AUTOPILOT_KEY = "cp.lists.autopilot";
+const LISTS_AUTOPILOT_EVENT = "cp-lists-autopilot";
+function subscribeListsAutopilot(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(LISTS_AUTOPILOT_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(LISTS_AUTOPILOT_EVENT, onChange);
+  };
+}
+function readListsAutopilot() {
+  try {
+    return window.localStorage.getItem(LISTS_AUTOPILOT_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+function useListsAutopilot(): [boolean, (on: boolean) => void] {
+  const on = useSyncExternalStore(subscribeListsAutopilot, readListsAutopilot, () => true);
+  const set = useCallback((next: boolean) => {
+    try {
+      window.localStorage.setItem(LISTS_AUTOPILOT_KEY, next ? "1" : "0");
+    } catch {
+      // Storage full or blocked: the choice holds for this window only.
+    }
+    window.dispatchEvent(new Event(LISTS_AUTOPILOT_EVENT));
+  }, []);
+  return [on, set];
+}
+
 /** Which links of this file were opened, and when. */
 function useOpened(path: string | null) {
   const raw = useSyncExternalStore(subscribeProgress, () => readProgressRaw(), () => "");
@@ -428,8 +460,9 @@ export function MdListsClient({ applied }: { applied: AppliedCompany[] }) {
  * (or goes back to the tab already showing it), so one 网申 is filled after
  * another without leaving the browser.
  */
-export function MdListsPanel({ currentUrl, onOpenUrl, onClose }: { currentUrl: string | null; onOpenUrl: (url: string) => void; onClose: () => void }) {
+export function MdListsPanel({ currentUrl, onOpenUrl, onClose }: { currentUrl: string | null; onOpenUrl: (url: string, options?: { autopilot?: boolean }) => void; onClose: () => void }) {
   const bridge = useDesktopBridge();
+  const [autopilot, setAutopilot] = useListsAutopilot();
   const { files, selected, doc, error, open, read, took } = useMdLists(bridge);
   const [applied, setApplied] = useState<AppliedCompany[]>([]);
   const { parsed, contexts, matches, toc, ordered, sites } = useDocModel(doc, applied);
@@ -484,7 +517,7 @@ export function MdListsPanel({ currentUrl, onOpenUrl, onClose }: { currentUrl: s
 
   function go(href: string) {
     if (doc) markOpened(doc.path, href);
-    onOpenUrl(href);
+    onOpenUrl(href, { autopilot: autopilot && !!bridge?.autopilotStart });
   }
   const renderLink = linkRenderer({
     contexts, matches, opened, last, current: currentUrl,
@@ -533,6 +566,15 @@ export function MdListsPanel({ currentUrl, onOpenUrl, onClose }: { currentUrl: s
               </Button>
             )}
           </div>
+          {bridge?.autopilotStart && (
+            <label
+              className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
+              title="打开岗位页后，领航自动点「投递 / 申请」、填好网申表单，停在网站的提交按钮前（绝不替你提交）。只在飞书、北森、Moka、hotjob、Workday 等认得的网申系统上自动点；没见过的网站由你自己点投递，表单出来后领航接着填；遇到登录、验证码会停下等你。"
+            >
+              <Checkbox checked={autopilot} onCheckedChange={(checked) => setAutopilot(!!checked)} aria-label="打开岗位后自动领航" />
+              打开岗位后自动领航：点投递、填到提交前停下
+            </label>
+          )}
         </div>
       )}
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">

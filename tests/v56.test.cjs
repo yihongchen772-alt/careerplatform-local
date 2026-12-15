@@ -417,7 +417,7 @@ test("a 投递 keeps the JD with the record and the detail page shows it", () =>
 
 test("a form opened in a new tab keeps the JD of the page it was opened from; clearing and bad links are refused", () => {
   const view = read("electron/browser-view.js");
-  assert.match(view, /void passJobPageOn\(tab, createTab\(details\.url/);
+  assert.match(view, /const opened = createTab\(details\.url[\s\S]{0,200}?void passJobPageOn\(tab, opened\)/);
   assert.match(view, /tab\.jdPage\?\.fromOpener \? inheritedJdFits\(/);
   assert.match(view, /opener\.jdPage\?\.url === showing && !opened\.jdPage/);
   assert.match(read("src/lib/actions/application-jd.ts"), /JD 不能为空/);

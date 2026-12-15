@@ -120,6 +120,11 @@ async function post(
       response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), signal: combinedSignal });
     } catch {
       if (callerSignal?.aborted) throw new UserFacingError("已停止生成");
+      // A dropped connection (not a timeout) usually goes through on a second try.
+      if (!timeoutSig.aborted && attempt === 0) {
+        await sleepAbortable(1000, callerSignal);
+        continue;
+      }
       throw new UserFacingError(`${label} 没有响应（超时或网络不通），请检查网络后重试`);
     }
     const shouldRetry = TRANSIENT.has(response.status) || (options?.retry429 && response.status === 429);
@@ -295,7 +300,7 @@ export function parseProviderModels(model: string): string[] {
 type OpenAiContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 type OpenAiMessage = { role: string; content?: string | OpenAiContentPart[] | null; tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[]; tool_call_id?: string; reasoning_content?: string };
 
-async function openAiTurn({ config, system, messages, tools, timeoutMs = 60000, signal, onText, onThought }: ChatRequest, state: { modelIndex: number }, notice: (text: string) => void): Promise<ChatTurn> {
+async function openAiTurn({ config, system, messages, tools, timeoutMs = 60000, signal, onText, onThought }: ChatRequest, state: { modelIndex: number; visionNoticed?: boolean }, notice: (text: string) => void): Promise<ChatTurn> {
   if (config.provider === "gemini" || config.provider === "anthropic") throw new Error("not an OpenAI-compatible provider");
   const hasImages = messages.some((m) => m.role === "user" && (m.images?.length ?? 0) > 0);
   const configuredModels = parseProviderModels(config.model);
@@ -304,7 +309,9 @@ async function openAiTurn({ config, system, messages, tools, timeoutMs = 60000, 
     dedicatedVision && !configuredModels.some((m) => /vl|vision|pixtral|4v|4o|omni/i.test(m))
       ? [dedicatedVision, ...configuredModels]
       : configuredModels;
-  if (dedicatedVision && models[0] === dedicatedVision && state.modelIndex === 0) {
+  // Said once per conversation, not again on every tool round.
+  if (dedicatedVision && models[0] === dedicatedVision && state.modelIndex === 0 && !state.visionNoticed) {
+    state.visionNoticed = true;
     notice(`附带了图片，本轮自动切换到视觉模型 ${dedicatedVision}`);
   }
   const wire: OpenAiMessage[] = [{ role: "system", content: system }];
@@ -471,7 +478,7 @@ async function anthropicTurn({ config, system, messages, tools, timeoutMs = 6000
  * working fallback model within it). `notice` hears about a fall-over to the next model.
  */
 export function createChat(notice: (text: string) => void = () => {}) {
-  const state = { modelIndex: 0 };
+  const state: { modelIndex: number; visionNoticed?: boolean } = { modelIndex: 0 };
   return (request: ChatRequest): Promise<ChatTurn> => {
     if (request.config.provider === "gemini") return geminiTurn(request, state, notice);
     if (request.config.provider === "anthropic") return anthropicTurn(request, state, notice);

@@ -17,6 +17,8 @@ export type AutopilotMode = "copilot" | "autorun";
 
 export type AutopilotPageState =
   | "JOB_LISTING"
+  | "JOB_LIST"
+  | "JOB_CLOSED"
   | "LOGIN_WALL"
   | "OTP_GATE"
   | "CAPTCHA_GATE"
@@ -28,7 +30,7 @@ export type AutopilotPageState =
 
 export type AutopilotOtpKind = "email" | "sms" | "unknown" | null;
 
-export type AutopilotCtaKind = "apply" | "next" | "submit" | "open_upload";
+export type AutopilotCtaKind = "apply" | "next" | "submit" | "open_upload" | "quick_apply";
 
 export type AutopilotCtaRef = {
   selectorHint: string;
@@ -118,11 +120,20 @@ export type PageStateSnapshot = {
     apply?: AutopilotCtaRef;
     next?: AutopilotCtaRef;
     submit?: AutopilotCtaRef;
+    /** 一键投递 / 快速投递: sends the résumé the site holds; never clicked. */
+    quickApply?: AutopilotCtaRef;
     resumeUpload?: AutopilotCtaRef;
   };
   fieldStats: AutopilotFieldStats;
   pageFingerprint: string;
   validationReport?: AutopilotValidationReport | null;
+  /** The page's own button says 已投递. */
+  alreadyApplied?: boolean;
+  applyCount?: number;
+  /** The 网申 system drawing the page (feishu, moka, beisen, hotjob, workday …), when known. */
+  ats?: string | null;
+  /** A job board whose apply button sends the stored resume at once. */
+  directSendSite?: boolean;
 };
 
 export type AutopilotPhase =
@@ -164,6 +175,14 @@ export type AutopilotTabState = {
   filledFingerprints: string[];
   uploadedFingerprints: string[];
   healedFingerprints?: string[];
+  /** Pages where 投递 / 申请 was already clicked once (a second click that changes nothing pauses). */
+  applyClickedFingerprints?: string[];
+  /** Started without the applicant pressing 开始 here: 投递 only on known 网申 systems. */
+  requireKnownSite?: boolean;
+  /** An auto-started run's first look: no bar until the page turns out to be worth one. */
+  quietLook?: boolean;
+  /** Paused at an unknown site's 投递 (time of the pause): the applicant's own click is awaited. */
+  awaitingOwnApply?: number | null;
   lastPageState: AutopilotPageState | null;
   stepInfo: AutopilotStepInfo | null;
   pendingAction: {
@@ -242,6 +261,8 @@ export type AutopilotDecision =
         | "ready_to_submit";
       reason: string;
       message: string;
+      /** unknown_site: 投递 on a site 领航 does not know is left to the applicant. */
+      gate?: "unknown_site";
     }
   | {
       type: "COMPLETE";
@@ -399,7 +420,7 @@ export function formatValidationSummary(
 
 export function createInitialAutopilotTabState(
   tabId: number,
-  options?: { mode?: AutopilotMode; maxSteps?: number }
+  options?: { mode?: AutopilotMode; maxSteps?: number; requireKnownSite?: boolean }
 ): AutopilotTabState {
   return {
     tabId,
@@ -413,6 +434,10 @@ export function createInitialAutopilotTabState(
     filledFingerprints: [],
     uploadedFingerprints: [],
     healedFingerprints: [],
+    applyClickedFingerprints: [],
+    // Started without the applicant pressing 开始 on this page (批量连投 / 我的清单): 投递 is pressed
+    // only on 网申 systems known to open a form with it.
+    requireKnownSite: !!options?.requireKnownSite,
     lastPageState: null,
     stepInfo: null,
     pendingAction: null,
@@ -506,7 +531,7 @@ export function decideNextAutopilotAction(
     return {
       type: "COMPLETE",
       phase: "submitted",
-      message: "检测到投递成功页面，领航已自动结束",
+      message: snapshot.alreadyApplied ? "这个岗位已经投过了（页面显示「已投递」），领航已结束" : "检测到投递成功页面，领航已自动结束",
     };
   }
 
@@ -534,9 +559,37 @@ export function decideNextAutopilotAction(
     };
   }
 
-  // 3. Job listing → click Apply entry (never submit).
+  // 3. Pages that are not a form yet.
+  if (snapshot.state === "JOB_CLOSED") {
+    const reason = "这个岗位在网站上已经关闭或下线了，不用再投，去看下一家吧";
+    return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+  }
+
+  if (snapshot.state === "JOB_LIST") {
+    const reason = "这是岗位列表页：先点进你要投的那个岗位，再点「继续」，领航会接着点投递、填表";
+    return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+  }
+
+  // Job page → click its 投递 / 申请 entry (never submit).
   if (snapshot.state === "JOB_LISTING") {
     const applyCta = snapshot.ctas?.apply;
+    if (!applyCta && snapshot.ctas?.quickApply) {
+      const reason = `这个网站的「${snapshot.ctas.quickApply.text}」会直接用网站上存的简历投出去，要不要投请你自己点`;
+      return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+    }
+    if (applyCta && !applyCta.disabled && tabState.requireKnownSite && !snapshot.ats) {
+      const reason = `没见过这个网站，点「${applyCta.text}」可能会直接投出去：要投就你自己点，表单出来后领航接着填；也可以点「继续」让领航来点`;
+      // gate: the applicant's own 投递 click is awaited, and 领航 goes on once its form shows.
+      return { type: "PAUSE", phase: "paused_user_input", reason, message: reason, gate: "unknown_site" };
+    }
+    if (applyCta && !applyCta.disabled && (snapshot.fieldStats?.uncheckedAgreements || 0) > 0) {
+      const reason = `点「${applyCta.text}」之前要先勾选页面上的同意协议 / 隐私政策，这一步得你自己勾，勾好后点「继续」`;
+      return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+    }
+    if (applyCta && !applyCta.disabled && !!fp && (tabState.applyClickedFingerprints || []).includes(fp)) {
+      const reason = `点了「${applyCta.text}」页面没有变化：可能要先登录、关掉弹窗或勾选协议，处理好后点「继续」`;
+      return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+    }
     if (applyCta && !applyCta.disabled) {
       if (isAutorun || confirmed) {
         return {
@@ -626,9 +679,10 @@ export function decideNextAutopilotAction(
       if (v.emptyRequired > 0) blockers.push(`${v.emptyRequired} 个必填项待补全`);
       if (v.uncheckedAgreements > 0) blockers.push(`${v.uncheckedAgreements} 项协议需亲自勾选`);
     }
+    const submitText = snapshot.ctas?.submit?.text || "提交";
     const reason = blockers.length
-      ? `已到达最终提交页（${blockers.join("、")}），请先处理核对后再亲自点击提交`
-      : "已到达提交前核对页，表单已准备就绪——出于安全保护不会代点最终提交，请核对后亲自点击提交";
+      ? `已到达最终提交页（${blockers.join("、")}），请先处理核对后再亲自点「${submitText}」`
+      : `表单已填好，停在提交前：出于安全不会替你点最终提交，请核对后亲自点「${submitText}」`;
     return {
       type: "PAUSE",
       phase: "ready_to_submit",
@@ -722,7 +776,7 @@ export function decideNextAutopilotAction(
     }
 
     if (snapshot.ctas?.submit) {
-      const reason = "表单已全部填写完成，请核对页面内容后亲自点击「提交」";
+      const reason = `表单已全部填写完成，请核对页面内容后亲自点「${snapshot.ctas.submit.text || "提交"}」`;
       return {
         type: "PAUSE",
         phase: "ready_to_submit",
@@ -741,7 +795,7 @@ export function decideNextAutopilotAction(
   }
 
   // 7. Unknown page.
-  const reason = "当前页面不是标准网申流程页，请先进入岗位详情或网申表单页";
+  const reason = "没在这一页找到投递入口或网申表单：先打开具体的岗位页（或网申表单），再点「开始」";
   return {
     type: "PAUSE",
     phase: "paused_user_input",

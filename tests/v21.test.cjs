@@ -47,7 +47,8 @@ test("专业技能 rows: name, level, category; language levels and certificates
 });
 
 test("labels that looked like a row's name or date no longer are", () => {
-  assert.equal(core.resolveRepeatField(field("是否211院校", "教育经历", { tag: "radio", options: ["是", "否"] }), new Map()), null);
+  // v3.3.0: 「是否211院校」 is answered for that row from its school's tier, never as the school's name.
+  assert.equal(core.resolveRepeatField(field("是否211院校", "教育经历", { tag: "radio", options: ["是", "否"] }), new Map())?.kind, "tierYes");
   assert.equal(core.resolveRepeatField(field("公司所属行业", "实习经历"), new Map()), null);
   assert.equal(core.resolveRepeatField(field("工作单位所在城市"), new Map()), null);
   assert.equal(kind(core.resolveRepeatField(field("所在部门", "实习经历"), new Map())), "experience:department");

@@ -1235,3 +1235,113 @@ test("v2.1.0 Public Clean Suite: Cmd+K Command Palette, Referral Vault & Autofil
     receiver.shutdown();
   }
 });
+
+test("v3.3.0 get_activity: 时间段按本地日历切（周一为一周开始），from/to 含首尾两天", () => {
+  const activity = loadTs("src/lib/agent/activity.ts");
+  const now = new Date(2026, 11, 16, 15, 0); // 周三
+  const week = activity.parseActivityRange({ period: "this_week" }, now);
+  assert.equal(week.from, "2026-12-14");
+  assert.equal(week.to, "2026-12-21");
+  assert.match(week.label, /^本周（2026-12-14 ~ 2026-12-20）$/);
+  assert.deepEqual([activity.parseActivityRange({ period: "last_week" }, now).from, activity.parseActivityRange({ period: "last_week" }, now).to], ["2026-12-07", "2026-12-14"]);
+  assert.deepEqual([activity.parseActivityRange({ period: "last_month" }, now).from, activity.parseActivityRange({ period: "last_month" }, now).to], ["2026-11-01", "2026-12-01"]);
+  const sunday = activity.parseActivityRange({ period: "this_week" }, new Date(2026, 11, 20, 23, 0));
+  assert.equal(sunday.from, "2026-12-14", "周日还算这一周");
+  const span = activity.parseActivityRange({ from: "2026-12-01", to: "2026-12-10" }, now);
+  assert.deepEqual([span.from, span.to], ["2026-12-01", "2026-12-11"]);
+  assert.deepEqual([activity.parseActivityRange({ from: "2026-11" }, now).from, activity.parseActivityRange({ from: "2026-11" }, now).to], ["2026-11-01", "2026-12-01"]);
+  assert.equal(activity.parseActivityRange({ from: "12-3", to: "12月5日" }, now).to, "2026-12-06");
+  assert.ok("error" in activity.parseActivityRange({ from: "2026-12-10", to: "2026-12-01" }, now));
+  assert.ok("error" in activity.parseActivityRange({ from: "2026-02-30" }, now));
+  assert.ok("error" in activity.parseActivityRange({ from: "2024-01-01", to: "2026-12-01" }, now));
+  assert.equal(activity.parseActivityRange({ period: "胡写" }, now).from, "2026-12-10", "看不懂的时间段按最近 7 天");
+});
+
+test("v3.3.0 get_activity: 投递按家、笔面试按场（已做/还没到），没记时间的按记录日期，不在范围的不算", () => {
+  const activity = loadTs("src/lib/agent/activity.ts");
+  const now = new Date(2026, 11, 16, 15, 0);
+  const at = (d, h = 0, m = 0) => new Date(2026, 11, d, h, m);
+  const dateOnly = (d) => new Date(Date.UTC(2026, 11, d));
+  const apps = [
+    { id: "a1", company: "示例科技", title: "数据分析", appliedDate: dateOnly(14), stages: [
+      { id: "s1", stage: "APPLIED", enteredAt: at(14, 9) },
+      { id: "s2", stage: "OA", enteredAt: at(14, 10), nextDeadline: dateOnly(15), nextHasTime: false },
+      { id: "s3", stage: "INTERVIEW_1", enteredAt: at(15, 10), nextDeadline: at(16, 10, 30), nextHasTime: true },
+      { id: "s4", stage: "INTERVIEW_2", stageLabel: "业务面", enteredAt: at(16, 11), nextDeadline: at(18, 14), nextHasTime: true },
+    ] },
+    { id: "a2", company: "样例智能", title: "算法工程师", appliedDate: dateOnly(2), stages: [
+      { id: "t1", stage: "INTERVIEW_1", enteredAt: at(15, 20) },
+      { id: "t2", stage: "OFFER", enteredAt: at(16, 9) },
+      { id: "t3", stage: "ACCEPTED", enteredAt: at(16, 12) },
+    ] },
+    { id: "a3", company: "演示汽车", title: "测试开发", appliedDate: dateOnly(15), stages: [{ id: "u1", stage: "REJECTED", enteredAt: at(16, 8) }] },
+    { id: "a4", company: "旧公司", title: "前端", appliedDate: dateOnly(1), stages: [{ id: "v1", stage: "INTERVIEW_1", enteredAt: at(2), nextDeadline: at(3, 10), nextHasTime: true }] },
+  ];
+  const range = activity.parseActivityRange({ period: "this_week" }, now);
+  const events = activity.collectActivity(apps, range, now);
+  const totals = activity.activityTotals(events);
+  assert.equal(totals.applied, 2, "示例科技、演示汽车；样例智能是 12-02 投的");
+  assert.equal(totals.exam, 1);
+  assert.equal(totals.interview, 3, "示例一面、示例二面、样例一面");
+  assert.equal(totals.interviewUpcoming, 1, "18 号的二面还没到");
+  assert.equal(totals.offer, 1, "Offer 和接受 Offer 是同一家");
+  assert.equal(totals.ended, 1);
+  const recorded = events.find((e) => e.applicationId === "a2" && e.kind === "interview");
+  assert.equal(recorded.datedByRecord, true);
+  assert.equal(recorded.day, "2026-12-15");
+  assert.equal(events.find((e) => e.label.startsWith("二面")).label, "二面（业务面）");
+  assert.equal(events.find((e) => e.kind === "exam").day, "2026-12-15", "只记日期的笔试按那一天算");
+  const out = activity.formatActivity(events, range, { trackLabel: "秋招" });
+  assert.match(out.content, /合计：投递 2 家 · 笔试\/测评 1 场 · 面试 3 场（已做 2，还没到 1） · Offer 1 家 · 结束 1 家（被拒）/);
+  assert.match(out.content, /招聘轨道：秋招/);
+  assert.match(out.content, /12-1[0-9]|2026-12-16 周三/);
+  assert.match(out.content, /\[投递ID:a1\]/);
+  assert.match(out.content, /不要自己再数/);
+  assert.doesNotMatch(out.content, /旧公司/);
+  const byCompany = activity.formatActivity(events, range, { groupBy: "company" });
+  assert.match(byCompany.content, /\n示例科技（4 条）/);
+  const empty = activity.formatActivity([], activity.parseActivityRange({ period: "last_month" }, now));
+  assert.match(empty.content, /没有任何投递、笔面试或结果记录/);
+});
+
+test("v3.3.0 get_activity: 接进小欧（工具清单、只读并行、步骤文字、提示词）", () => {
+  const src = (p) => fs.readFileSync(path.resolve(__dirname, "..", p), "utf8");
+  assert.match(src("src/lib/agent/tools.ts"), /name: "get_activity"/);
+  assert.match(src("src/lib/agent/tools.ts"), /case "get_activity"/);
+  assert.match(src("src/lib/agent/run.ts"), /"get_activity"/);
+  assert.match(src("src/lib/agent/prompt.ts"), /get_activity/);
+  assert.match(src("src/lib/agent/workspace-tools.ts"), /export async function getActivityTool/);
+  assert.match(src("src/lib/agent/llm.ts"), /visionNoticed/);
+});
+
+test("v3.3.0 llm: 连接被断开（不是超时）自动再试一次；看图提示一段对话只说一次", async () => {
+  let calls = 0;
+  const { mod, restore } = llmWith(async () => {
+    calls++;
+    if (calls === 1) throw new TypeError("fetch failed");
+    return okJson({ choices: [{ message: { role: "assistant", content: "好的" } }] });
+  });
+  try {
+    const turn = await mod.createChat()({ config: { provider: "deepseek", apiKey: "k", model: "m" }, system: "s", messages: [{ role: "user", text: "q" }], tools: [] });
+    assert.equal(turn.text, "好的");
+    assert.equal(calls, 2);
+  } finally { restore(); }
+  let failing = 0;
+  const down = llmWith(async () => { failing++; throw new TypeError("fetch failed"); });
+  try {
+    await assert.rejects(down.mod.createChat()({ config: { provider: "deepseek", apiKey: "k", model: "m" }, system: "s", messages: [{ role: "user", text: "q" }], tools: [] }), /没有响应/);
+    assert.equal(failing, 2, "只多试一次");
+  } finally { down.restore(); }
+  const original = global.fetch;
+  global.fetch = async () => okJson({ choices: [{ message: { role: "assistant", content: "看到了" } }] });
+  try {
+    const vision = loadTs("src/lib/agent/llm.ts", { "@/lib/ai-providers": { OPENAI_COMPATIBLE_BASE_URL: { deepseek: "https://api.deepseek.com/v1" }, VISION_MODEL: { deepseek: "vl-demo" } }, "@/lib/action-result": actionResult, "@/lib/ai-provider-labels": { AI_PROVIDER_OPTIONS: [{ id: "deepseek", label: "DeepSeek" }] } });
+    const notices = [];
+    const chat = vision.createChat((text) => notices.push(text));
+    const request = { config: { provider: "deepseek", apiKey: "k", model: "m" }, system: "s", messages: [{ role: "user", text: "看图", images: [{ dataUrl: "data:image/png;base64,AAAA" }] }], tools: [] };
+    await chat(request);
+    await chat(request);
+    await chat(request);
+    assert.deepEqual(notices, ["附带了图片，本轮自动切换到视觉模型 vl-demo"]);
+  } finally { global.fetch = original; }
+});

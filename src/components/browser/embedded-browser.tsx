@@ -1466,6 +1466,29 @@ export function EmbeddedBrowser({
     else void bridge.navigate(url);
   }
 
+  // 我的清单 → a job link. With 自动领航 on, a newly opened job page goes on to 投递 and the form by
+  // itself (on 网申 systems it knows) and stops before the site's own submit button, as always.
+  async function openFromLists(url: string, opts?: { autopilot?: boolean }) {
+    if (!bridge) return;
+    if (!bridge.openUrl) {
+      void bridge.newTab(url);
+      return;
+    }
+    const opened = await bridge.openUrl(url).catch(() => null);
+    if (!opened || opened.reused || !opts?.autopilot || !bridge.autopilotStart) return;
+    void bridge.autopilotStart({
+      tabId: opened.tabId,
+      mode: "autorun",
+      background: true,
+      autoStarted: true,
+      resumeVersionId: resumeVersionId || undefined,
+      variantId: variantChoice && variantChoice !== "default" ? variantChoice : undefined,
+      modules: fillModules,
+      expandBlocks,
+      saveBlocks: expandBlocks && saveBlocks,
+    });
+  }
+
   function selectResumeVersion(next: string) {
     setResumeVersionId(next);
     void bridge?.setTabProfile?.({ resumeVersionId: next || null });
@@ -2371,12 +2394,12 @@ export function EmbeddedBrowser({
 
         {(() => {
           const activeAp = activeAutopilotState;
-          const visible = autopilotOpen || !!activeAp?.running || (!!activeAp && activeAp.phase !== "idle" && activeAp.phase !== "stopped");
+          const visible = autopilotOpen || (!activeAp?.quietLook && (!!activeAp?.running || (!!activeAp && activeAp.phase !== "idle" && activeAp.phase !== "stopped")));
           if (!visible || !bridge.autopilotStart) return null;
           return (
             <AutopilotBar
               state={activeAp}
-              mode={autopilotMode}
+              mode={activeAp?.running ? activeAp.mode : autopilotMode}
               onModeChange={setAutopilotMode}
               hasPage={!!currentUrl}
               disabled={busy}
@@ -2814,7 +2837,7 @@ export function EmbeddedBrowser({
           <div data-browser-side-panel="" data-lists-panel="" className="assistant-panel flex w-[min(380px,38vw)] min-w-[300px] shrink-0 flex-col border-l bg-card" onPointerEnter={refreshFrame}>
             <MdListsPanel
               currentUrl={currentUrl}
-              onOpenUrl={(url) => { void (bridge.openUrl ? bridge.openUrl(url) : bridge.newTab(url)); }}
+              onOpenUrl={(url, opts) => { void openFromLists(url, opts); }}
               onClose={() => setListsPanel(false)}
             />
           </div>

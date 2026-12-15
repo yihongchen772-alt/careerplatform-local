@@ -8,7 +8,8 @@ import type {
 } from "@/lib/autopilot-engine";
 
 export type DesktopBridgeTabFillState = {
-  status: "idle" | "queued" | "loading" | "filling" | "ready" | "needs_login" | "recorded" | "error" | "skipped";
+  /** needs_user: 领航 stopped on purpose for the applicant (an unknown site's 投递, a 验证码, a 协议勾选). */
+  status: "idle" | "queued" | "loading" | "filling" | "ready" | "needs_login" | "needs_user" | "recorded" | "error" | "skipped";
   filled: number;
   manual: number;
   deliberate?: number;
@@ -214,6 +215,11 @@ export type DesktopBridgeAutopilotStartOptions = {
   saveBlocks?: boolean;
   uploadResume?: boolean;
   uploadAttachments?: boolean;
+  /** Keep filling when the user switches to another tab. */
+  background?: boolean;
+  /** Started by 我的清单 / 批量连投, not 开始 on this page: 投递 only on known 网申 systems, and a
+   *  page with nothing to apply on is left alone, with no bar. */
+  autoStarted?: boolean;
 };
 
 export type DesktopBridgeSavedBatchItem = DesktopBridgeBatchJob & {

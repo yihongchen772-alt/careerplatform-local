@@ -8,6 +8,7 @@ import { currentStageRow, isTerminalStage, stepView } from "@/lib/interview-sche
 import { pendingMailRows } from "@/lib/pending-mail";
 import { STAGE_LABELS } from "@/lib/stage-labels";
 import { expandQueryTerms, scoreTextMatch } from "@/lib/agent/semantic-search";
+import { collectActivity, formatActivity, parseActivityRange } from "@/lib/agent/activity";
 import {
   effectiveRecruitmentType,
   matchesTrackFilter,
@@ -544,6 +545,42 @@ const STAGE_RANK: Record<string, number> = {
 function pct(part: number, total: number): string {
   if (!total) return "0%";
   return `${Math.round((part / total) * 100)}%`;
+}
+
+/** 「这周投了几家」「上个月面了几场」: exact counts over a date range, with the list behind them. */
+export async function getActivityTool(
+  userId: string,
+  args: { period?: string; from?: string; to?: string; recruitmentType?: string; company?: string; groupBy?: string }
+) {
+  const range = parseActivityRange(args);
+  if ("error" in range) return { content: `没法统计：${range.error}。`, summary: range.error };
+  const trackFilter = parseTrackFilter(args.recruitmentType);
+  const company = String(args.company || "").trim().toLowerCase();
+  const rows = await db.application.findMany({
+    where: { userId },
+    include: {
+      company: { include: { aliases: { select: { alias: true } } } },
+      position: { select: { recruitmentType: true, jdUrl: true } },
+      stageHistory: { select: { id: true, stage: true, stageLabel: true, enteredAt: true, nextDeadline: true, nextHasTime: true } },
+    },
+  });
+  const apps = rows
+    .filter((app) => {
+      if (company && ![app.company.name, ...app.company.aliases.map((item) => item.alias)].some((name) => name.toLowerCase().includes(company))) return false;
+      if (trackFilter === "all") return true;
+      const rt = effectiveRecruitmentType(app.recruitmentType ?? app.position?.recruitmentType, {
+        title: app.title,
+        url: app.applyUrl ?? app.jdSnapshotUrl ?? app.position?.jdUrl,
+        source: app.source,
+        companyName: app.company.name,
+      });
+      return matchesTrackFilter(rt, trackFilter);
+    })
+    .map((app) => ({ id: app.id, company: app.company.name, title: app.title, appliedDate: app.appliedDate, stages: app.stageHistory }));
+  const events = collectActivity(apps, range);
+  const trackLabel = trackFilter === "all" ? undefined : TRACK_FILTER_LABELS[trackFilter];
+  const result = formatActivity(events, range, { groupBy: args.groupBy, trackLabel });
+  return company ? { content: `公司：含「${args.company}」\n${result.content}`, summary: result.summary } : result;
 }
 
 /**

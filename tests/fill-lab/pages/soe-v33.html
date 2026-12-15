@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>央国企 v3.3：第一/第二学历、院校层次、所在地、留学认证、行业院校</title>
+<style>body{font:14px sans-serif;max-width:860px;margin:20px auto}.form-item{margin:8px 0}h3{margin-top:18px}</style></head>
+<body>
+<!-- Fictional state-owned-enterprise form, worded the way iTalent / 北森 国企 tenants ask: the degrees in the
+     order they were earned as boxes of their own, then questions about the school that the engine reads off
+     the school's name. Two education blocks below each ask 院校类型 / 是否985 of their own row. -->
+<h3>请如实完整填写个人信息，确无相关信息可填“无”</h3>
+<div class="form-item"><label for="first-school">第一学历院校</label><input id="first-school"></div>
+<div class="form-item"><label for="first-degree">第一学历</label><input id="first-degree"></div>
+<div class="form-item"><label for="first-major">第一学历专业</label><input id="first-major"></div>
+<div class="form-item"><label for="second-school">第二学历毕业学校（官方名称）</label><input id="second-school"></div>
+<div class="form-item"><label for="second-degree">第二学历</label><select id="second-degree"><option value="">请选择</option><option>本科</option><option>硕士研究生</option><option>博士研究生</option></select></div>
+<div class="form-item"><label for="second-major">第二学历所学专业名称</label><input id="second-major"></div>
+<div class="form-item"><label for="tier">院校类型（办学层次）</label><select id="tier"><option value="">请选择</option><option>985院校</option><option>211院校</option><option>双一流院校</option><option>普通本科</option><option>海外院校</option></select></div>
+<div class="form-item"><label for="spread">毕业学校分布</label><select id="spread"><option value="">请选择</option><option>国内院校</option><option>海外院校</option></select></div>
+<div class="form-item"><label for="place">学校所在地</label><input id="place"></div>
+<div class="form-item"><label>留学生学历学位是否通过教育部认证</label><label><input type="radio" name="cert" value="none">非留学生</label><label><input type="radio" name="cert" value="y">是</label><label><input type="radio" name="cert" value="n">否</label></div>
+<div class="form-item"><label>是否石油石化类院校</label><label><input type="radio" name="petro" value="y">是</label><label><input type="radio" name="petro" value="n">否</label></div>
+<div class="form-item"><label>是否985</label><label><input type="radio" name="any985" value="y">是</label><label><input type="radio" name="any985" value="n">否</label></div>
+<div class="form-item"><label for="nsch">曾获取国家奖学金次数</label><select id="nsch"><option value="">请选择</option><option>0次</option><option>1次</option><option>2次及以上</option></select></div>
+<div class="form-item"><label for="awards">获奖证书情况</label><input id="awards"></div>
+<div class="form-item"><label>是否延迟毕业</label><label><input type="radio" name="late" value="y">是</label><label><input type="radio" name="late" value="n">否</label></div>
+<h3>教育经历1</h3>
+<div class="form-item"><label for="e0-school">学校名称</label><input id="e0-school"></div>
+<div class="form-item"><label for="e0-tier">院校类型</label><select id="e0-tier"><option value="">请选择</option><option>985</option><option>211</option><option>其他</option><option>海外</option></select></div>
+<div class="form-item"><label>是否985院校</label><label><input type="radio" name="e0-985" value="y">是</label><label><input type="radio" name="e0-985" value="n">否</label></div>
+<h3>教育经历2</h3>
+<div class="form-item"><label for="e1-school">学校名称</label><input id="e1-school"></div>
+<div class="form-item"><label for="e1-tier">院校类型</label><select id="e1-tier"><option value="">请选择</option><option>985</option><option>211</option><option>其他</option><option>海外</option></select></div>
+<div class="form-item"><label>是否985院校</label><label><input type="radio" name="e1-985" value="y">是</label><label><input type="radio" name="e1-985" value="n">否</label></div>
+</body></html>

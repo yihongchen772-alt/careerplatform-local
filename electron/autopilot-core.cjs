@@ -29,6 +29,10 @@ function createInitialAutopilotTabState(tabId, options = {}) {
     filledFingerprints: [],
     uploadedFingerprints: [],
     healedFingerprints: [],
+    applyClickedFingerprints: [],
+    // Started without the applicant pressing 开始 on this page (批量连投 / 我的清单): 投递 is pressed
+    // only on 网申 systems known to open a form with it.
+    requireKnownSite: !!options?.requireKnownSite,
     lastPageState: null,
     stepInfo: null,
     pendingAction: null,
@@ -56,7 +60,9 @@ const STATE_PRIORITY = {
   REVIEW_AND_SUBMIT: 55,
   FORM_STEP: 50,
   RESUME_IMPORT_STEP: 40,
+  JOB_CLOSED: 35,
   JOB_LISTING: 30,
+  JOB_LIST: 20,
   UNKNOWN: 10,
 };
 
@@ -538,12 +544,20 @@ function mergeFrameSnapshots(frameSnapshots = []) {
   const fpParts = [];
   const mergedIssues = [];
   let hasValidationReport = false;
+  let alreadyApplied = false;
+  let applyCount = 0;
+  let ats = null;
+  let directSendSite = false;
 
   for (const { frameIndex, snapshot } of valid) {
     if (!url && snapshot.url) url = snapshot.url;
     if ((STATE_PRIORITY[snapshot.state] || 0) > (STATE_PRIORITY[bestState] || 0)) {
       bestState = snapshot.state;
+      alreadyApplied = !!snapshot.alreadyApplied;
     }
+    applyCount += snapshot.applyCount || 0;
+    if (!ats && snapshot.ats) ats = snapshot.ats;
+    if (snapshot.directSendSite) directSendSite = true;
     if (snapshot.captchaReason && !captchaReason) captchaReason = snapshot.captchaReason;
     if (snapshot.otpKind && (!otpKind || (otpKind !== "email" && snapshot.otpKind === "email"))) {
       otpKind = snapshot.otpKind;
@@ -562,7 +576,7 @@ function mergeFrameSnapshots(frameSnapshots = []) {
         mergedIssues.push({ ...item, frameIndex: item.frameIndex ?? frameIndex });
       }
     }
-    for (const key of ["apply", "next", "submit", "resumeUpload"]) {
+    for (const key of ["apply", "next", "submit", "quickApply", "resumeUpload"]) {
       const ref = snapshot.ctas?.[key];
       if (ref && (!ctas[key] || (ctas[key].disabled && !ref.disabled))) {
         ctas[key] = { ...ref, frameIndex };
@@ -586,6 +600,10 @@ function mergeFrameSnapshots(frameSnapshots = []) {
     fieldStats,
     pageFingerprint: fpParts.join("||") || "empty",
     validationReport: hasValidationReport ? summarizeValidationIssues(mergedIssues) : null,
+    ...(alreadyApplied ? { alreadyApplied: true } : {}),
+    applyCount,
+    ats,
+    ...(directSendSite ? { directSendSite: true } : {}),
   };
 }
 
@@ -657,7 +675,7 @@ function decideNextAutopilotAction(snapshot, tabState) {
     return {
       type: "COMPLETE",
       phase: "submitted",
-      message: "检测到投递成功页面，领航已自动结束",
+      message: snapshot.alreadyApplied ? "这个岗位已经投过了（页面显示「已投递」），领航已结束" : "检测到投递成功页面，领航已自动结束",
     };
   }
 
@@ -685,9 +703,37 @@ function decideNextAutopilotAction(snapshot, tabState) {
     };
   }
 
-  // 3. Job listing → click Apply entry (never submit).
+  // 3. Pages that are not a form yet.
+  if (snapshot.state === "JOB_CLOSED") {
+    const reason = "这个岗位在网站上已经关闭或下线了，不用再投，去看下一家吧";
+    return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+  }
+
+  if (snapshot.state === "JOB_LIST") {
+    const reason = "这是岗位列表页：先点进你要投的那个岗位，再点「继续」，领航会接着点投递、填表";
+    return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+  }
+
+  // Job page → click its 投递 / 申请 entry (never submit).
   if (snapshot.state === "JOB_LISTING") {
     const applyCta = snapshot.ctas?.apply;
+    if (!applyCta && snapshot.ctas?.quickApply) {
+      const reason = `这个网站的「${snapshot.ctas.quickApply.text}」会直接用网站上存的简历投出去，要不要投请你自己点`;
+      return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+    }
+    if (applyCta && !applyCta.disabled && tabState.requireKnownSite && !snapshot.ats) {
+      const reason = `没见过这个网站，点「${applyCta.text}」可能会直接投出去：要投就你自己点，表单出来后领航接着填；也可以点「继续」让领航来点`;
+      // gate: the applicant's own 投递 click is awaited, and 领航 goes on once its form shows.
+      return { type: "PAUSE", phase: "paused_user_input", reason, message: reason, gate: "unknown_site" };
+    }
+    if (applyCta && !applyCta.disabled && (snapshot.fieldStats?.uncheckedAgreements || 0) > 0) {
+      const reason = `点「${applyCta.text}」之前要先勾选页面上的同意协议 / 隐私政策，这一步得你自己勾，勾好后点「继续」`;
+      return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+    }
+    if (applyCta && !applyCta.disabled && !!fp && (tabState.applyClickedFingerprints || []).includes(fp)) {
+      const reason = `点了「${applyCta.text}」页面没有变化：可能要先登录、关掉弹窗或勾选协议，处理好后点「继续」`;
+      return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
+    }
     if (applyCta && !applyCta.disabled) {
       if (isAutorun || confirmed) {
         return {
@@ -777,9 +823,10 @@ function decideNextAutopilotAction(snapshot, tabState) {
       if (v.emptyRequired > 0) blockers.push(`${v.emptyRequired} 个必填项待补全`);
       if (v.uncheckedAgreements > 0) blockers.push(`${v.uncheckedAgreements} 项协议需亲自勾选`);
     }
+    const submitText = snapshot.ctas?.submit?.text || "提交";
     const reason = blockers.length
-      ? `已到达最终提交页（${blockers.join("、")}），请先处理核对后再亲自点击提交`
-      : "已到达提交前核对页，表单已准备就绪——出于安全保护不会代点最终提交，请核对后亲自点击提交";
+      ? `已到达最终提交页（${blockers.join("、")}），请先处理核对后再亲自点「${submitText}」`
+      : `表单已填好，停在提交前：出于安全不会替你点最终提交，请核对后亲自点「${submitText}」`;
     return {
       type: "PAUSE",
       phase: "ready_to_submit",
@@ -852,7 +899,7 @@ function decideNextAutopilotAction(snapshot, tabState) {
       };
     }
     if (snapshot.ctas?.submit) {
-      const reason = "表单已全部填写完成，请核对页面内容后亲自点击「提交」";
+      const reason = `表单已全部填写完成，请核对页面内容后亲自点「${snapshot.ctas.submit.text || "提交"}」`;
       return { type: "PAUSE", phase: "ready_to_submit", reason, message: reason };
     }
     const reason = "本页已填完，未检测到下一步按钮，请核对网页内容并操作";
@@ -860,7 +907,7 @@ function decideNextAutopilotAction(snapshot, tabState) {
   }
 
   // 7. Unknown page.
-  const reason = "当前页面不是标准网申流程页，请先进入岗位详情或网申表单页";
+  const reason = "没在这一页找到投递入口或网申表单：先打开具体的岗位页（或网申表单），再点「开始」";
   return { type: "PAUSE", phase: "paused_user_input", reason, message: reason };
 }
 

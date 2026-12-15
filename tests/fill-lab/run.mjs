@@ -513,7 +513,7 @@ Object.assign(suites, {
     { label: "实验室", read: val("#b6"), expect: "统计学习实验室" },
     { label: "工作地是否可接受潍坊(不猜)", read: `document.querySelector("#b7y").checked || document.querySelector("#b7n").checked ? "选了" : ""`, expect: "" },
     { label: "教育 学校", read: val("#e1"), expect: "复旦大学" },
-    { label: "是否211院校(不当学校)", read: `document.querySelector("#e3y").checked || document.querySelector("#e3n").checked ? "选了" : ""`, expect: "" },
+    { label: "是否211院校(按那一行的学校答，不当学校名)", read: `document.querySelector("#e3y").checked ? "是" : document.querySelector("#e3n").checked ? "否" : ""`, expect: "是" },
     { label: "教育里的 受到奖励", read: val("#e4"), expect: /全国大学生数学建模竞赛一等奖/ },
     { label: "教育里的 校内活动", read: val("#e5"), expect: /复旦大学研究生会；学术部部长/ },
     { label: "单位名称(提示字下拉)", read: `document.querySelector("#x1 .shown").textContent`, expect: "字节跳动" },
@@ -1007,6 +1007,48 @@ Object.assign(suites, {
       { name: "软件设计师（中级）", issuer: "软考办", date: "2024-05", score: "合格", number: "DEMO-SOFT-01" },
       { name: "数据分析师（高级）", issuer: "示例认证协会", date: "2025-02", score: "优秀", number: "DEMO-DA-02" },
     ];
+  } }],
+  // v3.3 国企新说法: the degrees in the order earned, then what the school's name tells.
+  "soe-v33": [[
+    { label: "第一学历院校(本科那一行)", read: val("#first-school"), expect: "南京大学" },
+    { label: "第一学历", read: val("#first-degree"), expect: "本科" },
+    { label: "第一学历专业", read: val("#first-major"), expect: "数学与应用数学" },
+    { label: "第二学历毕业学校", read: val("#second-school"), expect: "复旦大学" },
+    { label: "第二学历(下拉)", read: sel("#second-degree"), expect: "硕士研究生" },
+    { label: "第二学历专业", read: val("#second-major"), expect: "统计学" },
+    { label: "院校类型(最高学历的学校)", read: sel("#tier"), expect: "985院校" },
+    { label: "毕业学校分布", read: sel("#spread"), expect: "国内院校" },
+    { label: "学校所在地(从校名推出)", read: val("#place"), expect: "上海" },
+    { label: "留学认证:都在国内选非留学生", read: radio("cert"), expect: "非留学生" },
+    { label: "是否石油石化类院校", read: radio("petro"), expect: "否" },
+    { label: "是否985(两所都是)", read: radio("any985"), expect: "是" },
+    { label: "国家奖学金次数", read: sel("#nsch"), expect: "1次" },
+    { label: "获奖证书情况(一句一个)", read: val("#awards"), expect: /全国大学生数学建模竞赛一等奖.*；.*国家奖学金/ },
+    { label: "是否延迟毕业(不猜)", read: radio("late"), expect: "" },
+    { label: "教育1 院校类型", read: sel("#e0-tier"), expect: "985" },
+    { label: "教育2 院校类型(按自己那一行)", read: sel("#e1-tier"), expect: "985" },
+    { label: "教育1 是否985", read: radio("e0-985"), expect: "是" },
+  ], { profile: manyEntries }],
+  "soe-v33-abroad": [[
+    { label: "第一学历院校", read: val("#first-school"), expect: "南京大学" },
+    { label: "第二学历毕业学校(海外)", read: val("#second-school"), expect: "南洋理工大学" },
+    { label: "院校类型:海外", read: sel("#tier"), expect: "海外院校" },
+    { label: "毕业学校分布:海外", read: sel("#spread"), expect: "海外院校" },
+    { label: "学校所在地:国家", read: val("#place"), expect: "新加坡" },
+    { label: "留学认证:还在读选否", read: radio("cert"), expect: "否" },
+    { label: "是否985(两所答案不同就不猜)", read: radio("any985"), expect: "" },
+    { label: "教育1 院校类型 海外", read: sel("#e0-tier"), expect: "海外" },
+    { label: "教育2 院校类型 985", read: sel("#e1-tier"), expect: "985" },
+    { label: "教育1 是否985 否", read: radio("e0-985"), expect: "否" },
+    { label: "教育2 是否985 是", read: radio("e1-985"), expect: "是" },
+    { label: "没存奖项时奖学金次数不猜", read: sel("#nsch"), expect: "" },
+  ], { page: "soe-v33", profile: (p) => {
+    p.education = [
+      { school: "南洋理工大学", major: "人工智能", degree: "硕士", start: "2026-01", end: "2027-06" },
+      { school: "南京大学", major: "数学与应用数学", degree: "本科", start: "2021-09", end: "2025-06" },
+    ];
+    p.school = "南洋理工大学"; p.major = "人工智能"; p.educationStart = "2026-01"; p.educationEnd = "2027-06"; p.graduationYear = 2027;
+    p.awards = [];
   } }],
 });
 

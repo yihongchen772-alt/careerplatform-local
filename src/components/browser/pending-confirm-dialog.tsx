@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpRight, ArrowUpToLine, CheckCircle2, Clock3, KeyRound, Loader2, Pause, Play, RotateCcw, SkipForward, Sparkles, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, ArrowUpToLine, CheckCircle2, Clock3, Hand, KeyRound, Loader2, Pause, Play, RotateCcw, SkipForward, Sparkles, Trash2, TriangleAlert, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -10,6 +10,7 @@ import type { DesktopBridge, DesktopBridgeAutofillOptions, DesktopBridgeTab } fr
 const STATUS_PRIORITY: Record<string, number> = {
   ready: 0,
   needs_login: 1,
+  needs_user: 1,
   filling: 2,
   loading: 3,
   queued: 3,
@@ -70,6 +71,14 @@ function statusBadge(tab: DesktopBridgeTab) {
       </Badge>
     );
   }
+  if (st === "needs_user") {
+    return (
+      <Badge className="gap-1 bg-amber-500/15 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300">
+        <Hand className="size-3" />
+        待你操作
+      </Badge>
+    );
+  }
   if (st === "recorded") {
     return <Badge variant="secondary">已记为投递</Badge>;
   }
@@ -116,7 +125,7 @@ export function PendingConfirmDialog({
   const openTabs = tabs.filter((t) => !!t.url && t.url !== "about:blank");
   const displayTabs = smartSort ? sortBatchTabs(openTabs) : openTabs;
   const readyCount = openTabs.filter((t) => t.fillState?.status === "ready").length;
-  const waitingCount = openTabs.filter((t) => !t.fillState || ["idle", "queued", "loading", "filling", "needs_login", "error"].includes(t.fillState.status)).length;
+  const waitingCount = openTabs.filter((t) => !t.fillState || ["idle", "queued", "loading", "filling", "needs_login", "needs_user", "error"].includes(t.fillState.status)).length;
   const skippedCount = openTabs.filter((t) => t.fillState?.status === "skipped").length;
   const recordedCount = openTabs.filter((t) => t.fillState?.status === "recorded").length;
 
@@ -296,7 +305,7 @@ export function PendingConfirmDialog({
                     )}
                     <Button size="xs" variant={fs?.status === "ready" ? "default" : "outline"} onClick={() => void goToTab(tab.id)}>
                       <ArrowUpRight className="size-3.5" />
-                      {fs?.status === "ready" ? "去核对提交" : fs?.status === "needs_login" ? "去登录" : "切换过去"}
+                      {fs?.status === "ready" ? "去核对提交" : fs?.status === "needs_login" ? "去登录" : fs?.status === "needs_user" ? "去处理" : "切换过去"}
                     </Button>
                     {fs?.status !== "filling" && fs?.status !== "recorded" && (
                       <Button size="xs" variant="ghost" title="重新预填该标签" onClick={() => void refillTab(tab)}>

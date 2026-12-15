@@ -678,10 +678,14 @@ const fillingTabs = new Set();
 const fillTasks = new Map();
 const autopilotStates = new Map();
 const autopilotTasks = new Map();
+// 投递 opened the form in a new tab: the parent tab id → that tab's 领航 run, for 批量连投 to wait on.
+const autopilotFollowups = new Map();
 const closedTabsByPartition = new Map();
 const lastSessionSnapshotByDir = new Map();
 let sessionPersistTimer = null;
 let resumeLoginHandler = null;
+// 没见过的网站: checks whether the applicant pressed 投递 themselves and its form is up.
+let ownApplyResumeHandler = null;
 let flushTabCorrectionsHandler = null;
 // The applicant pressed 暂停: what is filled stays, and 继续填写 runs the fill again for the rest.
 const PAUSED = "已暂停填写，已填入的内容保留";
@@ -849,7 +853,7 @@ function readSavedBatchQueue() {
 
 function persistBatchQueue(allowClear = false) {
   try {
-    const batchTabs = tabs.filter((t) => t.batchMeta && hasPage(t));
+    const batchTabs = tabs.filter((t) => t.batchMeta && hasPageOrPending(t));
     if (!batchTabs.length) {
       if (allowClear) fs.rmSync(batchQueueFile(), { force: true });
       return;
@@ -964,6 +968,14 @@ function hasPage(t) {
   if (t.deferredUrl) return true;
   const url = t.view.webContents.getURL();
   return !!url && url !== "about:blank";
+}
+
+// 批量连投 starts on tabs it opened a moment ago: until its first navigation commits a tab
+// reports no URL at all, yet the page it was told to load is its page. (The view itself still
+// waits for that commit, so a link that only downloads leaves the 新标签页 showing.)
+function hasPageOrPending(t) {
+  if (hasPage(t)) return true;
+  return !t.view.webContents.getURL() && !!t.initialUrl;
 }
 
 function ensureTabLoaded(tab) {
@@ -1211,6 +1223,7 @@ function createTab(url, { activate = true, deferLoad = false, pinned = false } =
     scheduleSessionPersist();
     scheduleJobPageCapture(tab);
     if (tab.resumeAfterLogin) void resumeLoginHandler?.();
+    ownApplyResumeHandler?.(tab);
   });
   wc.on("page-title-updated", () => {
     recordHistory(wc.getURL(), wc.getTitle());
@@ -1240,6 +1253,7 @@ function createTab(url, { activate = true, deferLoad = false, pinned = false } =
     void installUserEditTrackers(wc);
     scheduleJobPageCapture(tab);
     if (tab.resumeAfterLogin) void resumeLoginHandler?.();
+    ownApplyResumeHandler?.(tab);
   });
   // Cmd/Ctrl shortcuts land in the guest page when it has focus, which is
   // most of the time — forward the browser-chrome ones to our own UI.
@@ -1300,7 +1314,10 @@ function createTab(url, { activate = true, deferLoad = false, pinned = false } =
         },
       };
     }
-    void passJobPageOn(tab, createTab(details.url, { activate: true }));
+    const opened = createTab(details.url, { activate: true });
+    // 领航 follows a 投递 button that opens the form in a new tab.
+    tab.lastOpenedChild = { id: opened.id, at: Date.now() };
+    void passJobPageOn(tab, opened);
     return { action: "deny" };
   });
   // Electron pages have no context menu at all by default — right-click
@@ -1912,6 +1929,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       let tab;
       if (i === 0 && firstBlank) {
         tab = firstBlank;
+        tab.initialUrl = url;
         tab.view.webContents.loadURL(url);
         switchTab(tab.id);
       } else {
@@ -1966,6 +1984,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       let tab;
       if (i === 0 && firstBlank) {
         tab = firstBlank;
+        tab.initialUrl = url;
         tab.view.webContents.loadURL(url);
         switchTab(tab.id);
       } else {
@@ -2054,6 +2073,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         tab.fillState = { ...tab.fillState, status: "idle", message: "已暂停队列", updatedAt: Date.now() };
       }
       if (fillingTabs.has(tab.id)) stopFillTask(tab.id, "已暂停批量预填", { force: true });
+      if (tab.batchAutopilot && autopilotTasks.has(tab.id)) stopAutopilot(tab.id, "已暂停批量预填", "stopped");
     }
     sendTabsState();
   });
@@ -2281,11 +2301,25 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
 
   handle("browser:batch-retry", async (_e, tabId, resumeVersionId, options = {}) => {
     const tab = (tabId != null ? tabs.find((t) => t.id === tabId) : null) || activeTab();
-    if (!tab || !tab.view?.webContents || tab.view.webContents.isDestroyed() || !hasPage(tab)) return null;
+    if (!tab || !tab.view?.webContents || tab.view.webContents.isDestroyed() || !hasPageOrPending(tab)) return null;
     tab.resumeAfterLogin = null;
     ensureTabLoaded(tab);
     const alive = await waitForTabReady(tab, 12000);
     if (!alive || tab.view.webContents.isDestroyed()) return null;
+    // Still (or again) on the job's page, e.g. after picking the job from a list: 领航 takes it to the form.
+    if (options?.viaJobPage !== false && !fillingTabs.has(tab.id)) {
+      const viaJobPage = await batchAutopilotFromJobPage(tab, {
+        resumeVersionId: resumeVersionId ?? tab.resumeVersionId,
+        variantId: options?.variantId ?? tab.variantId,
+        positionId: options?.positionId ?? tab.positionId ?? tab.batchMeta?.positionId,
+        modules: options?.modules,
+        expandBlocks: options?.expandBlocks,
+        saveBlocks: options?.saveBlocks,
+        uploadResume: options?.uploadResume,
+        uploadAttachments: options?.uploadAttachments,
+      }, () => true);
+      if (viaJobPage) return tab.lastStatus || null;
+    }
     return runAutofillOnTab(tab, resumeVersionId ?? tab.resumeVersionId, {
       ...(options || {}),
       forceRefill: true,
@@ -3437,6 +3471,174 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
   }
   resumeLoginHandler = checkPendingLoginResumes;
 
+  // 批量连投 links often point at the job's page, not its form: 领航 presses 投递 / 申请 and fills
+  // up to the site's own submit button, never further. True when the tab was dealt with here.
+  async function batchAutopilotFromJobPage(tab, runOpts, isCurrent) {
+    if (autopilotTasks.has(tab.id)) return false;
+    const snapshot = await inspectStableTabSnapshot(tab, {}).catch(() => null);
+    if (!snapshot || !isCurrent() || tab.view.webContents.isDestroyed()) return !!snapshot;
+    const base = tab.fillState || { filled: 0, manual: 0, uploaded: 0 };
+    if (snapshot.state === "JOB_CLOSED") {
+      tab.fillState = { ...base, status: "skipped", message: "这个岗位在网站上已经关闭或下线了，已跳过", updatedAt: Date.now() };
+      sendTabsState();
+      return true;
+    }
+    if (snapshot.state === "JOB_LIST") {
+      tab.fillState = { ...base, status: "error", message: "这是岗位列表页：点进要投的那个岗位后，再点「重试」", updatedAt: Date.now() };
+      sendTabsState();
+      return true;
+    }
+    if (snapshot.state === "SUBMITTED_SUCCESS" && snapshot.alreadyApplied) {
+      tab.fillState = { ...base, status: "skipped", message: "这个岗位已经投过了（页面显示「已投递」）", updatedAt: Date.now() };
+      sendTabsState();
+      return true;
+    }
+    if (snapshot.state !== "JOB_LISTING") return false;
+    tab.fillState = { ...base, status: "filling", message: "岗位页：领航正在点投递、进入网申表单…", updatedAt: Date.now() };
+    sendTabsState();
+    tab.batchAutopilot = true;
+    let runTab = tab;
+    let final = null;
+    try {
+      final = await runAutopilotLoop(tab, { ...runOpts, mode: "autorun", background: true, autoStarted: true }, { resume: false });
+      const follow = autopilotFollowups.get(tab.id);
+      if (follow) {
+        runTab = tabs.find((t) => t.id === follow.childId) || tab;
+        final = await follow.run;
+      }
+    } finally {
+      tab.batchAutopilot = false;
+      if (runTab !== tab) runTab.batchAutopilot = false;
+    }
+    noteBatchAutopilotOutcome(runTab, final, isCurrent());
+    return true;
+  }
+
+  function noteBatchAutopilotOutcome(tab, final, stillRunning) {
+    if (!tab || tab.view.webContents.isDestroyed()) return;
+    const base = tab.fillState || { filled: 0, manual: 0, uploaded: 0 };
+    const reason = final?.pauseReason || "";
+    const lastLog = final?.logs?.length ? final.logs[final.logs.length - 1].message : "";
+    const filledHere = (final?.filledFingerprints || []).length > 0 && base.status === "ready";
+    let next;
+    if (!stillRunning && (!final || final.phase === "stopped")) next = { status: "idle", message: "已暂停队列" };
+    else if (!final) next = { status: "error", message: "领航没能打开这个岗位的网申表单" };
+    else if (final.phase === "ready_to_submit") next = { status: "ready", message: reason || base.message };
+    else if (final.phase === "paused_login") next = { status: "needs_login", message: "要先登录这个网站：登录好后，领航会接着点投递、填表" };
+    else if (final.phase === "submitted") next = { status: "skipped", message: lastLog || "这个岗位已经投过了" };
+    // Stopped on purpose for the applicant: an unknown site's 投递, a 验证码, a 协议 to tick.
+    else if (/^(?:paused_(?:user_input|captcha|otp_)|awaiting_confirm)/.test(final.phase || "")) next = { status: "needs_user", message: reason || lastLog || "领航停下来等你操作这个页面" };
+    else if (filledHere) next = { status: "ready", message: reason || base.message };
+    else next = { status: "error", message: reason || lastLog || "领航停下了，请看一下这个页面" };
+    tab.fillState = { ...base, ...next, updatedAt: Date.now() };
+    sendTabsState();
+    if (tab.batchMeta) persistBatchQueue();
+  }
+
+  // The job (and a 批量连投 entry) travels with its form into the tab 投递 opened.
+  function handOverToChild(tab, child) {
+    for (const key of ["positionId", "resumeVersionId", "variantId"]) if (tab[key] && !child[key]) child[key] = tab[key];
+    if (tab.batchMeta && !child.batchMeta) {
+      child.batchMeta = tab.batchMeta;
+      tab.batchMeta = null;
+      tab.fillState = { ...(tab.fillState || { filled: 0, manual: 0, uploaded: 0 }), status: "idle", message: "网申表单在新标签页打开了，已跟过去", updatedAt: Date.now() };
+      sendTabsState();
+      persistBatchQueue();
+    }
+  }
+
+  // How 领航 the applicant ran on a 批量连投 tab ended, on that tab's entry.
+  function noteFollowedBatchEntry(tab, final, prior) {
+    if (!tab || tab.view.webContents.isDestroyed()) return;
+    const phase = final?.phase || "";
+    // Sent already: recording it is the 投递记录's business, not this badge's.
+    if (phase === "submitted") {
+      tab.fillState = prior ? { ...prior, updatedAt: Date.now() } : { filled: 0, manual: 0, uploaded: 0, status: "idle", updatedAt: Date.now() };
+      sendTabsState();
+      return;
+    }
+    if (!final || phase === "stopped" || phase === "idle") {
+      tab.fillState = { ...(tab.fillState || { filled: 0, manual: 0, uploaded: 0 }), status: "needs_user", message: final?.pauseReason || "领航停下了：这个岗位等你处理", updatedAt: Date.now() };
+      sendTabsState();
+      if (tab.batchMeta) persistBatchQueue();
+      return;
+    }
+    noteBatchAutopilotOutcome(tab, final, true);
+  }
+
+  // 没见过的网站: 领航 left 投递 to the applicant. Once they press it themselves and its form shows
+  // (in the same tab, a page change inside it, or a new tab), 领航 goes on filling, up to the
+  // site's submit button and never further. Their own click is their go-ahead on that site.
+  const OWN_APPLY_WAIT_MS = 20 * 60 * 1000;
+  const ownApplyChecks = new Map();
+  const ownApplyBusy = new Set();
+  function ownApplyWait(tab) {
+    const awaiting = (ap) => !!ap && !ap.running && ap.phase === "paused_user_input" && !!ap.awaitingOwnApply && Date.now() - ap.awaitingOwnApply < OWN_APPLY_WAIT_MS;
+    const own = autopilotStates.get(tab.id);
+    if (awaiting(own)) return { from: tab, since: own.awaitingOwnApply };
+    for (const opener of tabs) {
+      if (opener === tab || opener.lastOpenedChild?.id !== tab.id) continue;
+      const ap = autopilotStates.get(opener.id);
+      if (awaiting(ap) && opener.lastOpenedChild.at >= ap.awaitingOwnApply) return { from: opener, since: ap.awaitingOwnApply };
+    }
+    return null;
+  }
+  async function resumeAfterOwnApply(tab) {
+    const wait = ownApplyWait(tab);
+    const wc = tab.view?.webContents;
+    if (!wait || ownApplyBusy.has(tab.id) || !wc || wc.isDestroyed() || wc.isLoading()) return false;
+    if (autopilotTasks.has(tab.id) || autopilotTasks.has(wait.from.id) || fillingTabs.has(tab.id)) return false;
+    ownApplyBusy.add(tab.id);
+    try {
+      const snapshot = await inspectTabPageState(tab).catch(() => null);
+      // A one-page form with only 提交 reads as the submit step: 领航 fills it and stops before 提交.
+      if (!snapshot || !["FORM_STEP", "RESUME_IMPORT_STEP", "REVIEW_AND_SUBMIT"].includes(snapshot.state)) return false;
+      // Still the same wait after the look: 开始 or 停止 pressed meanwhile ends it.
+      const again = ownApplyWait(tab);
+      if (!again || again.from !== wait.from || again.since !== wait.since || autopilotTasks.has(tab.id) || wc.isDestroyed()) return false;
+      const from = wait.from;
+      const opts = { ...(from.autopilotRunOpts || {}) };
+      if (from === tab) {
+        void runAutopilotLoop(tab, opts, { resume: true, byUser: true });
+        return true;
+      }
+      // Their 投递 opened the form in a new tab: 领航 follows it there.
+      from.lastOpenedChild = null;
+      handOverToChild(from, tab);
+      const ap = autopilotStates.get(from.id);
+      if (ap) emitAutopilotState(from, { ...ap, phase: "stopped", awaitingOwnApply: null, pauseReason: "网申表单在新标签页打开了，领航已跟过去" });
+      void runAutopilotLoop(tab, opts, { resume: false });
+      return true;
+    } finally {
+      ownApplyBusy.delete(tab.id);
+    }
+  }
+  // A page that changed (or a new tab that loaded) gets a few looks while its form renders.
+  function scheduleOwnApplyCheck(tab) {
+    if (!tab || ownApplyChecks.has(tab.id) || !ownApplyWait(tab)) return;
+    const delays = [500, 1500, 3500, 7000];
+    const startedAt = Date.now();
+    let next = 0;
+    const look = async () => {
+      if (tab.view.webContents.isDestroyed()) return ownApplyChecks.delete(tab.id);
+      // 打开表单自动填 (or the page) may still be busy: look again once it is done.
+      if (fillingTabs.has(tab.id) || tab.view.webContents.isLoading()) {
+        if (Date.now() - startedAt < 90000) return ownApplyChecks.set(tab.id, setTimeout(look, 1000));
+        return ownApplyChecks.delete(tab.id);
+      }
+      const done = await resumeAfterOwnApply(tab).catch(() => false);
+      if (done || next >= delays.length || !ownApplyWait(tab)) return ownApplyChecks.delete(tab.id);
+      ownApplyChecks.set(tab.id, setTimeout(look, delays[next++]));
+    };
+    ownApplyChecks.set(tab.id, setTimeout(look, delays[next++]));
+  }
+  ownApplyResumeHandler = scheduleOwnApplyCheck;
+  // A form that opens in place (a pop-up, no page change) shows up on the tab being looked at.
+  setInterval(() => {
+    const tab = activeTab();
+    if (tab && !ownApplyChecks.has(tab.id) && ownApplyWait(tab)) void resumeAfterOwnApply(tab).catch(() => false);
+  }, 3000).unref?.();
+
   async function startBatchPrefill(tabIds, resumeVersionId, options = {}) {
     const BATCH_PREFETCH_WINDOW = 2;
     const token = crypto.randomUUID();
@@ -3449,7 +3651,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         const nextId = tabIds[k];
         if (readyWaiters.has(nextId)) continue;
         const nextTab = tabs.find((t) => t.id === nextId);
-        if (!nextTab || nextTab.view.webContents.isDestroyed() || !hasPage(nextTab)) continue;
+        if (!nextTab || nextTab.view.webContents.isDestroyed() || !hasPageOrPending(nextTab)) continue;
         ensureTabLoaded(nextTab);
         readyWaiters.set(nextId, waitForTabReady(nextTab));
       }
@@ -3462,7 +3664,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         primeWindow(idx);
         const tab = tabs.find((t) => t.id === id);
         if (!tab || tab.view.webContents.isDestroyed()) continue;
-        if (!hasPage(tab)) continue;
+        if (!hasPageOrPending(tab)) continue;
         ensureTabLoaded(tab);
         if (tab.view.webContents.isLoading()) {
           tab.fillState = {
@@ -3478,6 +3680,18 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         if (!alive || tab.view.webContents.isDestroyed()) continue;
         const tabResumeId = tab.resumeVersionId ?? resumeVersionId;
         const tabVariantId = tab.variantId ?? options.variantId;
+        const viaJobPage = options.viaJobPage !== false && await batchAutopilotFromJobPage(tab, {
+          resumeVersionId: tabResumeId,
+          variantId: tabVariantId,
+          positionId: tab.positionId ?? tab.batchMeta?.positionId ?? options.positionId,
+          modules: options.modules,
+          expandBlocks: options.expandBlocks,
+          saveBlocks: options.saveBlocks,
+          uploadResume: options.uploadResume,
+          uploadAttachments: options.uploadAttachments,
+        }, () => batchQueueToken === token);
+        if (batchQueueToken !== token) break;
+        if (viaJobPage) continue;
         if (loginStates.has(tab.id)) {
           let fillable = 0;
           for (const frame of allFrames(tab.view.webContents)) {
@@ -3698,8 +3912,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       if (signal?.aborted || tab.view.webContents.isDestroyed()) return mergeFrameSnapshots([]);
     }
     let snapshot = await inspectTabPageState(tab);
-    const retryDelays = [300, 450, 600];
-    for (const delay of retryDelays) {
+    const retryDelays = [300, 450, 600, 900, 1200, 2000];
+    for (const [attempt, delay] of retryDelays.entries()) {
       if (signal?.aborted || tab.view.webContents.isDestroyed()) break;
       const needsWaitForStep =
         afterStepChange &&
@@ -3709,6 +3923,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         (snapshot.fieldStats?.emptyRequired || 0) === 0;
       const isTransientUnknown = snapshot.state === "UNKNOWN";
       if (!isTransientUnknown && !needsWaitForStep) break;
+      if (!isTransientUnknown && attempt >= 3) break;
       await sleepAbortable(delay, signal);
       if (signal?.aborted || tab.view.webContents.isDestroyed()) break;
       if (tab.view.webContents.isLoading()) {
@@ -4066,17 +4281,21 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     };
   }
 
-  async function runAutopilotLoop(tab, runOpts = {}, { resume = false, confirmStep = false, repairRequested = false } = {}) {
+  async function runAutopilotLoop(tab, runOpts = {}, { resume = false, confirmStep = false, repairRequested = false, byUser = false } = {}) {
     if (!tab || tab.view.webContents.isDestroyed()) return null;
     if (autopilotTasks.has(tab.id)) {
       stopAutopilot(tab.id, "重新启动网申领航", "idle");
     }
     const controller = new AbortController();
     const signal = controller.signal;
+    // autoStarted: 批量连投 or 我的清单 started this run, not the applicant pressing 开始 on this page.
+    // It holds for this run only, never for a later 开始.
+    const autoStarted = !!runOpts.autoStarted;
     tab.autopilotRunOpts = {
       ...(tab.autopilotRunOpts || {}),
       ...runOpts,
     };
+    delete tab.autopilotRunOpts.autoStarted;
     const effectiveOpts = tab.autopilotRunOpts;
     let state = resume && autopilotStates.get(tab.id)
       ? {
@@ -4087,19 +4306,36 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           confirmedStep: !!confirmStep,
           repairRequested: !!repairRequested,
           sameFingerprintCount: 0,
+          // The user acted (logged in, closed a pop-up, ticked a box): 投递 may be pressed again.
+          applyClickedFingerprints: [],
+          // 继续 pressed by the applicant counts as their own go-ahead on this site.
+          requireKnownSite: byUser ? false : !!autopilotStates.get(tab.id).requireKnownSite,
+          awaitingOwnApply: null,
         }
       : {
           ...createInitialAutopilotTabState(tab.id, {
             mode: effectiveOpts.mode === "autorun" ? "autorun" : "copilot",
             maxSteps: effectiveOpts.maxSteps,
+            requireKnownSite: autoStarted,
           }),
           running: true,
           phase: "inspecting",
           confirmedStep: !!confirmStep,
           repairRequested: !!repairRequested,
+          // An auto-started run keeps its bar hidden until it knows the page is worth one.
+          quietLook: autoStarted,
         };
     autopilotTasks.set(tab.id, { controller, options: effectiveOpts });
     state = emitAutopilotState(tab, state);
+    // A 批量连投 tab's entry follows 领航 the applicant runs on it (继续, 开始, or after pressing 投递
+    // themselves). The batch's own runs report through the batch instead.
+    const priorFill = tab.fillState ? { ...tab.fillState } : null;
+    const tracksBatchEntry = !!tab.batchMeta && !tab.batchAutopilot && priorFill?.status !== "recorded";
+    if (tracksBatchEntry) {
+      tab.fillState = { ...(priorFill || { filled: 0, manual: 0, uploaded: 0 }), status: "filling", message: "领航正在接着处理这个岗位…", updatedAt: Date.now() };
+      sendTabsState();
+    }
+    let superseded = false;
 
     let afterStepChange = false;
     let prevFingerprint = state.lastFingerprint || null;
@@ -4161,6 +4397,18 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         state.captchaReason = snapshot.captchaReason || null;
 
         const decision = decideNextAutopilotAction(snapshot, state);
+        // A page with nothing to apply on (a list, a home page) opened that way stays as it is,
+        // with no 领航 bar popping up over it.
+        if (autoStarted && state.stepCount === 0 && (snapshot.state === "JOB_LIST" || snapshot.state === "UNKNOWN")) {
+          state.running = false;
+          state.phase = "idle";
+          state.pendingAction = null;
+          state.pauseReason = null;
+          state.quietLook = false;
+          emitAutopilotState(tab, state);
+          break;
+        }
+        state.quietLook = false;
         appendAutopilotLog(state, decision.phase, snapshot.state, decision.message);
 
         if (decision.type === "COMPLETE") {
@@ -4180,6 +4428,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           state.confirmedStep = false;
           state.repairRequested = false;
           state.pauseReason = decision.reason;
+          // An unknown site's 投递 is the applicant's: once they press it and its form shows, 领航 goes on.
+          state.awaitingOwnApply = decision.gate === "unknown_site" ? Date.now() : null;
           emitAutopilotState(tab, state);
           break;
         }
@@ -4250,8 +4500,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           }
           state.phase = "filling";
           emitAutopilotState(tab, state);
-          const task = { id: crypto.randomUUID(), controller, reason: null, allowBackground: false };
-          const adapter = electronAdapter(tab, task, { allowBackground: false });
+          const task = { id: crypto.randomUUID(), controller, reason: null, allowBackground: !!effectiveOpts.background };
+          const adapter = electronAdapter(tab, task, { allowBackground: !!effectiveOpts.background });
           const uploaded = await adapter.uploadResume(resumeId).catch(() => 0);
           if (fp && !state.uploadedFingerprints.includes(fp)) state.uploadedFingerprints.push(fp);
           if (uploaded > 0) {
@@ -4272,6 +4522,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           state.phase = "filling";
           emitAutopilotState(tab, state);
           const fillResult = await runAutofillOnTab(tab, effectiveOpts.resumeVersionId || tab.resumeVersionId, {
+            allowBackground: !!effectiveOpts.background,
             positionId: effectiveOpts.positionId || tab.positionId || undefined,
             variantId: effectiveOpts.variantId || tab.variantId || undefined,
             modules: effectiveOpts.modules,
@@ -4344,6 +4595,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           emitAutopilotState(tab, state);
           const frames = allFrames(tab.view.webContents);
           const targetFrame = frames[decision.cta?.frameIndex] || frames[0];
+          const clickedAt = Date.now();
           const clickRes = targetFrame
             ? await targetFrame.executeJavaScript(
                 `(${clickAutopilotAction.toString()})(${JSON.stringify(safeActionKind)}, ${JSON.stringify(decision.cta?.text || "")})`
@@ -4358,9 +4610,33 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           }
           state.stepCount += 1;
           afterStepChange = true;
+          if (safeActionKind === "apply" && fp) {
+            state.applyClickedFingerprints = [...new Set([...(state.applyClickedFingerprints || []), fp])].slice(-20);
+          }
           appendAutopilotLog(state, decision.phase, snapshot.state, `已点击「${clickRes.text || decision.cta?.text || "下一步"}」，等待页面切换…`);
           await sleepAbortable(450, signal);
           await waitDomQuietOnTab(tab, 600, 3500);
+          if (signal.aborted) break;
+          const child = tab.lastOpenedChild && tab.lastOpenedChild.at >= clickedAt
+            ? tabs.find((t) => t.id === tab.lastOpenedChild.id && !t.view.webContents.isDestroyed())
+            : null;
+          if (child) {
+            tab.lastOpenedChild = null;
+            appendAutopilotLog(state, decision.phase, snapshot.state, "网申表单在新标签页打开了，领航跟过去接着填");
+            state.running = false;
+            state.phase = "stopped";
+            state.pauseReason = "网申表单在新标签页打开了，领航已跟过去";
+            emitAutopilotState(tab, state);
+            handOverToChild(tab, child);
+            child.batchAutopilot = !!tab.batchAutopilot;
+            const childOpts = { ...effectiveOpts, autoStarted: !!state.requireKnownSite };
+            const run = new Promise((resolve) => {
+              setTimeout(() => resolve(runAutopilotLoop(child, childOpts, { resume: false }).catch(() => null)), 0);
+            });
+            autopilotFollowups.set(tab.id, { childId: child.id, run });
+            void run.finally(() => { if (autopilotFollowups.get(tab.id)?.run === run) autopilotFollowups.delete(tab.id); });
+            break;
+          }
           continue;
         }
 
@@ -4383,8 +4659,12 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       if (current && current.controller === controller) {
         autopilotTasks.delete(tab.id);
       }
+      // 重新启动 started another run on this tab: that run reports the entry.
+      superseded = !!current && current.controller !== controller;
     }
-    return autopilotStates.get(tab.id) || state;
+    const finalState = autopilotStates.get(tab.id) || state;
+    if (tracksBatchEntry && !superseded && !autopilotFollowups.has(tab.id)) noteFollowedBatchEntry(tab, finalState, priorFill);
+    return finalState;
   }
 
   handle("browser:autopilot-inspect", async (_e, tabId) => {
@@ -4440,14 +4720,14 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
   handle("browser:autopilot-confirm", async (_e, tabId) => {
     const tab = typeof tabId === "number" ? tabs.find((t) => t.id === tabId) : activeTab();
     if (!tab) return null;
-    void runAutopilotLoop(tab, tab.autopilotRunOpts || {}, { resume: true, confirmStep: true });
+    void runAutopilotLoop(tab, tab.autopilotRunOpts || {}, { resume: true, confirmStep: true, byUser: true });
     return autopilotStates.get(tab.id) || null;
   });
 
   handle("browser:autopilot-resume", async (_e, tabId) => {
     const tab = typeof tabId === "number" ? tabs.find((t) => t.id === tabId) : activeTab();
     if (!tab) return null;
-    void runAutopilotLoop(tab, tab.autopilotRunOpts || {}, { resume: true, confirmStep: false });
+    void runAutopilotLoop(tab, tab.autopilotRunOpts || {}, { resume: true, confirmStep: false, byUser: true });
     return autopilotStates.get(tab.id) || null;
   });
 

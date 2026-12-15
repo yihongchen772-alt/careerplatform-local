@@ -30,6 +30,7 @@ const READ_ONLY_TOOLS = new Set([
   "get_workspace_overview",
   "search_emails",
   "get_funnel_analytics",
+  "get_activity",
   "batch_evaluate_jobs",
   "web_search",
   "get_application",

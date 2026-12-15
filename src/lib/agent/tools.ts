@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { UserFacingError } from "@/lib/action-result";
 import { executeAgentTool } from "@/lib/agent-tools";
 import { MAX_RESEARCH, listCityGaps, researchCities } from "@/lib/agent/city-tools";
-import { filterApplicationsTool, getFunnelAnalyticsTool, getWorkspaceOverviewTool, searchEmailsTool } from "@/lib/agent/workspace-tools";
+import { filterApplicationsTool, getActivityTool, getFunnelAnalyticsTool, getWorkspaceOverviewTool, searchEmailsTool } from "@/lib/agent/workspace-tools";
 import { expandQueryTerms, scoreTextMatch } from "@/lib/agent/semantic-search";
 import { webSearchTool, type WebSearchCategory } from "@/lib/agent/web-search";
 import { batchEvaluateJobsTool } from "@/lib/agent/career-ops-tools";
@@ -56,6 +56,14 @@ export const AGENT_TOOLS: ToolSpec[] = [
     groupBy: { type: "string", enum: ["all", "track", "resume", "industry", "city", "overview"], description: "分组维度，默认 all" },
     recruitmentType: { type: "string", enum: ["all", "秋招", "实习", "春招", "社招"], description: "可选：仅统计某一个招聘轨道（秋招 / 实习 / 春招 / 社招），默认 all（同时给出分轨对比）" },
   } } },
+  { name: "get_activity", description: "由程序精确统计一段时间里发生了什么：投递几家、笔试/测评几场、面试几场（已面/还没到）、几个 Offer、几家结束，并按天/按公司/按类型列出明细和[投递ID]。用户问「这周/上周/这个月投了几家」「上个月面了几场」「12月1号到10号都干了啥」「这周还有几场面试」「做周报/月报」时用这个，绝不自己从长列表里数。", parameters: { type: "object", properties: {
+    period: { type: "string", enum: ["today", "yesterday", "this_week", "last_week", "this_month", "last_month", "last_7_days", "last_30_days", "next_7_days"], description: "常用时间段（周一为一周开始）；给了 from/to 就不用填" },
+    from: str("可选：开始日期 YYYY-MM-DD（含当天）"),
+    to: str("可选：结束日期 YYYY-MM-DD（含当天）"),
+    recruitmentType: { type: "string", enum: ["all", "秋招", "实习", "春招", "社招"], description: "可选：只统计某一个招聘轨道，默认 all" },
+    company: str("可选：只看某家公司（名称或别名里的词）"),
+    groupBy: { type: "string", enum: ["day", "company", "kind"], description: "明细怎么分组，默认 day（按天）" },
+  } } },
   { name: "get_application", description: "读一条投递的完整详情：每一轮的时间、会议/测评链接、面经复盘、AI复盘分析、结果、渠道、薪资备注，以及对应岗位的 JD。分析某家进展、准备面试前用。", parameters: { type: "object", properties: { applicationId: str("[投递ID]") }, required: ["applicationId"] } },
   { name: "get_position", description: "读候选池里一个岗位的完整 JD、地点、截止、薪资和 AI 匹配分析。比较岗位、判断值不值得投前用。", parameters: { type: "object", properties: { positionId: str("[岗位ID]") }, required: ["positionId"] } },
   { name: "resume_context", description: "读简历内容摘要（不填 resumeId 读默认简历）。做匹配分析、写材料前用。", parameters: { type: "object", properties: { resumeId: str("[简历ID]，可留空") } } },
@@ -96,7 +104,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
 ];
 
 const TOOL_LABELS: Record<string, string> = {
-  search_records: "查记录", filter_applications: "筛选投递记录", get_workspace_overview: "读全库模块数据", search_emails: "查求职邮件", get_funnel_analytics: "算求职漏斗", batch_evaluate_jobs: "CareerOps 批量评岗", get_application: "看投递详情", get_position: "看岗位 JD", resume_context: "读简历",
+  search_records: "查记录", filter_applications: "筛选投递记录", get_workspace_overview: "读全库模块数据", search_emails: "查求职邮件", get_funnel_analytics: "算求职漏斗", get_activity: "按时间统计", batch_evaluate_jobs: "CareerOps 批量评岗", get_application: "看投递详情", get_position: "看岗位 JD", resume_context: "读简历",
   web_search: "全网实时搜索", research_web: "联网研究", find_jobs: "到官网找岗位", read_webpage: "读网页", prepare_application: "准备投递",
   list_missing_cities: "看哪些投递没写城市", research_cities: "联网查工作城市", recall_conversations: "翻以前的对话", remember: "记住", forget: "忘掉一条记忆", update_plan: "更新求职计划", propose_actions: "提出操作",
   draft_page_answers: "生成网页填表草稿", sync_current_portal_page: "同步当前进度页",
@@ -118,6 +126,15 @@ const ENUM_LABELS: Record<string, string> = {
   contacts: "联系人",
   journey: "心路历程",
   leads: "岗位线索",
+  today: "今天",
+  yesterday: "昨天",
+  this_week: "本周",
+  last_week: "上周",
+  this_month: "本月",
+  last_month: "上个月",
+  last_7_days: "最近 7 天",
+  last_30_days: "最近 30 天",
+  next_7_days: "接下来 7 天",
 };
 
 // What research_cities found per 投递 in this turn (keyed by the turn's
@@ -140,7 +157,8 @@ function cityBacked(action: AssistantAction, found: Map<string, string> | undefi
 const text = (value: unknown, max = 2000) => (typeof value === "string" ? value.trim().slice(0, max) : "");
 
 export function describeToolCall(call: ToolCall): string {
-  const rawDetail = text(call.args.query ?? call.args.keywords ?? call.args.question ?? call.args.content ?? call.args.url ?? call.args.section ?? call.args.city ?? call.args.company ?? call.args.filter, 40);
+  const span = call.args.from || call.args.to ? [call.args.from, call.args.to].filter(Boolean).join(" ~ ") : undefined;
+  const rawDetail = text(call.args.query ?? call.args.keywords ?? call.args.question ?? call.args.content ?? call.args.url ?? call.args.section ?? call.args.city ?? call.args.company ?? call.args.filter ?? span ?? call.args.period, 40);
   const detail = ENUM_LABELS[rawDetail] ?? rawDetail;
   return `${TOOL_LABELS[call.name] ?? call.name}${detail ? `：${detail}` : ""}`;
 }
@@ -181,6 +199,17 @@ export async function executeTool(userId: string, call: ToolCall, proposed: Assi
         company: text(call.args.company, 60) || undefined,
         query: text(call.args.query, 80) || undefined,
         limit: typeof call.args.limit === "number" ? call.args.limit : undefined,
+      });
+      return { ...result, label };
+    }
+    case "get_activity": {
+      const result = await getActivityTool(userId, {
+        period: text(call.args.period, 20) || undefined,
+        from: text(call.args.from, 20) || undefined,
+        to: text(call.args.to, 20) || undefined,
+        recruitmentType: text(call.args.recruitmentType, 20) || undefined,
+        company: text(call.args.company, 60) || undefined,
+        groupBy: text(call.args.groupBy, 20) || undefined,
       });
       return { ...result, label };
     }
