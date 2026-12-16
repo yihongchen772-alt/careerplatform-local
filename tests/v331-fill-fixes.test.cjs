@@ -102,6 +102,10 @@ test("dropdown spellings: a salary range with ～, and 学习形式 asked in 基
   assert.ok(salary.includes("10000-15000"), JSON.stringify(salary));
   const mode = core.customValueAlternatives("统招全日制", "", field("学习形式", { tag: "custom-select" }));
   assert.ok(mode.includes("全国普通高等院校全日制"), JSON.stringify(mode));
+  // 政治面貌 picked from one site's list, asked in another's.
+  for (const [value, options, want] of [["中国共产党预备党员", ["中共党员", "中共预备党员", "共青团员", "群众"], "中共预备党员"], ["中国共产党预备党员", ["党员", "预备党员", "团员", "群众"], "预备党员"], ["中国共青团团员", ["中共党员", "共青团员", "群众"], "共青团员"]]) {
+    assert.equal(core.matchFieldOption({ tag: "custom-select", label: "政治面貌", options }, value), want);
+  }
   // Against a known list, the option that doesn't negate it.
   assert.equal(core.matchFieldOption({ options: ["全国普通高等院校非全日制", "全国普通高等院校全日制"] }, "全日制"), "全国普通高等院校全日制");
 });

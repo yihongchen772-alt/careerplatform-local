@@ -4175,7 +4175,7 @@ function deriveFirstLevelDiscipline(field, major) {
 
 const SEMANTIC_SYNONYM_GROUPS = [
   ["中共党员", "中国共产党党员", "正式党员", "党员", "CPC Member"],
-  ["中共预备党员", "预备党员"],
+  ["中共预备党员", "中国共产党预备党员", "预备党员", "Probationary CPC Member"],
   ["共青团员", "中国共青团团员", "中国共产主义青年团团员", "团员", "Youth League Member"],
   ["群众", "普通群众", "普通居民", "无党派人士", "无党派", "Citizen"],
   ["中国", "中国大陆", "中国内地", "中华人民共和国", "China", "Mainland China", "PRC", "China (Mainland)"],
