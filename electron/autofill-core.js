@@ -1430,6 +1430,21 @@ async function fillFields(pairs, taskId) {
   for (const p of pairs) {
     assertActive();
     if (!p.value || pickerDone.has(p.id)) continue;
+    // 「我已阅读并同意…」: ticked only when the applicant turned on 协议也帮我勾 (options.agreeTerms).
+    if (p.agreementTick) {
+      const box = find('[data-cp-fill-id="' + p.id + '"]');
+      if (!box) { failed.push(p.label || p.id); continue; }
+      const wrap = box.closest("label, .phoenix-checkbox, .ant-checkbox-wrapper, .el-checkbox, [class*='checkbox']");
+      const isOn = () => box.checked === true || box.getAttribute("aria-checked") === "true" || !!wrap?.querySelector(".phoenix-checkbox__realInput--checked, .ant-checkbox-checked, .is-checked");
+      if (isOn()) { skipped.push(p.id); continue; }
+      (wrap || box).click();
+      await sleep(60);
+      if (!isOn()) { box.click(); await sleep(60); }
+      if (!isOn()) { failed.push(p.label || p.id); continue; }
+      mark(wrap || box, "profile");
+      filled.push(p.id);
+      continue;
+    }
     if (/-r\d+$/.test(p.id)) {
       // radio group (ids are "<frame>-r<n>", fields are "<frame>-f<n>"):
       // click the option whose label matches
@@ -6399,7 +6414,8 @@ function fillDetail(field, pair, filledSet, failedSet, reasons = {}) {
   const own = displayLabel(field);
   const label = field.section && !own.includes(field.section) && (sectionGroup(field.section) || THIRD_PARTY.test(field.section)) ? `${field.section} · ${own}` : own;
   if (field.hasValue || field.userEdited) return { label, state: field.userEdited ? "手动修改过，保持不动" : "页面已有内容，未改动", source: "prefilled", confidence: "high" };
-  if (field.agreement) return { label, state: "需本人亲自勾选确认（不会自动勾选）", source: "manual", deliberate: true, confidence: "low" };
+  if (field.agreement && pair?.agreementTick && filledSet.has(field.id)) return { label, state: "已按你的设置勾选，请确认协议内容", source: "profile", confidence: "medium" };
+  if (field.agreement) return { label, state: pair?.agreementTick ? "没能勾上，请手动勾选" : "需本人亲自勾选确认（不会自动勾选；可在填写设置里打开「协议也帮我勾」）", source: "manual", deliberate: !pair?.agreementTick, confidence: "low" };
   if (pair && filledSet.has(field.id)) {
     const previewVal = pair.value ? String(pair.value).replace(/\s+/g, " ").trim().slice(0, 60) : undefined;
     if (pair.shortened) return { label, state: `来自网申资料，按网页 ${pair.shortened} 字上限截短了，请核对`, source: "profile", confidence: "medium", value: previewVal };
@@ -8877,7 +8893,11 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         continue;
       }
       field.module = fieldModule(field, repeat);
-      if (field.agreement) { neverGuessCount++; continue; }
+      if (field.agreement) {
+        if (options.agreeTerms && !field.hasValue) pairs.push({ id: field.id, value: "勾选", source: "profile", label: field.label, tag: "checkbox", agreementTick: true });
+        else neverGuessCount++;
+        continue;
+      }
       if (field.multiple || field.tag === "multi-select" || field.tag === "checkbox-group") {
         const multiHit = matchMultiChoiceField(field, profile);
         if (multiHit?.values?.length) {

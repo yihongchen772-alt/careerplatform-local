@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Bot, ClipboardList, ClipboardCheck, Compass, Crosshair, Download, History, Pause, Play, RefreshCw, Smartphone, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, ClipboardList, ClipboardCheck, Crosshair, Download, History, Pause, Play, RefreshCw, Smartphone, SquareDashedMousePointer, ArrowRight, Bookmark, Camera, Check, ChevronDown, ChevronUp, Copy, Eraser, ExternalLink, FileCode, ListChecks, Loader2, KeyRound, LogOut, MailCheck, Maximize2, Minus, MoreVertical, NotebookPen, PanelLeft, PanelRight, PanelRightClose, Plus, Radar, RotateCw, ScanSearch, Search, Send, Settings2, Sparkles, Trash2, TriangleAlert, Undo2, X, Bug, Wand2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { AiProgress } from "@/components/ui/ai-progress";
@@ -59,7 +59,7 @@ import { AutopilotBar } from "@/components/browser/autopilot-bar";
 import type { AutopilotMode, AutopilotTabState, AutopilotValidationReport } from "@/lib/autopilot-engine";
 import { BATCH_APPLY_STORAGE_KEY } from "@/lib/batch-apply";
 import { RECRUITMENT_TYPES, RECRUITMENT_TYPE_META, resolveRecruitmentType, type RecruitmentType } from "@/lib/recruitment-track";
-import { AgentChat, type AgentPageContext, type PageDraft } from "@/components/assistant/agent-chat";
+import { AgentChat, type AgentFillReport, type AgentPageContext, type PageDraft } from "@/components/assistant/agent-chat";
 import type {
   DesktopBridgeAutofillModule,
   DesktopBridgeAutofillOptions,
@@ -140,8 +140,11 @@ const ALL_FILL_MODULES = FILL_MODULES.map(({ id }) => id);
 
 // A 网申 box asking something to write, not a fact: what 小欧 can draft.
 const OPEN_QUESTION = /[?？]|请(?:简述|描述|介绍|谈谈|说明|列举|举例)|为什么|为何|如何|怎样|谈谈|简述|描述|介绍一下|你的|你在|经历中|why|how|describe|tell us|explain/i;
-const AGENT_PAGE_QUESTIONS = ["检查这页漏填和报错并帮我修复", "帮我写这页的开放题", "这个岗位值得投吗？", "这家公司怎么样？", "同步本页投递进度"];
+/** 「一键网申」 hands this to 小欧, which runs 自动领航 and fills what's left. */
+const ONE_CLICK_ASK = "帮我把这份网申填完";
+const AGENT_PAGE_QUESTIONS = ["帮我把这份网申填完", "检查这页漏填和报错并帮我修复", "帮我写这页的开放题", "这个岗位值得投吗？", "这家公司怎么样？", "同步本页投递进度"];
 const AGENT_PAGE_SUGGESTIONS = [
+  "帮我把这份网申填完：自己点下一步，停在提交前",
   "检查这页的必填空项和校验报错，按我的简历直接生成可填入草稿",
   "这个岗位和我的经历匹配吗？给个结论和理由",
   "按我的真实经历，写这页的开放题，严格按字数要求",
@@ -324,6 +327,10 @@ export function EmbeddedBrowser({
   const [rememberOverride, setRememberOverride] = useState<boolean | null>(null);
   const autoRemember = rememberOverride ?? rememberPreference;
   const expandPreference = usePreference("careerplatform.browser.expandBlocks", "1") !== "0";
+  // 「我已阅读并同意…」 ticked for you: off until you turn it on yourself.
+  const agreePreference = usePreference("careerplatform.browser.agreeTerms", "0") === "1";
+  const [agreeOverride, setAgreeOverride] = useState<boolean | null>(null);
+  const agreeTerms = agreeOverride ?? agreePreference;
   const [expandOverride, setExpandOverride] = useState<boolean | null>(null);
   const expandBlocks = expandOverride ?? expandPreference;
   const saveBlocksPreference = usePreference("careerplatform.browser.saveBlocks", "1") !== "0";
@@ -433,11 +440,47 @@ export function EmbeddedBrowser({
     };
   }, [bridge, knownSites, positionId, status, pageIntel, autopilotStates]);
 
-  // 小欧's 「帮我填完」: the same one-click fill as the toolbar, awaited until this tab reports back.
+  // 小欧's 「帮我填完」: 自动领航 on this tab (点投递、每页填写、点下一步, stops before 提交), awaited
+  // until it stops; without 领航 the one-click fill of this page. Either way it reports what's left.
   const fillWaitersRef = useRef(new Map<number, (status: DesktopBridgeAutofillStatus) => void>());
-  const fillPageForAgent = useCallback(async (): Promise<{ message: string; missed: string[] } | null> => {
+  const autopilotWaitersRef = useRef(new Map<number, (state: AutopilotTabState) => void>());
+  const fillPageForAgent = useCallback(async (): Promise<AgentFillReport | null> => {
     const tabId = activeIdRef.current;
     if (!bridge || tabId === null || busyTabsRef.current.has(tabId) || !fillModules.length) return null;
+    const leftEmpty = (status: DesktopBridgeAutofillStatus | null | undefined) => [...new Set((status?.details || [])
+      // Everything still empty goes to 小欧 (身份证、家庭成员、内推码 included: it fills from 库 or says where to save it);
+      // only what the user typed or the page already had stays out.
+      .filter((d) => d.source === "manual" && !/保持不动|页面已有内容|选不到时才/.test(d.state))
+      .map((d) => d.label)
+      .filter(Boolean))];
+    if (bridge.autopilotStart) {
+      const stopped = new Promise<AutopilotTabState | null>((resolve) => {
+        autopilotWaitersRef.current.set(tabId, resolve);
+        setTimeout(() => { if (autopilotWaitersRef.current.get(tabId) === resolve) { autopilotWaitersRef.current.delete(tabId); resolve(null); } }, 10 * 60_000);
+      });
+      setAutopilotOpen(true);
+      const started = await bridge.autopilotStart({
+        tabId,
+        mode: "autorun",
+        resumeVersionId: resumeVersionId || undefined,
+        variantId: variantChoice && variantChoice !== "default" ? variantChoice : undefined,
+        positionId: positionId || undefined,
+        modules: fillModules,
+        expandBlocks,
+        saveBlocks: expandBlocks && saveBlocks,
+        agreeTerms,
+      }).catch(() => null);
+      if (!started) { autopilotWaitersRef.current.delete(tabId); return null; }
+      const ap = started.running ? await stopped : started;
+      if (!ap) return null;
+      autopilotWaitersRef.current.delete(tabId);
+      return {
+        message: ap.pauseReason || ap.logs?.[ap.logs.length - 1]?.message || "",
+        missed: leftEmpty(tabStatusRef.current.get(tabId)),
+        phase: ap.phase,
+        pages: ap.stepCount,
+      };
+    }
     const done = new Promise<DesktopBridgeAutofillStatus | null>((resolve) => {
       fillWaitersRef.current.set(tabId, resolve);
       setTimeout(() => { if (fillWaitersRef.current.get(tabId) === resolve) { fillWaitersRef.current.delete(tabId); resolve(null); } }, 4 * 60_000);
@@ -445,13 +488,17 @@ export function EmbeddedBrowser({
     shortcutActionsRef.current?.triggerAutofill();
     const result = await done;
     if (!result || result.phase === "preview") return null;
-    const missed = (result.details || [])
-      // Left empty on purpose (协议勾选、身份证、家庭成员、内推码…) stays the user's.
-      .filter((d) => d.source === "manual" && !/亲自勾选|敏感|他人信息|选不到时才|内推码|保持不动|页面已有内容/.test(d.state))
-      .map((d) => d.label)
-      .filter(Boolean);
-    return { message: result.message || "", missed: [...new Set(missed)] };
-  }, [bridge, fillModules.length]);
+    return { message: result.message || "", missed: leftEmpty(result) };
+  }, [bridge, fillModules, resumeVersionId, variantChoice, positionId, expandBlocks, saveBlocks, agreeTerms]);
+
+  const checkPageForAgent = useCallback(async (): Promise<string[] | null> => {
+    const tabId = activeIdRef.current;
+    if (!bridge?.autopilotValidate || tabId === null) return null;
+    const report = await bridge.autopilotValidate(tabId).catch(() => null);
+    if (!report) return null;
+    setValidationReports((prev) => ({ ...prev, [tabId]: report }));
+    return [...new Set(report.items.map((item) => `${item.label}：${item.message}`))];
+  }, [bridge]);
 
   const persistApprovedDrafts = useCallback((items: { label: string; value: string; section?: string }[], contextKey?: string) => {
     const url = currentUrlRef.current;
@@ -773,6 +820,10 @@ export function EmbeddedBrowser({
     setAutoRecordOverride(next);
     writePreference("careerplatform.browser.autoRecordSubmitted", next ? "1" : "0");
   }
+  function setAgreeTerms(next: boolean) {
+    setAgreeOverride(next);
+    writePreference("careerplatform.browser.agreeTerms", next ? "1" : "0");
+  }
   function setExpandBlocks(next: boolean) {
     setExpandOverride(next);
     writePreference("careerplatform.browser.expandBlocks", next ? "1" : "0");
@@ -926,6 +977,10 @@ export function EmbeddedBrowser({
     });
     const offAutopilot = bridge.onAutopilotState?.((ap) => {
       setAutopilotStates((prev) => ({ ...prev, [ap.tabId]: ap }));
+      if (!ap.running) {
+        const waiter = autopilotWaitersRef.current.get(ap.tabId);
+        if (waiter) { autopilotWaitersRef.current.delete(ap.tabId); waiter(ap); }
+      }
       if (ap.validationReport !== undefined) {
         setValidationReports((prev) => {
           if (!ap.validationReport) {
@@ -1510,6 +1565,7 @@ export function EmbeddedBrowser({
       modules: fillModules,
       expandBlocks,
       saveBlocks: expandBlocks && saveBlocks,
+      agreeTerms,
     });
   }
 
@@ -1537,7 +1593,7 @@ export function EmbeddedBrowser({
     setDetected(null);
     setAutofilling(true);
     setStatus((old) => ({ phase: "scanning", message: extra.forceRefill ? "正在清空上次自动填写并重填…" : "正在读取页面…", plan: old?.plan }));
-    bridge.autofill(chosenResumeId, { expandBlocks, saveBlocks: expandBlocks && saveBlocks, variantId: chosenVariantId, modules: fillModules, positionId: positionId || undefined, ...extra })
+    bridge.autofill(chosenResumeId, { expandBlocks, saveBlocks: expandBlocks && saveBlocks, agreeTerms, variantId: chosenVariantId, modules: fillModules, positionId: positionId || undefined, ...extra })
       .then((res) => {
         if (res === null && targetTabId !== null) {
           busyTabsRef.current.delete(targetTabId);
@@ -1965,6 +2021,9 @@ export function EmbeddedBrowser({
   const zoomPercent = Math.round((activeTab?.zoomFactor ?? 1) * 100);
   const busy = autofilling;
   const fillLabel = fillModules.length === ALL_FILL_MODULES.length ? "一键填写" : "填写所选模块";
+  // 一键填写 is 小欧's job: 领航 through the whole 网申, then 小欧 fills what's left.
+  const agentFills = !!bridge?.autopilotStart;
+  const activeRunning = tabsState.activeId != null && !!autopilotStates[tabsState.activeId]?.running;
   const showFrozen = overlayOpen && !!frozen && frozen.tabId === tabsState.activeId && frozen.url === currentUrl;
   const confirmCandidates = tabsState.tabs.filter(isConfirmCandidate);
   const readyConfirmCount = confirmCandidates.filter((t) => t.fillState?.status === "ready").length;
@@ -2019,6 +2078,7 @@ export function EmbeddedBrowser({
         {[
           { checked: autoFill, set: setAutoFillEveryPage, title: "每页自动填", hint: "网申分好几页时，每翻到一页有空表单就自动填，不用每页点一次。" },
           { checked: autoRecord, set: setAutoRecordSubmitted, title: "投递成功后自动记录", hint: "刚点了提交、页面显示投递成功，并且认得出公司和岗位，就直接记进投递记录（带上用的简历、填写内容和 JD），可以撤销。关掉后改为提示你点一下。" },
+          { checked: agreeTerms, set: setAgreeTerms, title: "协议也帮我勾", hint: "「我已阅读并同意隐私政策 / 声明」这类勾选框也替你勾上（填写结果里会标出来，提交前请自己看一眼协议）。默认关闭。" },
           { checked: expandBlocks, set: setExpandBlocks, title: "自动补齐栏目", hint: "资料里的教育 / 实习 / 项目比页面栏目多时，自动点页面上的「添加」再接着填；只点文字明确的添加按钮，不会点提交。" },
           { checked: saveBlocks, set: setSaveBlocks, title: "逐段自动保存", hint: "项目 / 获奖这类要在弹窗里一条条加的经历：一段填好、必填项都齐了，就替你点这一段自己的「保存」再加下一段，不用每段点一次。只在你点「一键填写」时生效，只点保存 / 确定，不会点提交；有必填项空着就停下等你。需要先开着「自动补齐栏目」。" },
           { checked: autoRemember, set: setAutoRememberAnswers, title: "记住我手填的内容", hint: "网申资料里还空着的（研究方向、校园经历、技能…）直接记进去，可撤销；其他手填或修改的经历与回答先放进待核对。" },
@@ -2191,18 +2251,26 @@ export function EmbeddedBrowser({
                 size="sm"
                 className={cn("rounded-r-none", toolbarDensity === "tight" ? "px-2" : "pr-2.5")}
                 disabled={!currentUrl || !fillModules.length}
-                onClick={() => handleAutofill()}
-                aria-label={fillLabel}
-                title={`${fillLabel}：仅补空白字段，已填内容保留\n简历：${resumeName} · 范围：${scopeLabel}`}
+                onClick={() => (agentFills ? (activeRunning ? setAutopilotOpen((open) => !open) : openAgent(ONE_CLICK_ASK)) : handleAutofill())}
+                aria-label={agentFills ? (activeRunning ? "填写中" : "一键填写") : fillLabel}
+                title={agentFills
+                  ? `一键填写：交给小欧——读你的网申资料、简历和记忆，从岗位页点投递开始，每页填好、点下一步，空栏按资料补上，停在提交前等你核对（提交永远你自己点）\n简历：${resumeName} · 范围：${scopeLabel}`
+                  : `${fillLabel}：仅补空白字段，已填内容保留\n简历：${resumeName} · 范围：${scopeLabel}`}
               >
-                <Sparkles />
-                {toolbarDensity !== "tight" && fillLabel}
+                <Sparkles className={cn(activeRunning && "animate-pulse")} />
+                {toolbarDensity !== "tight" && (agentFills ? (activeRunning ? "填写中" : "一键填写") : fillLabel)}
               </Button>
               <DropdownMenu open={fillMenuOpen} onOpenChange={setFillMenuOpen}>
                 <DropdownMenuTrigger render={<Button size="sm" className="rounded-l-none border-l border-l-current/25 px-1.5" aria-label="填写选项" title="简历、填写范围和自动化选项" />}>
                   <ChevronDown />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64">
+                  {agentFills && (
+                    <>
+                      <DropdownMenuItem disabled={!currentUrl || !fillModules.length} onClick={() => { setFillMenuOpen(false); handleAutofill(); }}><Sparkles />只填这一页（不用小欧）</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
                   <DropdownMenuGroup>
                     <DropdownMenuLabel>使用简历</DropdownMenuLabel>
                     {resumeVersions.length > 0 ? (
@@ -2245,6 +2313,7 @@ export function EmbeddedBrowser({
                   <DropdownMenuCheckboxItem closeOnClick={false} checked={autoFill} onCheckedChange={(checked) => setAutoFillEveryPage(!!checked)}>每页自动填</DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem closeOnClick={false} checked={expandBlocks} onCheckedChange={(checked) => setExpandBlocks(!!checked)}>自动补齐栏目</DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem closeOnClick={false} disabled={!expandBlocks} checked={expandBlocks && saveBlocks} onCheckedChange={(checked) => setSaveBlocks(!!checked)}>逐段自动保存</DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem closeOnClick={false} checked={agreeTerms} onCheckedChange={(checked) => setAgreeTerms(!!checked)}>协议也帮我勾</DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem closeOnClick={false} checked={autoRecord} onCheckedChange={(checked) => setAutoRecordSubmitted(!!checked)}>投递成功后自动记录</DropdownMenuCheckboxItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem disabled={!currentUrl} onClick={() => void handleRegionFill()}><SquareDashedMousePointer />框选一块区域填写…</DropdownMenuItem>
@@ -2269,20 +2338,6 @@ export function EmbeddedBrowser({
             {toolbarDensity === "full" && "清单"}
           </Button>
 
-          {bridge.autopilotStart && (
-            <Button
-              size="sm"
-              variant={autopilotOpen || (tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running) ? "secondary" : "outline"}
-              className={cn("shrink-0 gap-1", toolbarDensity !== "full" && "px-2")}
-              disabled={!currentUrl}
-              onClick={() => setAutopilotOpen((open) => !open)}
-              aria-label={tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running ? "领航中" : "领航"}
-              title="网申领航：自动推进多步网申表单，遇验证码/登录/协议与最终提交前强制暂停交给你"
-            >
-              <Compass className={cn("size-3.5", tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running && "animate-spin text-primary")} />
-              {toolbarDensity === "full" && (tabsState.activeId != null && autopilotStates[tabsState.activeId]?.running ? "领航中" : "领航")}
-            </Button>
-          )}
 
           <ToolbarIcon
             label={agentOpen ? "关闭小欧" : "问小欧（看着这个页面回答）"}
@@ -2444,6 +2499,7 @@ export function EmbeddedBrowser({
                   modules: fillModules,
                   expandBlocks,
                   saveBlocks: expandBlocks && saveBlocks,
+                  agreeTerms,
                 });
               }}
               onConfirm={() => void bridge.autopilotConfirm?.(tabsState.activeId ?? undefined)}
@@ -2835,6 +2891,7 @@ export function EmbeddedBrowser({
           <div data-browser-side-panel="" className={cn("assistant-panel flex w-[min(400px,40vw)] min-w-[320px] shrink-0 flex-col border-l bg-card", !agentOpen && "hidden")} onPointerEnter={refreshFrame}>
             <AgentChat
               askText={agentAsk}
+              askSend={agentAsk === ONE_CLICK_ASK}
               onAskConsumed={() => setAgentAsk(null)}
               pageContext={agentPageContext}
               captureBrowserScreenshot={bridge ? async () => {
@@ -2844,9 +2901,10 @@ export function EmbeddedBrowser({
               onFillField={fillDraft}
               onFillFields={fillMultipleDrafts}
               onFillPage={fillPageForAgent}
+              onCheckPage={checkPageForAgent}
               quickQuestions={AGENT_PAGE_QUESTIONS}
               suggestions={AGENT_PAGE_SUGGESTIONS}
-              intro={<p className="text-sm text-muted-foreground">我能看到你正在看的这个页面（含表单字段、漏填、报错和附件槽位）：可以帮你判断岗位值不值得投、写开放题并一键填入网页，或者即时同步本页投递进度。</p>}
+              intro={<p className="text-sm text-muted-foreground">我能看到你正在看的这个页面。说「帮我把这份网申填完」，我会自己点投递、每页填好、点下一步，空栏按你的简历补上，停在提交前等你核对；也可以帮你判断岗位值不值得投、写开放题，或同步本页投递进度。</p>}
               header={(
                 <div className="assistant-head flex items-center gap-2 border-b px-3 py-2">
                   <Sparkles className="size-4 text-primary" />

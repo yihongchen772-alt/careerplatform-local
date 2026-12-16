@@ -2315,6 +2315,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         modules: options?.modules,
         expandBlocks: options?.expandBlocks,
         saveBlocks: options?.saveBlocks,
+        agreeTerms: options?.agreeTerms,
         uploadResume: options?.uploadResume,
         uploadAttachments: options?.uploadAttachments,
       }, () => true);
@@ -3687,6 +3688,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           modules: options.modules,
           expandBlocks: options.expandBlocks,
           saveBlocks: options.saveBlocks,
+          agreeTerms: options.agreeTerms,
           uploadResume: options.uploadResume,
           uploadAttachments: options.uploadAttachments,
         }, () => batchQueueToken === token);
@@ -4528,6 +4530,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
             modules: effectiveOpts.modules,
             expandBlocks: effectiveOpts.expandBlocks !== false,
             saveBlocks: !!effectiveOpts.saveBlocks,
+            agreeTerms: !!effectiveOpts.agreeTerms,
             uploadResume: effectiveOpts.uploadResume !== false,
             uploadAttachments: effectiveOpts.uploadAttachments !== false,
           }).catch((err) => ({ phase: "error", message: err?.message || "填表失败" }));

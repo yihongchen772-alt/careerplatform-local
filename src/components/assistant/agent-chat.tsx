@@ -141,6 +141,9 @@ export type AgentPageContext = {
   };
 };
 
+/** What the browser reports after 小欧's 「帮我填完」 (自动领航 or one page). */
+export type AgentFillReport = { message: string; missed: string[]; phase?: string; pages?: number };
+
 type TurnResult =
   | { ok: true; reply: string; actions: AssistantAction[]; drafts: PageDraft[]; steps: AgentStep[]; notices: string[]; refs: string; fillPage?: boolean }
   | { ok: false; message: string; aborted?: boolean };
@@ -336,7 +339,7 @@ function when(iso: string) {
  * 小欧's conversation, plan and memory — the floating window on every page
  * and the 网申浏览器's side panel (with the open page as context) both show this.
  */
-export function AgentChat({ header, pageContext, routeContext, captureBrowserScreenshot, suggestions = DEFAULT_SUGGESTIONS, quickQuestions = DEFAULT_QUICK_QUESTIONS, intro, askText, askSend = false, askMode, onAskConsumed, onNavigate, onReply, onFillField, onFillFields, onFillPage, className }: {
+export function AgentChat({ header, pageContext, routeContext, captureBrowserScreenshot, suggestions = DEFAULT_SUGGESTIONS, quickQuestions = DEFAULT_QUICK_QUESTIONS, intro, askText, askSend = false, askMode, onAskConsumed, onNavigate, onReply, onFillField, onFillFields, onFillPage, onCheckPage, className }: {
   header: ReactNode;
   pageContext?: () => Promise<AgentPageContext | null>;
   routeContext?: { pathname: string };
@@ -360,7 +363,9 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
   /** 网申浏览器 only: batch writes drafted answers and returns filled draft indices. */
   onFillFields?: (drafts: PageDraft[]) => Promise<number[]>;
   /** 网申浏览器 only: runs the full one-click fill on the open page and reports what is still empty. */
-  onFillPage?: () => Promise<{ message: string; missed: string[] } | null>;
+  onFillPage?: () => Promise<AgentFillReport | null>;
+  /** 网申浏览器 only: 体检 of the open page — what's still empty, wrong or unticked, one line each. */
+  onCheckPage?: () => Promise<string[] | null>;
   className?: string;
 }) {
   const router = useRouter();
@@ -677,32 +682,74 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
     setTimeout(() => composerRef.current?.focus(), 0);
   }
 
-  // 「帮我填完」: 小欧 asked the browser to run the full fill; once it's done, the browser's report goes
-  // back to 小欧 (one follow-up, never another fill), and the answers it drafts go straight into the page.
+  // 「帮我填完」: 小欧 asked the browser to fill the whole 网申 (自动领航: 投递、每页填写、下一步, never 提交).
+  // Each time it stops on a page with boxes left, the report goes back to 小欧 (never another fill from
+  // there), the answers it drafts go straight into the page, and 领航 carries on — at most 4 rounds.
   async function fillPageThenFinish(history: AssistantChatMessage[]) {
     if (!onFillPage) return;
-    setLive({ steps: [], note: "正在填写本页（不会提交）…", text: "", thought: "" });
-    const report = await onFillPage().catch(() => null);
+    let convo = history;
+    for (let round = 0; round < 4; round++) {
+      setLive({ steps: [], note: round ? "接着往下填（不会提交）…" : "正在填写这份网申（会自己点下一步，不会提交）…", text: "", thought: "" });
+      const report = await onFillPage().catch(() => null);
+      setLive({ steps: [], note: "", text: "", thought: "" });
+      if (!report) {
+        addMessage("assistant", round ? "领航停下来了，剩下的请看网页上的提示。" : "这页没能自动填写（可能页面还在加载或已经换页），可以点工具栏的「填写」或「领航」再试一次。");
+        return;
+      }
+      const atSubmit = report.phase === "ready_to_submit" || report.phase === "submitted";
+      const blocked = /^paused_(?:login|captcha)/.test(report.phase || "");
+      // A 验证码 box inside the form (Moka asks for one on the same page): the other boxes still get
+      // filled and checked first; the code itself is the applicant's.
+      const otp = /^paused_otp/.test(report.phase || "");
+      const missed = report.missed.filter((label) => !/验证码|校验码|动态码|verification\s*code|otp/i.test(label)).slice(0, 40);
+      const where = report.pages ? `（领航走了 ${report.pages} 步${atSubmit ? "，已到提交前" : ""}）` : "";
+      const notice = `（网申浏览器回报${where}）${report.message.slice(0, 600)}${missed.length ? `\n这一页还空着的栏目：\n${missed.map((label) => `- ${label}`).join("\n")}` : ""}`;
+      addMessage("user", notice);
+      if (blocked) {
+        addMessage("assistant", "网站要你先登录、输验证码或过人机验证，这一步得你自己来。弄好后跟我说「继续」，我接着帮你填。");
+        return;
+      }
+      if (!missed.length && (atSubmit || otp)) return void (await selfCheck(convo, otp));
+      const ask = `${notice}\n\n请把上面空着的栏目里，能根据我的简历、网申资料和我说过的事可靠回答的，用 draft_page_answers 写出来（question 照抄栏目名，选项题严格照抄选项；页面上还有其他没填的必填项也一起看）；资料里确实没有的别编；身份证号、家庭成员、内推码、协议勾选这类，库里存了的网申浏览器会直接填，没存的告诉我去「网申资料」哪一栏（家庭成员 / 证件信息 / 内推码保险箱）存一次、或在「填写设置」里打开「协议也帮我勾」，以后就不用再管。最后用一句话列出要我自己填的。不要提交。`;
+      const res = await runTurn(ask, convo, undefined, undefined, true);
+      if (!res.ok) {
+        if (!res.aborted) addMessage("assistant", res.message);
+        return;
+      }
+      const id = addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined);
+      convo = [...convo, { role: "user", content: notice }, { role: "assistant", content: res.reply }];
+      if (res.drafts.length) await fillAllDrafts(id, res.drafts, []);
+      if (atSubmit || otp || !res.drafts.length) return void (await selfCheck(convo, otp));
+    }
+    await selfCheck(convo);
+  }
+
+  // Filled: 小欧 checks the page itself (必填空项、校验报错、没勾的协议), fixes what it reliably can once,
+  // checks again, and only what is still left goes to the user to do by hand.
+  async function selfCheck(convo: AssistantChatMessage[], otp = false) {
+    const codeNote = otp ? "\n还差网站的验证码：点页面上的「获取验证码」，把手机收到的码填进去，然后跟我说「继续」，我接着往下走。" : "";
+    if (!onCheckPage) {
+      addMessage("assistant", "这份网申填到提交前了。请从头核对一遍再自己点提交——我不会替你提交。");
+      return;
+    }
+    setLive({ steps: [], note: "填完了，我再从头核对一遍…", text: "", thought: "" });
+    let issues = (await onCheckPage().catch(() => null))?.filter((item) => !(otp && /验证码|校验码|动态码/.test(item))) ?? null;
     setLive({ steps: [], note: "", text: "", thought: "" });
-    if (!report) {
-      addMessage("assistant", "这页没能自动填写（可能页面还在加载或已经换页），可以点工具栏的「填写」再试一次。");
-      return;
+    if (issues?.length) {
+      const notice = `（自查）这一页还有这些问题：\n${issues.slice(0, 30).map((item) => `- ${item}`).join("\n")}`;
+      addMessage("user", notice);
+      const res = await runTurn(`${notice}\n\n能根据我的简历、网申资料可靠修好或补上的，用 draft_page_answers 写出来（question 照抄栏目名，选项题照抄选项，按报错要求改格式）；改不了的别编。不要提交。`, convo, undefined, undefined, true);
+      if (res.ok) {
+        const id = addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined);
+        if (res.drafts.length) {
+          await fillAllDrafts(id, res.drafts, []);
+          issues = (await onCheckPage().catch(() => issues))?.filter((item) => !(otp && /验证码|校验码|动态码/.test(item))) ?? issues;
+        }
+      }
     }
-    const missed = report.missed.slice(0, 40);
-    const notice = `（网申浏览器回报）${report.message.slice(0, 600)}${missed.length ? `\n还空着的栏目：\n${missed.map((label) => `- ${label}`).join("\n")}` : "\n没有空着的栏目了。"}`;
-    addMessage("user", notice);
-    if (!missed.length) {
-      addMessage("assistant", "这页能填的都填好了。提交前请自己从头核对一遍，尤其是标着「AI 生成，请核对」的栏目——我不会替你点提交。");
-      return;
-    }
-    const ask = `${notice}\n\n请把上面空着的栏目里，能根据我的简历、网申资料和我说过的事可靠回答的，用 draft_page_answers 写出来（question 照抄栏目名，选项题严格照抄选项）；资料里确实没有的别编，最后用一句话列出要我自己填的。不要提交。`;
-    const res = await runTurn(ask, history, undefined, undefined, true);
-    if (!res.ok) {
-      if (!res.aborted) addMessage("assistant", res.message);
-      return;
-    }
-    const id = addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined);
-    if (res.drafts.length) await fillAllDrafts(id, res.drafts, []);
+    addMessage("assistant", issues?.length
+      ? `核对完了，还剩这些要你手动处理：\n${issues.slice(0, 30).map((item) => `- ${item}`).join("\n")}${codeNote}\n弄好后再整体看一遍，自己点提交——我不会替你提交。`
+      : `核对完了：没有空着的必填项和报错。${codeNote || "提交前请再扫一眼（尤其是标着「AI 生成，请核对」的栏目），然后自己点提交——我不会替你提交。"}`);
   }
 
   async function handleSend(text?: string, modeOverride?: AgentMode) {

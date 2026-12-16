@@ -125,6 +125,8 @@ export type DesktopBridgeAutofillOptions = {
   region?: DesktopBridgeRegion;
   /** Press the page's 添加 button when the profile has more 教育/实习/项目 rows than blocks shown. */
   expandBlocks?: boolean;
+  /** Tick 「我已阅读并同意…」 boxes too (the applicant's own setting, off by default). */
+  agreeTerms?: boolean;
   /** After an added entry is filled cleanly, press its own 保存 and go on to the next one. Never a 提交. */
   saveBlocks?: boolean;
   /** 简历版本 id; omitted = the active tab's bound resume or the UI dropdown choice. */
@@ -212,6 +214,8 @@ export type DesktopBridgeAutopilotStartOptions = {
   positionId?: string;
   modules?: DesktopBridgeAutofillModule[];
   expandBlocks?: boolean;
+  /** Tick 「我已阅读并同意…」 boxes too (the applicant's own setting, off by default). */
+  agreeTerms?: boolean;
   saveBlocks?: boolean;
   uploadResume?: boolean;
   uploadAttachments?: boolean;

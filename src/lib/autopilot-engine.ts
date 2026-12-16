@@ -497,6 +497,16 @@ export function decideNextAutopilotAction(
     };
   }
 
+  // A 验证码 box inside a real form (Moka asks for one next to 手机号): fill the form first, once;
+  // the code itself is the applicant's. A page that is only a code prompt still pauses right away.
+  if ((snapshot.state === "OTP_GATE" || snapshot.otpKind) && !alreadyFilledHere && snapshot.fieldStats.total >= 8) {
+    return {
+      type: "FILL_FORM",
+      phase: "filling",
+      message: "先把表单填好，验证码留给你输入…",
+    };
+  }
+
   if (snapshot.state === "OTP_GATE" || snapshot.otpKind) {
     if (snapshot.otpKind === "email") {
       return {

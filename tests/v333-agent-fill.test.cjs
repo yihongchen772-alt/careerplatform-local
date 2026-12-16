@@ -86,9 +86,56 @@ test("without an open page there is no fill tool", async () => {
 test("the chat panel hands the fill to the browser, sends the report back once, and fills the drafts", () => {
   const chat = fs.readFileSync(path.join(__dirname, "../src/components/assistant/agent-chat.tsx"), "utf8");
   assert.match(chat, /res\.fillPage && onFillPage/);
-  assert.match(chat, /runTurn\(ask, history, undefined, undefined, true\)/);
+  assert.match(chat, /runTurn\(ask, convo, undefined, undefined, true\)/);
+  assert.match(chat, /round < 4/);
+  assert.match(chat, /async function selfCheck/);
+  assert.match(chat, /还剩这些要你手动处理/);
+  assert.match(chat, /paused_\(\?:login\|captcha\)/);
+  assert.match(chat, /selfCheck\(convo, otp\)/);
   assert.match(chat, /fillAllDrafts\(id, res\.drafts, \[\]\)/);
   const browser = fs.readFileSync(path.join(__dirname, "../src/components/browser/embedded-browser.tsx"), "utf8");
   assert.match(browser, /onFillPage=\{fillPageForAgent\}/);
-  assert.match(browser, /亲自勾选\|敏感/);
+  assert.match(browser, /onCheckPage=\{checkPageForAgent\}/);
+  assert.match(browser, /保持不动\|页面已有内容/);
+  assert.match(browser, /openAgent\(ONE_CLICK_ASK\)/);
+  assert.match(browser, /askSend=\{agentAsk === ONE_CLICK_ASK\}/);
+  assert.match(browser, /agreeTerms,\n/);
+  assert.match(browser, /mode: "autorun"[\s\S]*autopilotWaitersRef/);
+  assert.match(browser, /"帮我把这份网申填完"/);
+});
+
+test("协议也帮我勾: agreement boxes are ticked only with the setting on", async () => {
+  const core = require("../electron/autofill-core.js");
+  const fields = [{ id: "c0-c0", tag: "checkbox", type: "checkbox", label: "我已阅读并同意隐私政策", placeholder: "", name: "", section: "", hasValue: false, required: true, agreement: true }];
+  const run = async (options) => {
+    const writes = [];
+    const adapter = {
+      url: () => "https://careers.example.com/apply", stillOnPage: () => true, frames: async () => ["top"],
+      run: async (_frame, fn, args) => {
+        if (fn === core.scanPageFields) return fields;
+        if (fn === core.fillFields) { writes.push(...args[0]); return { filled: args[0].map((p) => p.id), failed: [] }; }
+        return null;
+      },
+      api: async (name) => ({ ok: true, json: async () => (name.startsWith("profile") ? { name: "测试" } : {}) }),
+      status() {}, uploadResume: async () => 0, getDrafts: () => [], setDrafts() {},
+    };
+    const result = await core.runAutofillCore(adapter, undefined, options);
+    return { writes, result };
+  };
+  const off = await run({});
+  assert.equal(off.writes.length, 0);
+  const on = await run({ agreeTerms: true });
+  assert.equal(on.writes.length, 1);
+  assert.equal(on.writes[0].agreementTick, true);
+  assert.match(JSON.stringify(on.result.details || []), /已按你的设置勾选/);
+});
+
+test("a 验证码 box inside a real form: fill the form first, then pause for the code", () => {
+  const { decideNextAutopilotAction } = loadTs("src/lib/autopilot-engine.ts");
+  const snapshot = { state: "FORM_STEP", otpKind: "sms", captchaReason: null, stepInfo: null, ctas: {}, fieldStats: { total: 40, emptyRequired: 10, validationErrors: 0, uncheckedAgreements: 0, uploadMissing: 0 }, pageFingerprint: "fp1" };
+  const tab = { mode: "autorun", filledFingerprints: [], uploadedFingerprints: [], maxSteps: 30, stepCount: 0 };
+  assert.equal(decideNextAutopilotAction(snapshot, tab).type, "FILL_FORM");
+  assert.equal(decideNextAutopilotAction(snapshot, { ...tab, filledFingerprints: ["fp1"] }).type, "PAUSE");
+  const codeOnly = { ...snapshot, state: "OTP_GATE", fieldStats: { ...snapshot.fieldStats, total: 2 } };
+  assert.equal(decideNextAutopilotAction(codeOnly, tab).type, "PAUSE");
 });
