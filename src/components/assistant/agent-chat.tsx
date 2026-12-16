@@ -142,7 +142,7 @@ export type AgentPageContext = {
 };
 
 type TurnResult =
-  | { ok: true; reply: string; actions: AssistantAction[]; drafts: PageDraft[]; steps: AgentStep[]; notices: string[]; refs: string }
+  | { ok: true; reply: string; actions: AssistantAction[]; drafts: PageDraft[]; steps: AgentStep[]; notices: string[]; refs: string; fillPage?: boolean }
   | { ok: false; message: string; aborted?: boolean };
 
 const DESTRUCTIVE_ACTIONS = new Set<AssistantAction["type"]>([
@@ -238,7 +238,8 @@ async function streamTurn(
   mode: AgentMode,
   thinking: "auto" | "deep",
   signal: AbortSignal,
-  onEvent: (event: { type: string; step?: AgentStep; text?: string; mode?: string; thinking?: string }) => void
+  onEvent: (event: { type: string; step?: AgentStep; text?: string; mode?: string; thinking?: string }) => void,
+  autoFollowUp = false
 ): Promise<TurnResult> {
   const activeTrack = readStoredTrack();
   const response = await fetch("/api/agent", {
@@ -254,6 +255,7 @@ async function streamTurn(
       ...(images?.length ? { images } : {}),
       ...(page ? { page } : {}),
       ...(routeContext ? { routeContext } : {}),
+      ...(autoFollowUp ? { autoFollowUp: true } : {}),
     }),
   });
   if (!response.ok || !response.body) {
@@ -272,7 +274,7 @@ async function streamTurn(
       for (const line of lines) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
-        if (event.type === "done") return { ok: true, reply: event.reply, actions: event.actions ?? [], drafts: event.drafts ?? [], steps: event.steps ?? [], notices: event.notices ?? [], refs: typeof event.refs === "string" ? event.refs : "" };
+        if (event.type === "done") return { ok: true, reply: event.reply, actions: event.actions ?? [], drafts: event.drafts ?? [], steps: event.steps ?? [], notices: event.notices ?? [], refs: typeof event.refs === "string" ? event.refs : "", fillPage: Array.isArray(event.pageCommands) && event.pageCommands.some((c: { type?: string }) => c?.type === "fill_page") };
         if (event.type === "error") return { ok: false, message: event.message };
         onEvent(event);
       }
@@ -334,7 +336,7 @@ function when(iso: string) {
  * 小欧's conversation, plan and memory — the floating window on every page
  * and the 网申浏览器's side panel (with the open page as context) both show this.
  */
-export function AgentChat({ header, pageContext, routeContext, captureBrowserScreenshot, suggestions = DEFAULT_SUGGESTIONS, quickQuestions = DEFAULT_QUICK_QUESTIONS, intro, askText, askSend = false, askMode, onAskConsumed, onNavigate, onReply, onFillField, onFillFields, className }: {
+export function AgentChat({ header, pageContext, routeContext, captureBrowserScreenshot, suggestions = DEFAULT_SUGGESTIONS, quickQuestions = DEFAULT_QUICK_QUESTIONS, intro, askText, askSend = false, askMode, onAskConsumed, onNavigate, onReply, onFillField, onFillFields, onFillPage, className }: {
   header: ReactNode;
   pageContext?: () => Promise<AgentPageContext | null>;
   routeContext?: { pathname: string };
@@ -357,6 +359,8 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
   onFillField?: (draft: PageDraft) => Promise<boolean>;
   /** 网申浏览器 only: batch writes drafted answers and returns filled draft indices. */
   onFillFields?: (drafts: PageDraft[]) => Promise<number[]>;
+  /** 网申浏览器 only: runs the full one-click fill on the open page and reports what is still empty. */
+  onFillPage?: () => Promise<{ message: string; missed: string[] } | null>;
   className?: string;
 }) {
   const router = useRouter();
@@ -493,6 +497,7 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
   function addMessage(role: "user" | "assistant", content: string, actions?: AssistantAction[], steps?: AgentStep[], notices?: string[], drafts?: PageDraft[], refs?: string, images?: ChatImageAttachment[], thought?: string) {
     const id = nextId.current++;
     update((prev) => [...prev, { id, role, content, ...(images?.length ? { images } : {}), ...(thought ? { thought } : {}), ...(refs ? { refs } : {}), actions, steps, notices, applied: [], drafts: drafts?.length ? drafts : undefined, filled: [] }]);
+    return id;
   }
 
   async function attachImageFiles(files: FileList | File[]) {
@@ -571,7 +576,7 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
     if (id === threadId) newChat();
   }
 
-  async function runTurn(content: string, history: AssistantChatMessage[], images?: ChatImageAttachment[], modeOverride?: AgentMode): Promise<TurnResult> {
+  async function runTurn(content: string, history: AssistantChatMessage[], images?: ChatImageAttachment[], modeOverride?: AgentMode, autoFollowUp = false): Promise<TurnResult> {
     const controller = new AbortController();
     abortRef.current = controller;
     liveTextRef.current = "";
@@ -603,7 +608,7 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
           liveTextRef.current += event.text;
           setLive((prev) => ({ ...prev, text: prev.text + event.text }));
         }
-      });
+      }, autoFollowUp);
     } catch {
       if (controller.signal.aborted) {
         return { ok: false, message: "已停止生成", aborted: true };
@@ -672,6 +677,34 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
     setTimeout(() => composerRef.current?.focus(), 0);
   }
 
+  // 「帮我填完」: 小欧 asked the browser to run the full fill; once it's done, the browser's report goes
+  // back to 小欧 (one follow-up, never another fill), and the answers it drafts go straight into the page.
+  async function fillPageThenFinish(history: AssistantChatMessage[]) {
+    if (!onFillPage) return;
+    setLive({ steps: [], note: "正在填写本页（不会提交）…", text: "", thought: "" });
+    const report = await onFillPage().catch(() => null);
+    setLive({ steps: [], note: "", text: "", thought: "" });
+    if (!report) {
+      addMessage("assistant", "这页没能自动填写（可能页面还在加载或已经换页），可以点工具栏的「填写」再试一次。");
+      return;
+    }
+    const missed = report.missed.slice(0, 40);
+    const notice = `（网申浏览器回报）${report.message.slice(0, 600)}${missed.length ? `\n还空着的栏目：\n${missed.map((label) => `- ${label}`).join("\n")}` : "\n没有空着的栏目了。"}`;
+    addMessage("user", notice);
+    if (!missed.length) {
+      addMessage("assistant", "这页能填的都填好了。提交前请自己从头核对一遍，尤其是标着「AI 生成，请核对」的栏目——我不会替你点提交。");
+      return;
+    }
+    const ask = `${notice}\n\n请把上面空着的栏目里，能根据我的简历、网申资料和我说过的事可靠回答的，用 draft_page_answers 写出来（question 照抄栏目名，选项题严格照抄选项）；资料里确实没有的别编，最后用一句话列出要我自己填的。不要提交。`;
+    const res = await runTurn(ask, history, undefined, undefined, true);
+    if (!res.ok) {
+      if (!res.aborted) addMessage("assistant", res.message);
+      return;
+    }
+    const id = addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined);
+    if (res.drafts.length) await fillAllDrafts(id, res.drafts, []);
+  }
+
   async function handleSend(text?: string, modeOverride?: AgentMode) {
     const raw = (text ?? input).trim();
     const attached = text === undefined ? pendingImages : [];
@@ -693,8 +726,10 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
     try {
       const res = await runTurn(content, history, attached.length ? attached : undefined, modeOverride);
       onReply?.();
-      if (res.ok) addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined, undefined, liveThoughtRef.current.trim() || undefined);
-      else if (res.aborted) {
+      if (res.ok) {
+        addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined, undefined, liveThoughtRef.current.trim() || undefined);
+        if (res.fillPage && onFillPage) await fillPageThenFinish([...history, { role: "user", content }, { role: "assistant", content: res.reply }]);
+      } else if (res.aborted) {
         const partial = liveTextRef.current.trim();
         addMessage("assistant", partial ? `${partial}\n\n（已停止生成）` : "（已停止生成）", undefined, liveStepsRef.current.length ? liveStepsRef.current : undefined);
       } else {

@@ -87,6 +87,8 @@ const bodySchema = z.object({
     pathname: z.string().max(300),
   }).optional(),
   activeTrack: z.string().max(20).optional(),
+  /** The browser's own report after 小欧 ran the fill: answer it with drafts, don't start another fill. */
+  autoFollowUp: z.boolean().optional(),
   mode: z.enum(["general", "career_ops", "mock_interview", "resume_tailor", "offer_coach"]).optional().default("general"),
   thinking: z.enum(["auto", "fast", "balanced", "deep"]).optional().default("auto"),
 });
@@ -113,6 +115,13 @@ const DRAFT_TOOL = {
     },
     required: ["answers"],
   },
+};
+
+/** 小欧 runs the one-click fill on the open page itself; the browser reports back what was left. */
+const FILL_PAGE_TOOL = {
+  name: "fill_current_page",
+  description: "用户说「帮我填 / 填完 / 一键填 / 帮我投这个」时调用：让网申浏览器对当前页面跑一遍完整的自动填写（网申资料、记忆库、按段数补齐栏目、AI 补开放题），绝不点提交。填完浏览器会把结果和还空着的栏目自动发回给你，你再用 draft_page_answers 补能可靠回答的。",
+  parameters: { type: "object" as const, properties: {} },
 };
 
 const SYNC_PORTAL_TOOL = {
@@ -188,6 +197,7 @@ ${jdFallback}${portalHint}${pageStateInfo}${preflightInfo}${warningInfo}${upload
 ${page.text.slice(0, 4000) || "（读不到正文）"}
 
 他问「这个岗位 / 这家公司 / 这一页 / 这道题」或要求「帮我填剩余项 / 把剩下的填完」时指的就是这个页面。你可以看到整页表单字段（含必填、字数限制、选项和校验报错）、附件槽位、提交前体检和刚看过的 JD：
+- 他让你「帮我填 / 填完 / 一键填 / 帮我投」这一页而页面还有空栏时，先调用 fill_current_page 让浏览器跑完整自动填写（比你逐栏写快得多、也会补齐栏目），不要先自己逐栏写草稿；浏览器填完会把结果发回给你，那时再用 draft_page_answers 补剩下能可靠回答的。任何情况下都不点提交 / 投递，最后提醒他自己核对后提交。
 - 【严格事实与精准红线】帮他写开放题或补填/修复表单栏位时，只允许使用简历、网申资料和他说过的真实经历，绝不编造不存在的公司、时间、成绩、薪资、证件号、推荐码或家庭成员；遇到资料里确实没有且无法可靠推导的私有字段，不要放进卡片，直接在文字里提示他本人手填即可。
 - 调用 draft_page_answers 生成「填进这一栏」卡片（question 严格照抄字段名；选择题必须严格匹配给出的选项之一；内容可直接填入网页，不加多余标题或解释），回答里简述思路和需要注意的报错/漏项即可，提醒他可点卡片的「填进这一栏」或「一键全部填入本页」直接回填进网页。你不能代点提交。`;
 }
@@ -249,7 +259,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? "请求格式不对" }, { status: 400 });
   const config = await getAgentConfig(user.id);
   if (!config) return Response.json({ error: "先去账号设置配置一个 AI Key 才能用小欧" }, { status: 400 });
-  const { history, page, routeContext, images, mode, thinking, activeTrack: rawActiveTrack } = parsed.data;
+  const { history, page, routeContext, images, mode, thinking, activeTrack: rawActiveTrack, autoFollowUp } = parsed.data;
   const activeTrack = rawActiveTrack ? parseTrackFilter(rawActiveTrack) : await readActiveTrack();
   const message = parsed.data.message || (images?.length ? "请帮我看看这些图片，提取关键信息并告诉我下一步建议。" : "");
   if (!message) return Response.json({ error: "说点什么或发张图吧" }, { status: 400 });
@@ -283,6 +293,7 @@ export async function POST(request: Request) {
         const proposed: AssistantAction[] = [];
         const refs = new Map<string, string>();
         const drafts: { question: string; answer: string; section?: string }[] = [];
+        const pageCommands: { type: "fill_page" }[] = [];
         const notices: string[] = [];
         // Falling over to a backup model is worth knowing about, not hiding.
         const chat = createChat((text) => { notices.push(text); send({ type: "note", text }); });
@@ -313,7 +324,7 @@ export async function POST(request: Request) {
               ...historyMessages(config.provider, recentHistory),
               { role: "user", text: message, ...(images?.length ? { images } : {}) },
             ],
-            tools: page ? [...AGENT_TOOLS, DRAFT_TOOL, ...(page.portalCompanyId ? [SYNC_PORTAL_TOOL] : [])] : AGENT_TOOLS,
+            tools: page ? [...AGENT_TOOLS, DRAFT_TOOL, ...(autoFollowUp ? [] : [FILL_PAGE_TOOL]), ...(page.portalCompanyId ? [SYNC_PORTAL_TOOL] : [])] : AGENT_TOOLS,
           },
           execute: (call) => {
             if (!open || abortController?.signal.aborted) throw new UserFacingError("已停止生成");
@@ -344,6 +355,14 @@ export async function POST(request: Request) {
                 summary: drafts.map((item) => item.question.slice(0, 20)).join("、").slice(0, 200) || "没有可用的回答",
               });
             }
+            if (call.name === FILL_PAGE_TOOL.name && page && !autoFollowUp) {
+              if (!pageCommands.length) pageCommands.push({ type: "fill_page" });
+              return Promise.resolve({
+                content: "已让网申浏览器开始填写本页（不会提交）。结果要等你这条回复结束后才出来：现在别说已经填好，也别逐栏写草稿，用一两句话告诉他正在填、填完你会接着补剩下的。",
+                label: "填写本页",
+                summary: "网申浏览器开始自动填写",
+              });
+            }
             if (call.name === SYNC_PORTAL_TOOL.name && page?.portalCompanyId) {
               return syncOpenPortalPage({
                 companyId: page.portalCompanyId,
@@ -372,7 +391,7 @@ export async function POST(request: Request) {
           // Promising buttons without proposing them leaves the user with nothing to click.
           review: (reply) => !proposed.length && /按钮|点击.{0,6}(保存|加入|添加)|点一下/.test(reply) ? "你在回答里提到了按钮，但还没有调用 propose_actions，用户看不到任何按钮。需要的话现在调用 propose_actions 生成，然后再回答；不需要就改掉回答里关于按钮的说法。" : null,
         });
-        send({ type: "done", reply: result.reply, actions: proposed, drafts, steps: result.steps, notices, refs: [...refs.values()].join("\n").slice(0, 4000) });
+        send({ type: "done", reply: result.reply, actions: proposed, drafts, pageCommands, steps: result.steps, notices, refs: [...refs.values()].join("\n").slice(0, 4000) });
       } catch (error) {
         if (!(error instanceof UserFacingError)) console.error("[agent]", error);
         send({ type: "error", message: error instanceof UserFacingError ? error.message : "小欧这次没跑完，请稍后重试" });

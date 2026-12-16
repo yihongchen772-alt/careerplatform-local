@@ -433,6 +433,26 @@ export function EmbeddedBrowser({
     };
   }, [bridge, knownSites, positionId, status, pageIntel, autopilotStates]);
 
+  // 小欧's 「帮我填完」: the same one-click fill as the toolbar, awaited until this tab reports back.
+  const fillWaitersRef = useRef(new Map<number, (status: DesktopBridgeAutofillStatus) => void>());
+  const fillPageForAgent = useCallback(async (): Promise<{ message: string; missed: string[] } | null> => {
+    const tabId = activeIdRef.current;
+    if (!bridge || tabId === null || busyTabsRef.current.has(tabId) || !fillModules.length) return null;
+    const done = new Promise<DesktopBridgeAutofillStatus | null>((resolve) => {
+      fillWaitersRef.current.set(tabId, resolve);
+      setTimeout(() => { if (fillWaitersRef.current.get(tabId) === resolve) { fillWaitersRef.current.delete(tabId); resolve(null); } }, 4 * 60_000);
+    });
+    shortcutActionsRef.current?.triggerAutofill();
+    const result = await done;
+    if (!result || result.phase === "preview") return null;
+    const missed = (result.details || [])
+      // Left empty on purpose (协议勾选、身份证、家庭成员、内推码…) stays the user's.
+      .filter((d) => d.source === "manual" && !/亲自勾选|敏感|他人信息|选不到时才|内推码|保持不动|页面已有内容/.test(d.state))
+      .map((d) => d.label)
+      .filter(Boolean);
+    return { message: result.message || "", missed: [...new Set(missed)] };
+  }, [bridge, fillModules.length]);
+
   const persistApprovedDrafts = useCallback((items: { label: string; value: string; section?: string }[], contextKey?: string) => {
     const url = currentUrlRef.current;
     if (!url || !items.length) return;
@@ -837,6 +857,10 @@ export function EmbeddedBrowser({
       const tabId = incoming.tabId ?? activeIdRef.current;
       const previous = tabId === null ? null : tabStatusRef.current.get(tabId);
       const s = (incoming.phase === "scanning" || incoming.phase === "ai") && previous?.plan ? { ...incoming, plan: previous.plan } : incoming;
+      if (tabId !== null && (s.phase === "done" || s.phase === "error" || s.phase === "preview")) {
+        const waiter = fillWaitersRef.current.get(tabId);
+        if (waiter) { fillWaitersRef.current.delete(tabId); waiter(s); }
+      }
       if (tabId !== null) {
         tabStatusRef.current.set(tabId, s);
         if (s.phase === "done" || s.phase === "error" || s.phase === "preview") busyTabsRef.current.delete(tabId);
@@ -2819,6 +2843,7 @@ export function EmbeddedBrowser({
               } : undefined}
               onFillField={fillDraft}
               onFillFields={fillMultipleDrafts}
+              onFillPage={fillPageForAgent}
               quickQuestions={AGENT_PAGE_QUESTIONS}
               suggestions={AGENT_PAGE_SUGGESTIONS}
               intro={<p className="text-sm text-muted-foreground">我能看到你正在看的这个页面（含表单字段、漏填、报错和附件槽位）：可以帮你判断岗位值不值得投、写开放题并一键填入网页，或者即时同步本页投递进度。</p>}
