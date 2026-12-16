@@ -99,7 +99,7 @@ test("the chat panel hands the fill to the browser, sends the report back once, 
   assert.match(browser, /保持不动\|页面已有内容/);
   assert.match(browser, /openAgent\(ONE_CLICK_ASK\)/);
   assert.match(browser, /askSend=\{agentAsk === ONE_CLICK_ASK\}/);
-  assert.match(browser, /agreeTerms,\n/);
+  assert.match(browser, /agreeTerms,\r?\n/);
   assert.match(browser, /mode: "autorun"[\s\S]*autopilotWaitersRef/);
   assert.match(browser, /"帮我把这份网申填完"/);
 });
