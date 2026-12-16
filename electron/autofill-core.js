@@ -4391,7 +4391,7 @@ const BASIC_FIELD_RULES = [
   { keys: ["国籍"], not: /父|母|配偶|家庭|亲属|紧急/, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
   // 「出生国家」「永久居留权国家」「以上哪个是您最近取得的永久居留权国家」 (中兴): a mainland applicant's own country.
   { keys: ["出生国家", "出生国", "出生地国家", "country of birth", "birth country", "永久居留权国家", "永久居留国家", "永久居住权国家", "永久居留权所在国", "permanent residence country", "country of permanent residence"], not: /父|母|配偶|家庭|亲属|紧急|是否|有无|境外|海外|国外|其他/, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
-  { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "何处得到", "从哪里得到", "得到招聘信息", "获取渠道", "how did you hear about us", "how did you hear", "where did you hear", "referral source", "source of application"], get: (p) => p.jobSource, learn: "jobSource" },
+  { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "何处得到", "从哪里得到", "得到招聘信息", "获取渠道", "渠道获得招聘信息", "获得招聘信息", "首次获知", "获知的渠道", "获知招聘信息", "how did you hear about us", "how did you hear", "where did you hear", "referral source", "source of application"], get: (p) => p.jobSource, learn: "jobSource" },
   // LinkedIn: only fill when saved homepage is actually a LinkedIn URL (never put GitHub into LinkedIn).
   { keys: ["linkedin", "领英"], get: (p) => (/linkedin\.com/i.test(String(p.homepage || "")) ? p.homepage : null) },
   // Seen filled by hand on 腾讯、网易、歌尔、中国移动 after v1.20.
@@ -4407,7 +4407,7 @@ const BASIC_FIELD_RULES = [
   { keys: ["有无违法", "违法违纪", "违法记录", "违法犯罪", "犯罪记录", "受过何种处分", "处分记录", "纪律处分", "违纪", "违规违纪", "被公司解雇", "被解雇", "被开除", "治安处罚", "失信记录", "不良记录"], not: /亲属|家庭|父|母|配偶/, get: () => "无", yesNo: true },
   // 「是否直博或硕博连读」: only a 博士 can have been one.
   { keys: ["是否直博", "直博或硕博", "硕博连读", "本博连读", "是否直博生"], get: (p) => (educationRows(p).some((row) => /博士|phd|doctor/i.test(String(row.degree || ""))) || /博士|phd|doctor/i.test(String(p.degree || "")) ? null : "否"), yesNo: true },
-  { keys: ["服从工作地点", "服从地点", "接受地点调剂", "接受城市调剂", "服从调剂到", "服从分配", "服从单位", "服从外派", "接受外派", "接受出差", "愿意出差", "适应出差", "出差意愿", "可否出差", "能否出差", "服从安排", "服从岗位", "工作地点调配", "异地调派", "地点调配", "异地调剂", "工作地调剂"], get: (p) => p.acceptAdjust || "是", yesNo: true },
+  { keys: ["服从工作地点", "服从地点", "接受地点调剂", "接受城市调剂", "接受城市调配", "城市调配", "地点调配", "工作地调配", "工作地点调配", "服从调剂到", "服从分配", "服从单位", "服从外派", "接受外派", "接受出差", "愿意出差", "适应出差", "出差意愿", "可否出差", "能否出差", "服从安排", "服从岗位", "工作地点调配", "异地调派", "地点调配", "异地调剂", "工作地调剂"], get: (p) => p.acceptAdjust || "是", yesNo: true },
   { keys: ["填表人签名", "本人签名", "申请人签名", "应聘人签名"], get: (p) => p.name },
   { keys: ["毕(结)业", "毕结业", "毕业情况", "学历状态", "是否毕业"], not: /时间|日期|院校|学校|论文|编号/, get: (p) => studyingNow(p) ? "在读" : "毕业" },
   { keys: ["毕业证书编号", "学位证书编号", "学历证书编号", "毕结业证书号"], get: (p) => p.certificateNo || (studyingNow(p) ? "暂未取得" : null) },
@@ -9140,9 +9140,8 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
 
     let aiError = null;
     const schemaSuggestions = [];
-    if (candidates.length > 0 && !resumeVersionId) {
-      aiError = "没选简历，这些字段跳过了";
-    } else if (candidates.length > 0) {
+    // No résumé chosen (opened from 清单 / a job page): the AI still answers, from the default résumé.
+    if (candidates.length > 0) {
       // Open each custom dropdown (including multi-select) that's about to be asked and read its real choices, so the AI picks one.
       const dropdowns = candidates.filter((q) => /-s\d+$/.test(q.id) && (q.kind === "short" || (q.kind === "multi-choice" && (!q.options || !q.options.length))));
       if (dropdowns.length) {
@@ -9394,7 +9393,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
           pair.value = fix.value;
           pair.healed = true;
           ruleRepairs.push({ ...pair, retry: true });
-        } else if (resumeVersionId && !field.datePart) {
+        } else if (!field.datePart) {
           aiRepairQueue.push({ field, pair, issueMessage: issue.message });
         }
       }
@@ -9421,7 +9420,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       }
       const remainingIds = new Set(validation.map((v) => v.id));
       const needAiHeal = aiRepairQueue.filter((item) => remainingIds.has(item.field.id)).slice(0, 12);
-      if (needAiHeal.length && resumeVersionId && adapter.stillOnPage(initialUrl)) {
+      if (needAiHeal.length && adapter.stillOnPage(initialUrl)) {
         adapter.status({ phase: "ai", message: `有 ${needAiHeal.length} 项未通过网页校验，正结合报错提示让 AI 修正…` });
         try {
           const healQuestions = needAiHeal.map(({ field, pair, issueMessage }) => ({

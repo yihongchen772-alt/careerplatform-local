@@ -95,7 +95,8 @@ const bodySchema = z.object({
   }).optional(),
   regenerate: z.boolean().optional(),
   answerLength: z.number().int().min(50).max(2000).optional(),
-  resumeVersionId: z.string().min(1, "没选简历"),
+  // Optional: opened from 清单 / a job page without a chosen résumé, the default one answers.
+  resumeVersionId: z.string().optional(),
   profile: profileSchema.optional(),
   /** Stable page context supplied by the embedded browser. Empty means generic. */
   contextKey: z.string().trim().max(16384).optional(),
@@ -153,20 +154,26 @@ export async function POST(request: Request) {
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "请求格式不对" }, { status: 400 });
   }
-  const { questions, resumeVersionId, profile } = parsed.data;
+  const { questions, profile } = parsed.data;
   const position = parsed.data.positionId ? await db.position.findFirst({ where: { id: parsed.data.positionId, userId: user.id }, include: { company: { select: { name: true } } } }) : null;
   if (parsed.data.positionId && !position) return NextResponse.json({ error: "关联岗位不存在，请重新选择" }, { status: 400 });
   const contextKey = position ? `job:v1:${position.id}` : parsed.data.contextKey || null;
 
-  const resume = await db.resumeVersion.findFirst({
-    where: { id: resumeVersionId, userId: user.id },
-  });
+  const chosen = parsed.data.resumeVersionId
+    ? await db.resumeVersion.findFirst({ where: { id: parsed.data.resumeVersionId, userId: user.id } })
+    : null;
+  const resume = chosen || (parsed.data.resumeVersionId ? null : await db.resumeVersion.findFirst({
+    where: { userId: user.id, NOT: { fileUrl: "" } },
+    orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+  }));
   if (!resume?.fileUrl) {
+    if (!parsed.data.resumeVersionId) return NextResponse.json({ error: "还没有简历，去「简历版本」页上传一份" }, { status: 400 });
     return NextResponse.json(
       { error: "选的这份简历没有文件，去「简历版本」页上传一份" },
       { status: 400 }
     );
   }
+  const resumeVersionId = resume.id;
 
   const stableFacts = profile
     ? Object.fromEntries(

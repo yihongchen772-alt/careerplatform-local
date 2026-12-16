@@ -53,3 +53,43 @@ test("学习形式 全职 / 在职 and 学历 其它 take the saved 统招全日
   assert.ok(!core.customValueAlternatives("非全日制", "mode", { ...mode, options: undefined }).includes("全职"));
   assert.equal(core.matchFieldOption({ tag: "custom-select", label: "学历", options: ["博士", "硕士", "本科", "其它"] }, "其他"), "其它");
 });
+
+test("with no résumé chosen the AI still answers what the profile can't, from the default résumé", async () => {
+  const asked = [];
+  const writes = [];
+  const fields = [
+    { id: "c0-f0", label: "姓名", tag: "input", type: "text", placeholder: "", name: "", section: "基本信息", hasValue: false },
+    { id: "c0-f1", label: "相比于其他应聘者，你的三个优势是什么", tag: "textarea", type: "", placeholder: "", name: "", section: "开放题", hasValue: false },
+  ];
+  const adapter = {
+    url: () => "https://careers.example.com/apply", stillOnPage: () => true, frames: async () => ["top"],
+    run: async (_frame, fn, args) => {
+      if (fn === core.scanPageFields) return fields;
+      if (fn === core.fillFields) { writes.push(...args[0].map((p) => p.id)); return { filled: args[0].map((p) => p.id), failed: [] }; }
+      return null;
+    },
+    api: async (name, init) => {
+      if (name.startsWith("profile")) return { ok: true, json: async () => ({ name: "测试同学" }) };
+      if (name === "answer-questions") {
+        const body = JSON.parse(init.body);
+        asked.push(...body.questions.map((q) => q.id));
+        assert.equal(body.resumeVersionId, undefined);
+        return { ok: true, json: async () => ({ answers: body.questions.map((q) => ({ id: q.id, answer: "虚构的回答" })) }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    },
+    status() {}, uploadResume: async () => 0, getDrafts: () => [], setDrafts() {},
+  };
+  const result = await core.runAutofillCore(adapter, undefined, {});
+  assert.deepEqual(asked, ["c0-f1"]);
+  assert.ok(writes.includes("c0-f1"));
+  assert.doesNotMatch(result.message, /没选简历/);
+});
+
+test("城市调配 and 渠道获得招聘信息 wordings", () => {
+  const p = { acceptAdjust: "是", jobSource: "官网" };
+  const ask = (label, options) => core.matchFlatField({ id: label, tag: "select", type: "", label, placeholder: "", name: "", section: "", options }, p);
+  assert.equal(ask("是否接受城市调配", ["是", "否"]), "是");
+  assert.equal(ask("您是从何种渠道获得招聘信息", ["官网", "其他"]), "官网");
+  assert.equal(ask("招聘信息来源（请选择你首次获知的渠道）", ["官网", "牛客"]), "官网");
+});
