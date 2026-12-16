@@ -401,7 +401,8 @@ test("automatically added blocks retain earlier verified counts and field source
   const result = await core.runAutofillCore(adapter, undefined, { expandBlocks: true, modules: ['education'] });
   assert.equal(result.summary.filled, 3); assert.equal(result.summary.preserved, 0);
   assert.equal(result.details.length, 3); assert.ok(result.details.every((d) => d.source === 'profile'));
-  assert.match(result.message, /本次累计填入 3 个字段/);
+  // 先把栏目加够再一次填完（v3.3.2）：不再是填一轮、加一组、再填一轮。
+  assert.match(result.message, /已自动添加 2 组教育经历[\s\S]*填入 3 个/);
 });
 
 test("cancelled AI request keeps profile values and never uploads or writes AI", async () => {

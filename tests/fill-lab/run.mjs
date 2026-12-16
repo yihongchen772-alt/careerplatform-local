@@ -1050,6 +1050,28 @@ Object.assign(suites, {
     p.school = "南洋理工大学"; p.major = "人工智能"; p.educationStart = "2026-01"; p.educationEnd = "2027-06"; p.graduationYear = 2027;
     p.awards = [];
   } }],
+  // v3.3.2：先把栏目加够再填——每类只有一组、下面一行「添加X」（北森式），一次填完，不是填一遍加一组再填。
+  "v332-add-first": [[
+    { label: "教育1 学校", read: val("#edu0-0"), expect: "复旦大学" },
+    { label: "教育2 学校(补出来的)", read: val("#edu1-0"), expect: "南京大学" },
+    { label: "实习1 单位", read: val("#exp0-0"), expect: "字节跳动" },
+    { label: "实习2 单位(补出来的)", read: val("#exp1-0"), expect: "某某咨询" },
+    { label: "实习3 单位(补出来的)", read: val("#exp2-0"), expect: "某某银行" },
+    { label: "实习3 职责", read: val("#exp2-4"), expect: /对公业务/ },
+    { label: "项目2 名称(补出来的)", read: val("#proj1-0"), expect: "校园能耗看板" },
+    { label: "没多加空组", read: `document.querySelectorAll(".group").length`, expect: "7" },
+    { label: "先加后填(一轮填完)", result: (r) => r.message || "", expect: /^(?!本次累计)[\s\S]*已自动添加 1 组教育经历、2 组实习\/工作经历、1 组项目经历/ },
+  ], { options: { expandBlocks: true }, profile: (p) => {
+    p.experiences = [
+      { company: "字节跳动", role: "数据分析实习生", start: "2025-06", end: "2025-09", description: "负责抖音电商用户增长分析" },
+      { company: "某某咨询", role: "研究助理", start: "2024-07", end: "2024-09", description: "行业研究与访谈整理" },
+      { company: "某某银行", role: "管培实习生", start: "2023-07", end: "2023-08", description: "参与对公业务数据整理" },
+    ];
+    p.projects = [
+      { name: "校园二手交易推荐系统", role: "负责人", start: "2025-03", end: "2025-06", description: "基于协同过滤的推荐系统" },
+      { name: "校园能耗看板", role: "成员", start: "2024-03", end: "2024-06", description: "宿舍楼能耗可视化" },
+    ];
+  } }],
   // v3.3.1：一批真实网申里没填好的写法，用虚构资料拼在一张表上。
   "v331-mixed": [[
     { label: "区号下拉(手机号码)", read: tip("#pc0"), expect: "+86" },

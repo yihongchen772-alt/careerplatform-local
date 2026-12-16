@@ -4176,6 +4176,7 @@ function deriveFirstLevelDiscipline(field, major) {
 const SEMANTIC_SYNONYM_GROUPS = [
   ["中共党员", "中国共产党党员", "正式党员", "党员", "CPC Member"],
   ["中共预备党员", "中国共产党预备党员", "预备党员", "Probationary CPC Member"],
+  ["其他", "其它", "Other", "Others"],
   ["共青团员", "中国共青团团员", "中国共产主义青年团团员", "团员", "Youth League Member"],
   ["群众", "普通群众", "普通居民", "无党派人士", "无党派", "Citizen"],
   ["中国", "中国大陆", "中国内地", "中华人民共和国", "China", "Mainland China", "PRC", "China (Mainland)"],
@@ -4282,7 +4283,9 @@ const BASIC_FIELD_RULES = [
   { keys: ["户口性质", "户口类型", "户籍类型"], get: (p) => p.householdType, learn: "householdType" },
   { keys: ["生源地", "生源所在地"], get: (p) => p.sourcePlace, learn: "sourcePlace" },
   { keys: ["档案所在地", "档案存放"], get: (p) => p.archivePlace, learn: "archivePlace" },
-  { keys: ["婚姻状况", "婚姻情况", "婚否"], get: (p) => p.marital, learn: "marital" },
+  { keys: ["婚姻状况", "婚姻情况", "婚否", "婚育状况", "婚育情况"], get: (p) => p.marital, learn: "marital" },
+  // 「是否参加国内高考」: 是 once a 高考 score is remembered; never 否 on a guess.
+  { keys: ["是否参加国内高考", "是否参加高考", "是否参加过高考", "是否参加全国高考"], get: (p) => ((p.fieldMemories || []).some((m) => /高考(?:成绩|分数|总分)/.test(m.questionLabel || "") && /\d/.test(String(m.answer || ""))) ? "是" : null), yesNo: true },
   { keys: ["健康状况", "身体状况"], get: (p) => p.health, learn: "health" },
   { keys: ["身高"], get: (p) => p.height, learn: "height" },
   { keys: ["体重"], get: (p) => p.weight, learn: "weight" },
@@ -4303,7 +4306,7 @@ const BASIC_FIELD_RULES = [
   // 「推荐方式：无 / 内推 / 大使推荐」: nobody referred the applicant unless they type a code themselves.
   { keys: ["推荐方式", "内推方式", "推荐渠道", "推荐类型"], when: (field) => (field.options || []).some((option) => NO_REFERRAL.test(String(option).trim())), get: () => "无", noReferral: true },
   { keys: ["qq", "qq号", "qq号码"], get: (p) => p.qq, learn: "qq" },
-  { keys: ["期望薪资", "期望月薪", "期望年薪", "期望薪酬", "期望待遇", "薪资要求", "薪资期望", "期望税前年薪", "税前期望年薪", "期望税前月薪", "期望税前薪资", "期望收入", "期望年收入", "期望月收入", "期望工资", "薪酬期望", "期望薪水", "期望年包", "期望总包", "期望薪酬待遇", "要求待遇", "待遇要求", "薪酬要求", "期望待遇（年）", "expected salary", "desired salary", "target salary", "salary expectation", "compensation expectation"], get: (p) => p.expectedSalary, learn: "expectedSalary" },
+  { keys: ["期望薪资", "期望月薪", "期望年薪", "期望薪酬", "期望待遇", "薪资要求", "薪资期望", "期望税前年薪", "税前期望年薪", "期望税前月薪", "期望税前薪资", "期望收入", "期望年收入", "期望月收入", "期望工资", "薪酬期望", "期望薪水", "期望年包", "期望总包", "期望薪酬待遇", "要求待遇", "待遇要求", "薪酬要求", "期望待遇（年）", "expected salary", "desired salary", "target salary", "salary expectation", "compensation expectation"], get: (p, field) => (/年薪|年包|总包|年收入|annual/i.test(field?.label || "") && !/万|w|年|k/i.test(String(p.expectedSalary || "")) && !/万/.test(field?.label || "") && Math.max(0, ...(String(p.expectedSalary || "").match(/\d+/g) || []).map(Number)) >= 1000 ? null : p.expectedSalary), learn: "expectedSalary" },
   { keys: ["到岗时间", "到岗日期", "可入职", "最早入职", "available from", "available start date", "earliest start date", "availability date", "earliest start"], get: (p) => p.availableFrom, date: true, learn: "availableFrom" },
   // 「可实习时间」 with a date placeholder (e.g. Moka 日期（年月日）) asks for a start date, not a duration.
   { keys: ["可实习时间", "最早实习时间", "可到岗时间"], when: (field) => !!(field.sdCalendar || field.antCalendar || field.type === "date" || /日期|年月日|yyyy/i.test(field.placeholder || "")), get: (p) => p.availableFrom, date: true, learn: "availableFrom" },
@@ -4809,7 +4812,11 @@ const FIELD_MEMORY_RULES = [
   [/^(?:户口所在地|户籍所在地|户籍地|户口|户籍|household\s*place)$/i, "户口所在地"],
   [/^(?:生源地|生源所在地)$/i, "生源地"],
   [/^(?:档案所在地|档案存放地?)$/i, "档案所在地"],
-  [/^(?:婚姻状况|婚姻情况|婚否|marital\s*status)$/i, "婚姻状况"],
+  [/^(?:婚姻状况|婚姻情况|婚否|婚育状况|婚育情况|marital\s*status)$/i, "婚姻状况"],
+  // 「高考成绩（不能为0）」 on one site, 「参加国内高考分数」 on the next: one answer.
+  [/^(?:参加)?(?:国内|全国)?(?:普通)?高考(?:成绩|分数|总分)$/, "高考成绩"],
+  // 年薪 is its own answer: a monthly 「15000～20000」 never goes in a 年薪 box.
+  [/^(?:期望(?:税前)?年薪|税前期望年薪|期望年包|期望总包|期望(?:税前)?年收入)$/i, "期望年薪"],
   [/^(?:健康状况|身体状况|health\s*status)$/i, "健康状况"],
   [/^(?:身高|身高[（(]cm[）)])$/i, "身高"],
   [/^(?:体重|体重[（(]kg[）)])$/i, "体重"],
@@ -5243,7 +5250,7 @@ function skillFieldKind(field, haystack, bare = "", inSection = false) {
     if (/程度|水平|等级|熟练|level|proficiency/i.test(haystack)) return `level:${toolCat}`;
     if (/名称|名$|工具|软件|name/i.test(bare || haystack)) return `name:${toolCat}`;
   }
-  if (/^(?:专业技能|技能特长|个人技能|掌握技能|技能|专业特长|skills?)$/i.test(bare)) return inSection && field.tag !== "textarea" && field.tag !== "richtext" ? "name" : "summary";
+  if (/^(?:专业技能|技能特长|个人技能|掌握技能|技能|专业特长|(?:其它|其他|个人)?特长|skills?)$/i.test(bare)) return inSection && field.tag !== "textarea" && field.tag !== "richtext" ? "name" : "summary";
   const named = /技能|skill/i.test(haystack);
   if (!inSection && !named) return null;
   if (/类别|类型|分类|category|type/i.test(haystack)) return "category";
@@ -5489,7 +5496,22 @@ function educationRows(profile) {
     const degrees = rows.filter((row) => degreeLevel(row.degree)).sort((a, b) => degreeLevel(b.degree) - degreeLevel(a.degree));
     const others = rows.filter((row) => !degreeLevel(row.degree));
     for (const row of others) Object.defineProperty(row, "__nonDegree", { value: true });
-    rows.splice(0, rows.length, ...degrees, ...others);
+    // 交换 goes right after the degree it was part of (硕士 → 交换 → 本科), the way people list it
+    // when the form has room for every row. A page with fewer 教育经历 slots than rows
+    // (`__eduRoom`, set from the scan) gets the degrees first, so 本科 is never squeezed out.
+    const month = (text) => { const d = dateParts(text); return d ? d.y * 12 + (d.m || 1) : null; };
+    const room = profile.__eduRoom || 0;
+    const ordered = [...degrees];
+    const tail = [];
+    for (const row of others) {
+      const at = month(row.start);
+      const host = at == null || (room && room < rows.length) ? -1 : ordered.findIndex((item) => !item.__nonDegree && month(item.start) != null && month(item.start) <= at && (month(item.end) == null || at <= month(item.end)));
+      if (host < 0) { tail.push(row); continue; }
+      let place = host + 1;
+      while (ordered[place]?.__nonDegree) place++;
+      ordered.splice(place, 0, row);
+    }
+    rows.splice(0, rows.length, ...ordered, ...tail);
   }
   rows[0].school = rows[0].school || splitSchoolName(profile.school).school || profile.school || "";
   rows[0].end = rows[0].end || (profile.graduationYear ? String(profile.graduationYear) : "");
@@ -6169,6 +6191,9 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
     if (!blocks.has(info.blockKey)) blocks.set(info.blockKey, { id: info.blockKey, group: info.group, row: info.row, fields: [] });
     blocks.get(info.blockKey).fields.push(field);
   }
+  // How many 教育经历 slots the page has: an exchange row only gets one when every row fits.
+  const eduRoom = [...blocks.values()].filter((block) => block.group === "education").length;
+  if (profile && typeof profile === "object") Object.defineProperty(profile, "__eduRoom", { value: eduRoom, writable: true, configurable: true });
   // 只有当同一页面/模块里同时区分了「论文」和「专利」两套子字段（如三一重工）时才按 pick 过滤；
   // 通用「论文/专著」列表里每一行同时承载论文和专利，不按字段文案里的「论文简介/所属期刊」过滤掉专利行。
   const paperPicks = new Set([...repeats.values()].filter((info) => info.group === "paper" && info.pick).map((info) => info.pick));
@@ -6411,7 +6436,9 @@ function missingRepeatCounts(profile, rowIndexes, all = false, forExpand = false
   };
   const cap = (group, n) => (forExpand && AUTO_EXPAND_LIMITS[group] ? Math.min(n, AUTO_EXPAND_LIMITS[group]) : n);
   const checks = [
-    ["education", "school", cap("education", educationRows(profile).filter((row) => !row.__nonDegree).length), "教育经历"],
+    // A 交换 row is asked for too (she lists it on forms that take every row); a page that can't
+    // add the slot puts the degrees first instead (see educationRows).
+    ["education", "school", cap("education", educationRows(profile).length), "教育经历"],
     ["experience", "company", cap("experience", (profile.experiences || []).length), "实习/工作经历"],
     ["project", "name", cap("project", (profile.projects || []).length), "项目经历"],
     ["award", "name", cap("award", (profile.awards || []).length), "获奖情况"],
@@ -6718,7 +6745,7 @@ function customValueAlternatives(value, kind = "", field = null) {
   if (kind === "mode") {
     const extras = /海外|留学|境外|国外/i.test(v)
       ? ["海外留学", "海外留学生", "境外学历", "国外学历", "留学归国", "海外", "留学", "全日制", "统招全日制", "普通全日制", "全国普通高等院校全日制", "统招", "非定向"]
-      : ["全日制", "统招全日制", "普通全日制", "全国普通高等院校全日制", "普通高等教育", "统招", "非定向", "统招非定向", "非定向培养", "全国统招"];
+      : ["全日制", "统招全日制", "普通全日制", "全国普通高等院校全日制", "普通高等教育", "统招", "非定向", "统招非定向", "非定向培养", "全国统招", ...(/非/.test(v) ? [] : ["全职", "脱产"])];
     for (const item of extras) if (item !== v && !out.includes(item)) out.push(item);
   }
   if (kind === "years") {
@@ -8771,6 +8798,50 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     let candidates = []; // fields going to AI: {id, label, kind, options?}
     const { repeats, blocks, rowIndexes } = classifyRepeatBlocks(fields, profile, pageText, Object.keys(options.saveGuard || {}));
     const conflicts = [...blocks.values()].map((block) => block.conflict).filter(Boolean);
+    // 先把栏目加够再填：资料里 3 段实习、页面只有 1 组，先点「添加」补出来，再一次填完——
+    // 不是填一遍、加一组、再整页填一遍。每轮每类只点一次，重新数过真多出来了才接着点；
+    // 没多出来的那类不再点（按钮可能是收起/展开），弹窗式的交给后面的逐段流程。
+    const preExpand = options.preExpand || { step: 0, last: {}, stalled: [] };
+    if (options.expandBlocks && !options.preExpandDone && !options.round && !options.modal && !inRegion && !onlyKeys && options.mode !== "preview" && preExpand.step < 8 && adapter.stillOnPage(initialUrl)) {
+      const cardsOnPage = savedRecordsOnPage(profile, pageText);
+      const shownNow = Object.fromEntries(missingRepeatCounts(profile, rowIndexes, true).map(({ group, shown }) => [group, shown]));
+      const stalledGroups = new Set(preExpand.stalled);
+      for (const [group, before] of Object.entries(preExpand.last)) if ((shownNow[group] || 0) <= before) stalledGroups.add(group);
+      const need = [...missingRepeatCounts(profile, rowIndexes, false, true), ...emptyModules(profile, rowIndexes, fields).filter(({ group, saved }) => (cardsOnPage.get(group)?.size || 0) < saved)]
+        .filter(({ group }) => modules.has(moduleOfGroup(group)) && !stalledGroups.has(group));
+      const clicked = [];
+      const last = {};
+      let modalGroup = null;
+      // Looked for and not found: the round after filling doesn't look again.
+      const tried = new Set(need.map(({ group }) => group));
+      for (const { group, label } of need) {
+        for (const frame of await adapter.frames()) {
+          assertActive();
+          const result = await adapter.run(frame, clickAddBlock, [group]).catch(() => null);
+          if (result && result.clicked) {
+            clicked.push(label);
+            last[group] = shownNow[group] || 0;
+            tried.delete(group);
+            if (result.modal) modalGroup = { group, label, shown: shownNow[group] || 0, progress: (shownNow[group] || 0) + (cardsOnPage.get(group)?.size || 0) };
+            break;
+          }
+        }
+        if (modalGroup) break;
+      }
+      const added = [...(options.added || []), ...clicked];
+      const pressed = { ...(options.pressed || {}) };
+      for (const group of [...stalledGroups, ...(modalGroup ? [] : tried)]) pressed[group] = shownNow[group] || 0;
+      if (modalGroup) {
+        adapter.status({ phase: "scanning", message: `已点「添加」补出 ${modalGroup.label}（弹窗），继续填写…` });
+        return runAutofillCore(adapter, resumeVersionId, { ...options, preExpandDone: true, round: 1, modal: true, modalGroup, pressed, added });
+      }
+      if (clicked.length) {
+        adapter.status({ phase: "scanning", message: `先把栏目加够：已点「添加」补出 ${clicked.join("、")}…` });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return runAutofillCore(adapter, resumeVersionId, { ...options, preExpand: { step: preExpand.step + 1, last, stalled: [...stalledGroups] }, pressed, added });
+      }
+      options = { ...options, preExpandDone: true, pressed };
+    }
     const pageContext = options.positionId ? `job:v1:${options.positionId}` : portalContext(initialUrl);
     let neverGuessCount = 0;
     let alreadyFilled = 0;
@@ -8902,7 +8973,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       const rowUniqueMemoryKeys = new Set(["学校", "专业", "学历", "公司", "职位", "开始时间", "结束时间"]);
       // 期望城市 / 期望岗位 / 期望薪资 are wishes, not facts of a past row: an internship's 工作地点 or 薪资
       // never takes them.
-      const applicantKeys = new Set(["期望城市", "现居城市", "期望岗位", "期望薪资", "目前薪资", "所在国家", "最早到岗时间", "实习时长", "每周实习天数"]);
+      const applicantKeys = new Set(["期望城市", "现居城市", "期望岗位", "期望薪资", "期望年薪", "目前薪资", "所在国家", "最早到岗时间", "实习时长", "每周实习天数"]);
       const memKey = fieldMemoryKey(field);
       // 学硕/专硕 belongs to the 硕士 block, 所在校区 to the school one studies at now.
       const rowRecord = repeat?.group === "education" ? educationRows(profile)[repeat.row] : null;
