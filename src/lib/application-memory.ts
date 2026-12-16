@@ -43,10 +43,35 @@ export function normalizeMemoryText(value: string): string {
   return value.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+// 「XX大学（985）化工学院」 saved in one box is the school 「XX大学」 and its college: the tag, or a
+// space / 「·」 / 「-」 after the school, marks where the school ends (the autofill engine's
+// splitSchoolName does the same). 「浙江大学城市学院」 with neither is one school.
+const SCHOOL_TAG = /\s*[（(【[][^（()）【】[\]]{0,16}?(?:985|211|双一流|一流(?:大学|学科)?|qs\s*\d*|us\s*news|世界排名|排名|重点|一本|二本|c9)[^（()）【】[\]]{0,16}?[）)】\]]\s*/i;
+const SCHOOL_THEN_PART = /^(.{2,}?(?:大学|学院|学校|分校))(?:\s+|\s*[·•\-—–/／|｜,，]\s*)(.+)$/;
+const DEPARTMENT_NAME = /^.{1,24}?(?:学院|学部|系|研究生院|研究院|研究所|书院|school|department|faculty)$/i;
+
+export function splitSchoolName(raw: string): { school: string; department: string } {
+  let text = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!text) return { school: "", department: "" };
+  let rest = "";
+  if (SCHOOL_TAG.test(text)) {
+    const pieces = text.split(new RegExp(SCHOOL_TAG.source, "gi")).map((piece) => piece.trim());
+    const first = pieces.findIndex(Boolean);
+    text = first >= 0 ? pieces[first] : "";
+    rest = pieces.slice(first + 1).filter(Boolean).join(" ");
+  } else {
+    const parts = SCHOOL_THEN_PART.exec(text);
+    if (parts && DEPARTMENT_NAME.test(parts[2].trim())) { text = parts[1].trim(); rest = parts[2].trim(); }
+  }
+  text = text.replace(/\s*(?:985|211|双一流)(?:\s*[/／、,，&]?\s*(?:985|211|双一流))*\s*(?:院校|高校|工程)?$/i, "").trim() || text;
+  return { school: text, department: rest && DEPARTMENT_NAME.test(rest) ? rest : "" };
+}
+
 export function memoryValueKey(key: string, value: string): string {
   const text = normalizeMemoryText(value);
-  // 「新加坡国立大学（NUS）」 and 「新加坡国立大学」 are one school.
-  if (key === "school" || key === "company") return text.replace(/\s*[（(][^）)]*[）)]\s*/g, "").trim() || text;
+  // 「新加坡国立大学（NUS）」 and 「新加坡国立大学」 are one school; so are 「XX大学（985）化工学院」 and 「XX大学」.
+  if (key === "school") { const bare = normalizeMemoryText(splitSchoolName(value).school); return bare.replace(/\s*[（(][^）)]*[）)]\s*/g, "").trim() || bare || text; }
+  if (key === "company") return text.replace(/\s*[（(][^）)]*[）)]\s*/g, "").trim() || text;
   if (!["start", "end", "date", "publishDate"].includes(key)) return text;
   if (/^(?:至今|现在|目前|present|current|now)$/.test(text)) return "present";
   const match = /^(\d{4})(?:[年./-](\d{1,2})(?:月)?(?:[月./-](\d{1,2})(?:日)?)?)?$/.exec(text);

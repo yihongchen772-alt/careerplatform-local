@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>v3.3.1 混合场景：区号下拉、记忆换说法、带（985）的校名、交换经历、「请输入内容」、编程语言、空专利</title>
+<style>
+body{font:14px sans-serif;max-width:900px;margin:20px auto}
+.fields-col{margin:8px 0}.form-item{display:flex;gap:10px;align-items:center}
+.form-item__title{width:150px;text-align:right;color:#555;font-size:12px}
+.form-item__control{flex:1}
+.sec{font-weight:600;margin-top:18px}.sub{color:#999;font-size:12px}
+.phoenix-select{position:relative;border:1px solid #ccc;border-radius:4px;min-height:32px;padding:4px 8px;cursor:pointer}
+.phoenix-select__placeHolder{display:none;color:#aaa}.phoenix-select__placeHolder--show{display:block}
+.phoenix-select__content{list-style:none;margin:0;padding:0}.phoenix-select__input{border:0;outline:0;width:100%}
+.phoenix-popover{position:absolute;z-index:9;background:#fff;border:1px solid #ddd;box-shadow:0 2px 8px #0002;min-width:180px}
+.phoenix-selectList__listItem{padding:6px 10px;cursor:pointer}.phoenix-selectList__listItem:hover{background:#eef}
+.phoenix-calendar-input{width:160px}.phoenix-input__input{border:1px solid #ccc;border-radius:4px;padding:6px;width:100%;box-sizing:border-box}
+.el-select{position:relative;width:260px}.el-input__inner{width:100%;box-sizing:border-box;padding:6px}
+.el-select-dropdown{display:none;position:absolute;z-index:9;background:#fff;border:1px solid #ddd;min-width:240px}.el-select-dropdown.is-open{display:block}
+.el-select-dropdown__item{padding:6px 10px;cursor:pointer}.el-select-dropdown__empty{margin:0;padding:8px;color:#999}
+</style></head>
+<body>
+<!-- Made-up form mixing what 顺丰 / Moka / 北森 zhiye pages got wrong in one batch (all data invented). -->
+<div class="sec">个人信息</div><div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">手机号码</label></div>
+  <div class="form-item__control" style="display:flex;gap:8px"><div id="pc0-slot" style="width:110px"></div><div class="phoenix-input"><input id="phone" class="phoenix-input__input" type="text" placeholder="请输入手机号"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">国家/地区</label></div>
+  <div class="form-item__control"><div id="country-slot"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">出生国家</label></div>
+  <div class="form-item__control"><select id="birth-country"><option value="">请选择</option><option>中国</option><option>其他</option></select></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">最高学历院校所在城市</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="school-city" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">英语等级成绩</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="cet-score" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">学习形式</label></div>
+  <div class="form-item__control"><div id="mode-slot"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">毕业院校</label></div>
+  <div class="form-item__control"><div class="el-select form-input1 el-select--mini" id="el-school"><div class="el-input el-input--mini el-input--suffix"><input type="text" readonly="readonly" autocomplete="off" placeholder="请输入学校名称搜索" class="el-input__inner"><span class="el-input__suffix"><span class="el-input__suffix-inner"><i class="el-select__caret el-input__icon el-icon-arrow-up"></i></span></span></div><div class="el-select-dropdown el-popper"><div class="el-scrollbar is-empty"><div class="el-select-dropdown__wrap el-scrollbar__wrap"><ul class="el-scrollbar__view el-select-dropdown__list"></ul></div></div><p class="el-select-dropdown__empty">无数据</p></div></div></div>
+</div></div>
+<div class="sec">教育经历</div><div class="sub">请从最高学历开始填写</div><div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">学校名称</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="e0-school" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">学院名称</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="e0-dept" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">学历</label></div>
+  <div class="form-item__control"><select id="e0-degree"><option value="">请选择</option><option>本科</option><option>硕士</option><option>博士</option></select></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">开始时间</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="e0-start" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">结束时间</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="e0-end" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">学校名称</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="e1-school" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">学院名称</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="e1-dept" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">学历</label></div>
+  <div class="form-item__control"><select id="e1-degree"><option value="">请选择</option><option>本科</option><option>硕士</option><option>博士</option></select></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">开始时间</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="e1-start" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">结束时间</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="e1-end" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="sec">实习经历</div><div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">工作单位</label></div>
+  <div class="form-item__control"><div class="phoenix-textarea"><textarea id="x-company" class="phoenix-textarea__realTextarea" placeholder="请输入内容" maxlength="50"></textarea></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">职务</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="x-role" class="phoenix-input__input" type="text" placeholder="请输入内容" maxlength="40"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">开始时间</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="x-start" class="phoenix-input__input" type="text" placeholder="请输入内容"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">结束时间</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="x-end" class="phoenix-input__input" type="text" placeholder="请输入内容"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">实习描述</label></div>
+  <div class="form-item__control"><div class="phoenix-textarea"><textarea id="x-desc" class="phoenix-textarea__realTextarea" placeholder="请输入内容" maxlength="1000"></textarea></div></div>
+</div></div>
+<div class="sec">编程语言能力</div><div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">编程语言名称</label></div>
+  <div class="form-item__control"><select id="prog-name"><option value="">请选择</option><option>Java</option><option>Python</option><option>C++</option></select></div>
+</div></div>
+<div class="sec">外语能力</div><div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">语言种类</label></div>
+  <div class="form-item__control"><select id="lang-kind"><option value="">请选择</option><option>英语</option><option>日语</option></select></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">认证类型</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="lang-exam" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">成绩</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="lang-score" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+<div class="sec">校园工作经历描述及成果</div><div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">校园工作经历描述及成果</label></div>
+  <div class="form-item__control"><div class="phoenix-textarea"><textarea id="campus-desc" class="phoenix-textarea__realTextarea" placeholder="请输入"></textarea></div></div>
+</div></div>
+<div class="sec">专利</div><div class="fields-col"><div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">专利名称</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="patent-name" class="phoenix-input__input" type="text" placeholder="请输入"></div></div>
+</div></div>
+
+<script>
+// The select markup as the real page prints it (empty: 「请选择」; chosen: the tip element).
+function selectHtml(id, shown) {
+  return '<div class="phoenix-unmodeled-layer block"><div class="phoenix-unmodeled-layer__inner"><div class="phoenix-unmodeled-layer__protect"><div class="phoenix-unmodeled-layer__content phoenix-unmodeled-layer__content--block">'
+    + '<div id="' + id + '" class="phoenix-select phoenix-select--editable phoenix-select--large"><span class="phoenix-select__calcEle"></span>'
+    + '<div class="phoenix-select__placeHolder phoenix-select__placeHolder--large' + (shown ? '' : ' phoenix-select__placeHolder--show') + '">请选择</div>'
+    + '<ul class="phoenix-select__content"><li class="phoenix-select__inputWrapper phoenix-select__inputWrapper--emptyMultiValue"><input placeholder="" class="phoenix-select__input phoenix-select__input--large"></li></ul>'
+    + '<span class="phoenix-select__tipWrapper phoenix-select__tipWrapper--large' + (shown ? ' phoenix-select__tipWrapper--visible' : '') + '"><span class="phoenix-select__tipEle">' + (shown || '') + '</span></span>'
+    + '<div class="phoenix-select__switchArrow"></div><div class="phoenix-select__clearIcon"></div></div></div></div></div></div>';
+}
+const SLOTS = {
+  "pc0-slot": ["pc0", "", { list: ["+86", "+852", "+1"] }],
+  "country-slot": ["country", "", { list: ["中国", "中国香港", "美国"] }],
+  // Listed 非全日制 first, as 欣旺达-style forms do.
+  "mode-slot": ["mode", "", { list: ["全国普通高等院校非全日制", "全国普通高等院校全日制"] }],
+};
+for (const [slot, [id, shown]] of Object.entries(SLOTS)) document.getElementById(slot).innerHTML = selectHtml(id, shown);
+let popup = null;
+function closePopup() { if (popup) { popup.remove(); popup = null; } }
+function choose(select, text) {
+  select.querySelector(".phoenix-select__placeHolder").classList.remove("phoenix-select__placeHolder--show");
+  select.querySelector(".phoenix-select__tipWrapper").classList.add("phoenix-select__tipWrapper--visible");
+  select.querySelector(".phoenix-select__tipEle").textContent = text;
+  closePopup();
+}
+function place(select, node) {
+  const r = select.getBoundingClientRect();
+  node.style.left = r.left + scrollX + "px"; node.style.top = r.bottom + scrollY + "px";
+  document.body.appendChild(node); popup = node;
+}
+document.addEventListener("click", (event) => {
+  const clear = event.target.closest(".phoenix-select__clearIcon");
+  if (!clear) return;
+  const select = clear.closest(".phoenix-select");
+  select.querySelector(".phoenix-select__tipEle").textContent = "";
+  select.querySelector(".phoenix-select__tipWrapper").classList.remove("phoenix-select__tipWrapper--visible");
+  select.querySelector(".phoenix-select__placeHolder").classList.add("phoenix-select__placeHolder--show");
+  event.stopImmediatePropagation();
+}, true);
+document.addEventListener("click", (event) => {
+  const select = event.target.closest(".phoenix-select");
+  if (!select) return;
+  const cfg = SLOTS[Object.keys(SLOTS).find((slot) => document.getElementById(slot).contains(select))][2];
+  if (!cfg || popup) return;
+  const box = document.createElement("div");
+  box.className = "phoenix-popover";
+  if (cfg.date) {
+    const need = cfg.date === "day" ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}$/;
+    box.innerHTML = '<div class="phoenix-calendar"><div class="phoenix-calendar-input-wrap"><input class="phoenix-calendar-input" placeholder="' + (cfg.date === "day" ? "请选择日期" : "请选择年月") + '"></div><a class="phoenix-calendar-ok-btn">确定</a></div>';
+    const input = box.querySelector("input");
+    // A full-date box shows 「Invalid date」 for a bare year-month, as the real one did on 海柔 / 上海微电子.
+    const commit = () => { if (need.test(input.value)) choose(select, input.value); else if (cfg.date === "day" && /^\d{4}-\d{2}$/.test(input.value)) choose(select, "Invalid date"); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") commit(); });
+    box.querySelector(".phoenix-calendar-ok-btn").addEventListener("click", commit);
+  } else {
+    const items = cfg.multi
+      ? cfg.multi.map((t) => '<div class="phoenix-selectList__listItem"><label><input type="checkbox"> ' + t + '</label></div>')
+      : cfg.list.map((t) => '<div class="phoenix-selectList__listItem">' + t + '</div>');
+    box.innerHTML = '<div class="phoenix-selectList"><div class="phoenix-selectList__contentWraper"><div class="phoenix-selectList__list">' + items.join("") + '</div></div></div>';
+    box.addEventListener("click", (e) => { const item = e.target.closest(".phoenix-selectList__listItem"); if (item && !cfg.multi) choose(select, item.textContent.trim()); });
+  }
+  place(select, box);
+});
+document.addEventListener("mousedown", (event) => { if (popup && !popup.contains(event.target) && !event.target.closest(".phoenix-select")) closePopup(); });
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closePopup(); });
+</script>
+<script>
+// 顺丰式远程搜索学校框：弹层留在框里，没搜之前列表是空的，只写一句「无数据」。
+(() => {
+  const SCHOOLS = ["复旦大学", "复旦大学附属学院", "同济大学", "南京大学"];
+  const box = document.getElementById("el-school");
+  const input = box.querySelector("input");
+  const menu = box.querySelector(".el-select-dropdown");
+  const list = menu.querySelector("ul");
+  const empty = menu.querySelector(".el-select-dropdown__empty");
+  const render = (q) => {
+    const hits = q ? SCHOOLS.filter((name) => name.includes(q)) : [];
+    list.innerHTML = hits.map((name) => '<li class="el-select-dropdown__item"><span>' + name + '</span></li>').join("");
+    empty.style.display = hits.length ? "none" : "";
+  };
+  box.addEventListener("click", () => { input.removeAttribute("readonly"); menu.classList.add("is-open"); });
+  input.addEventListener("input", () => render(input.value.trim()));
+  list.addEventListener("click", (e) => {
+    const item = e.target.closest(".el-select-dropdown__item");
+    if (!item) return;
+    input.value = item.textContent.trim();
+    input.setAttribute("readonly", "readonly");
+    menu.classList.remove("is-open");
+    e.stopPropagation();
+  });
+  document.addEventListener("mousedown", (e) => { if (!box.contains(e.target)) { menu.classList.remove("is-open"); input.setAttribute("readonly", "readonly"); } });
+})();
+</script>
+</body></html>

@@ -1050,6 +1050,46 @@ Object.assign(suites, {
     p.school = "南洋理工大学"; p.major = "人工智能"; p.educationStart = "2026-01"; p.educationEnd = "2027-06"; p.graduationYear = 2027;
     p.awards = [];
   } }],
+  // v3.3.1：一批真实网申里没填好的写法，用虚构资料拼在一张表上。
+  "v331-mixed": [[
+    { label: "区号下拉(手机号码)", read: tip("#pc0"), expect: "+86" },
+    { label: "手机号", read: val("#phone"), expect: "13812345678" },
+    { label: "国家/地区(记忆中国大陆)", read: tip("#country"), expect: "中国" },
+    { label: "出生国家", read: sel("#birth-country"), expect: "中国" },
+    { label: "最高学历院校所在城市", read: val("#school-city"), expect: "上海" },
+    { label: "英语等级成绩", read: val("#cet-score"), expect: "CET-6 560" },
+    { label: "学习形式(记忆统招全日制)", read: tip("#mode"), expect: "全国普通高等院校全日制" },
+    { label: "远程搜索学校(框里有「无数据」)", read: val("#el-school input"), expect: "复旦大学" },
+    { label: "教育1 学校去掉(985)", read: val("#e0-school"), expect: "复旦大学" },
+    { label: "教育1 学院拆出来", read: val("#e0-dept"), expect: "管理学院" },
+    { label: "教育1 学历", read: sel("#e0-degree"), expect: "硕士" },
+    { label: "教育2 是本科不是交换", read: val("#e1-school"), expect: "同济大学" },
+    { label: "教育2 学院", read: val("#e1-dept"), expect: "经济与管理学院" },
+    { label: "教育2 学历", read: sel("#e1-degree"), expect: "本科" },
+    { label: "教育2 开始", read: val("#e1-start"), expect: "2020-09" },
+    { label: "实习 工作单位(请输入内容)", read: val("#x-company"), expect: "字节跳动" },
+    { label: "实习 职务", read: val("#x-role"), expect: "数据分析实习生" },
+    { label: "实习 开始", read: val("#x-start"), expect: "2025-06" },
+    { label: "实习 结束", read: val("#x-end"), expect: "2025-09" },
+    { label: "实习 描述", read: val("#x-desc"), expect: /抖音电商/ },
+    { label: "编程语言名称", read: sel("#prog-name"), expect: "Python" },
+    { label: "外语 认证类型", read: val("#lang-exam"), expect: "CET-6" },
+    { label: "外语 成绩", read: val("#lang-score"), expect: "560" },
+    { label: "校园工作经历不是实习", read: val("#campus-desc"), expect: /^(?![\s\S]*抖音)[\s\S]*研究生会/ },
+    { label: "专利框不填毕业论文", read: val("#patent-name"), expect: "" },
+    { label: "没存专利:说明空着", result: (r) => ((r.details || []).find((d) => /专利名称/.test(d.label)) || {}).state || "", expect: /网申资料里没有专利/ },
+  ], { profile: (p) => {
+    p.school = "复旦大学";
+    p.education = [
+      { school: "复旦大学（985）管理学院", major: "统计学", degree: "硕士", gpa: "", start: "2024-09", end: "2026-06" },
+      { school: "新加坡国立大学", major: "交换学习", degree: "交换生", start: "2025-01", end: "2025-05" },
+      { school: "同济大学(211) 经济与管理学院", major: "统计学", degree: "本科", gpa: "3.7/4.0", start: "2020-09", end: "2024-06" },
+    ];
+    p.english = "CET-6"; p.languages = [{ name: "CET-6", language: "英语", score: "560" }];
+    p.skills = [{ name: "Excel", level: "精通" }, { name: "Python", level: "熟练" }];
+    p.papers = [];
+    p.fieldMemories = [{ questionLabel: "所在国家", answer: "中国大陆", contextKey: null }, { questionLabel: "学习形式", answer: "统招全日制", contextKey: null }];
+  } }],
 });
 
 const browser = await chromium.launch({ headless: true });

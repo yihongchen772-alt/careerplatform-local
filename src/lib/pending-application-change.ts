@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import { MEMORY_CATEGORIES, MEMORY_LISTS, memoryContent, memoryIdentity, memoryValueKey, normalizeMemoryText, sameMemoryEntity, type MemoryCapture, type MemoryContent } from "@/lib/application-memory";
+import { MEMORY_CATEGORIES, MEMORY_LISTS, memoryContent, memoryIdentity, memoryValueKey, normalizeMemoryText, sameMemoryEntity, splitSchoolName, type MemoryCapture, type MemoryContent } from "@/lib/application-memory";
 import { parseApplicationProfile, resolveProfileVariant, type ApplicationProfile } from "@/lib/application-profile";
 import { companySpecificQuestion } from "@/lib/autofill-answer-scope";
 import { learnFromPage, profileKeyForLabel, LEARNABLE_FACTS, type LearnedNotice } from "@/lib/profile-learning";
@@ -122,7 +122,9 @@ export function captureValueKey(kind: string, payload: PendingAnswer | MemoryCap
 }
 
 export function recordContains(current: MemoryContent, incoming: MemoryContent) {
-  return Object.entries(incoming).every(([key, value]) => !value || memoryValueKey(key, current[key] || "") === memoryValueKey(key, value));
+  // A saved 「XX大学（985）化工学院」 already says the 学院 a page asks for in a box of its own.
+  const own = (key: string) => current[key] || (key === "department" && current.school ? splitSchoolName(current.school).department : "");
+  return Object.entries(incoming).every(([key, value]) => !value || memoryValueKey(key, own(key)) === memoryValueKey(key, value));
 }
 
 export async function stageApplicationChanges(
