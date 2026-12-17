@@ -330,7 +330,7 @@ export function EmbeddedBrowser({
   const rememberPreference = usePreference("careerplatform.browser.autoRememberAnswers", "1") !== "0";
   const [rememberOverride, setRememberOverride] = useState<boolean | null>(null);
   const autoRemember = rememberOverride ?? rememberPreference;
-  const expandPreference = usePreference("careerplatform.browser.expandBlocks", "1") !== "0";
+  const expandPreference = usePreference("careerplatform.browser.expandBlocks.v2", "1") !== "0";
   // 「我已阅读并同意…」 ticked for you: off until you turn it on yourself.
   const agreePreference = usePreference("careerplatform.browser.agreeTerms", "0") === "1";
   const [agreeOverride, setAgreeOverride] = useState<boolean | null>(null);
@@ -896,7 +896,7 @@ export function EmbeddedBrowser({
   }
   function setExpandBlocks(next: boolean) {
     setExpandOverride(next);
-    writePreference("careerplatform.browser.expandBlocks", next ? "1" : "0");
+    writePreference("careerplatform.browser.expandBlocks.v2", next ? "1" : "0");
   }
   function setSaveBlocks(next: boolean) {
     setSaveBlocksOverride(next);

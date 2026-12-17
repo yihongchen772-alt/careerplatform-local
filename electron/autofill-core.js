@@ -1219,6 +1219,10 @@ function markResumeFileInputs(options = {}) {
   };
   walk(document);
   inputs.forEach((el) => el.removeAttribute("data-cp-resume-upload"));
+  const PARSE_RE = /快速解析|一键解析|解析简历|智能解析|自动解析|简历解析|帮(?:你|您|我)快速(?:解析|填写|填充)|自动填充|自动填写|一键(?:填充|填写|导入)|导入简历|识别简历|解析(?:并|后)?(?:自动)?(?:填充|填写)|拖拽.{0,12}解析|upload.{0,24}parse|parse.{0,24}(?:resume|cv)|auto[\s-]*(?:fill|populate).{0,24}(?:resume|cv)|autofill\s+with\s+(?:resume|cv)|import.{0,16}(?:resume|cv)/i;
+  const EXPLICIT_ATTACHMENT_RE = /简历附件|附件简历|个人简历附件|上传附件简历|必填|resume\s*attachment|attach\s*(?:your\s*)?(?:resume|cv)/i;
+  const REUPLOAD_RE = /(?:重新上传|替换文件|更换简历|替换简历|\bre-?upload\b)/i;
+  const DONE_SELECTOR = ".ant-upload-list-item-done, .atsx-upload-list-item-done, .el-upload-list__item.is-success, .el-upload-list__item:not(.is-fail):not(.is-error) .el-upload-list__item-name, .ant-upload-list-item:not(.ant-upload-list-item-error) .ant-upload-list-item-name, .semi-upload-file-list-item:not(.semi-upload-file-list-item-error), .arco-upload-list-item-done, .n-upload-file--success-status, .t-upload__single-display-text";
   let marked = 0;
   for (const el of inputs) {
     if (el.disabled || el.files?.length) continue;
@@ -1228,11 +1232,26 @@ function markResumeFileInputs(options = {}) {
     const fallbackWrap = (el.parentElement && (el.parentElement.textContent || "").trim()) ? el.parentElement : el.parentElement?.parentElement;
     const nearby = formItem || uploadWrap || fallbackWrap;
     const uploadArea = el.closest(".form-item, .ant-form-item, .el-form-item, .atsx-form-item, .semi-form-field, .arco-form-item, .n-form-item, .t-form__item") || uploadWrap || nearby;
-    if (uploadArea?.querySelector(".ant-upload-list-item-done, .atsx-upload-list-item-done, .el-upload-list__item.is-success, .el-upload-list__item:not(.is-fail):not(.is-error) .el-upload-list__item-name, .ant-upload-list-item:not(.ant-upload-list-item-error) .ant-upload-list-item-name, .semi-upload-file-list-item:not(.semi-upload-file-list-item-error), .arco-upload-list-item-done, .n-upload-file--success-status, .t-upload__single-display-text")) continue;
+    const areaText = String(uploadArea?.textContent || "").replace(/\s+/g, " ").trim();
+    const alreadyUploaded = !!uploadArea?.querySelector(DONE_SELECTOR) || (REUPLOAD_RE.test(areaText) && !/点击或重新上传|或重新上传/.test(areaText));
+    if (alreadyUploaded) continue;
     const description = [
       el.name, el.id, el.getAttribute("aria-label"), el.getAttribute("title"),
       label && label.textContent, nearby && nearby.textContent,
     ].filter(Boolean).join(" ");
+    // Gather slightly wider banner text when not inside a structured form-item (e.g. top-of-page "上传简历快速解析" dropzone).
+    let parseContext = description;
+    if (!formItem && nearby) {
+      let cur = nearby.parentElement;
+      for (let depth = 0; depth < 2 && cur; depth++, cur = cur.parentElement) {
+        const txt = String(cur.textContent || "").replace(/\s+/g, " ").trim();
+        if (txt && txt.length <= 320) parseContext += " " + txt;
+      }
+    }
+    const labelText = String(label?.textContent || el.getAttribute("aria-label") || "").trim();
+    const isRequiredField = !!(el.required || el.getAttribute("aria-required") === "true" || /必填/.test(description) || (formItem && formItem.querySelector && formItem.querySelector(".ant-form-item-required, .is-required, [aria-required='true']")));
+    const isExplicitAttachment = EXPLICIT_ATTACHMENT_RE.test(description) || (isRequiredField && !!formItem && !/解析简历|快速解析|一键解析/.test(labelText));
+    if (PARSE_RE.test(parseContext) && !isExplicitAttachment) continue;
     const accept = (el.getAttribute("accept") || "").toLowerCase();
     // Skip English-only resume slots unless the selected resume version itself is English.
     if (!isEnglishResume && /英文简历|english\s*(?:resume|cv)\b/i.test(description) && !/中英文|中文/.test(description)) continue;
@@ -1259,6 +1278,10 @@ function scanUploadSlots() {
   };
   walk(document);
   const clean = (t) => String(t || "").replace(/\s+/g, " ").trim();
+  const PARSE_RE = /快速解析|一键解析|解析简历|智能解析|自动解析|简历解析|帮(?:你|您|我)快速(?:解析|填写|填充)|自动填充|自动填写|一键(?:填充|填写|导入)|导入简历|识别简历|解析(?:并|后)?(?:自动)?(?:填充|填写)|拖拽.{0,12}解析|upload.{0,24}parse|parse.{0,24}(?:resume|cv)|auto[\s-]*(?:fill|populate).{0,24}(?:resume|cv)|autofill\s+with\s+(?:resume|cv)|import.{0,16}(?:resume|cv)/i;
+  const EXPLICIT_ATTACHMENT_RE = /简历附件|附件简历|个人简历附件|上传附件简历|必填|resume\s*attachment|attach\s*(?:your\s*)?(?:resume|cv)/i;
+  const REUPLOAD_RE = /(?:重新上传|替换文件|更换简历|替换简历|\bre-?upload\b)/i;
+  const DONE_SELECTOR = ".ant-upload-list-item-done, .atsx-upload-list-item-done, .el-upload-list__item.is-success, .el-upload-list__item:not(.is-fail):not(.is-error) .el-upload-list__item-name, .ant-upload-list-item:not(.ant-upload-list-item-error) .ant-upload-list-item-name, .semi-upload-file-list-item:not(.semi-upload-file-list-item-error), .arco-upload-list-item-done, .n-upload-file--success-status, .t-upload__single-display-text";
   const slots = [];
   for (const el of inputs.slice(0, 20)) {
     if (el.disabled) continue;
@@ -1272,11 +1295,26 @@ function scanUploadSlots() {
       el.getAttribute("aria-label"), el.getAttribute("title"),
       labelEl && labelEl.textContent, nearby && nearby.textContent, el.name, el.id,
     ].filter(Boolean).join(" "));
+    let parseContext = description;
+    if (!formItem && nearby) {
+      let cur = nearby.parentElement;
+      for (let depth = 0; depth < 2 && cur; depth++, cur = cur.parentElement) {
+        const txt = clean(cur.textContent);
+        if (txt && txt.length <= 320) parseContext += " " + txt;
+      }
+    }
+    const labelText = clean(labelEl?.textContent || el.getAttribute("aria-label") || "");
+    const isRequiredField = !!(el.required || el.getAttribute("aria-required") === "true" || /必填/.test(description) || (formItem && formItem.querySelector && formItem.querySelector(".ant-form-item-required, .is-required, [aria-required='true']")));
+    const isExplicitAttachment = EXPLICIT_ATTACHMENT_RE.test(description) || (isRequiredField && !!formItem && !/解析简历|快速解析|一键解析/.test(labelText));
+    const isParserBox = PARSE_RE.test(parseContext) && !isExplicitAttachment;
     const accept = (el.getAttribute("accept") || "").toLowerCase();
-    const uploaded = !!(el.files && el.files.length) || !!uploadArea?.querySelector(".ant-upload-list-item-done, .atsx-upload-list-item-done, .el-upload-list__item.is-success, .el-upload-list__item:not(.is-fail):not(.is-error) .el-upload-list__item-name, .ant-upload-list-item:not(.ant-upload-list-item-error) .ant-upload-list-item-name, .semi-upload-file-list-item:not(.semi-upload-file-list-item-error), .arco-upload-list-item-done, .n-upload-file--success-status, .t-upload__single-display-text");
+    const areaText = clean(uploadArea?.textContent || "");
+    const hasReuploadText = REUPLOAD_RE.test(areaText) && !/点击或重新上传|或重新上传/.test(areaText);
+    const uploaded = !!(el.files && el.files.length) || hasReuploadText || !!uploadArea?.querySelector(DONE_SELECTOR);
     const errNode = uploadArea?.querySelector(".ant-upload-list-item-error, .el-upload-list__item.is-fail, .el-upload-list__item.is-error, .ant-form-item-explain-error, .el-form-item__error");
     let fileKind = "attachment";
-    if (/英文简历|english\s*(?:resume|cv)\b/i.test(description) && !/中英文|中文/.test(description)) fileKind = "english_resume";
+    if (isParserBox) fileKind = "resume_parse";
+    else if (/英文简历|english\s*(?:resume|cv)\b/i.test(description) && !/中英文|中文/.test(description)) fileKind = "english_resume";
     else if (/简历|履历|resume|curriculum|\bcv\b/i.test(description)) fileKind = "resume";
     else if (/证件照|个人照片|一寸照|二寸照|免冠照|头像|照片|photo|avatar|portrait/i.test(description)) fileKind = "photo";
     else if (/成绩单|成绩证明|transcript/i.test(description)) fileKind = "transcript";
@@ -1315,7 +1353,9 @@ function markTypedFileInputs(wantedRoles) {
     const fallbackWrap = (el.parentElement && (el.parentElement.textContent || "").trim()) ? el.parentElement : el.parentElement?.parentElement;
     const nearby = formItem || uploadWrap || fallbackWrap;
     const uploadArea = el.closest(".form-item, .ant-form-item, .el-form-item, .atsx-form-item, .semi-form-field, .arco-form-item, .n-form-item, .t-form__item") || uploadWrap || nearby;
-    if (uploadArea?.querySelector(".ant-upload-list-item-done, .atsx-upload-list-item-done, .el-upload-list__item.is-success, .el-upload-list__item:not(.is-fail):not(.is-error) .el-upload-list__item-name, .ant-upload-list-item:not(.ant-upload-list-item-error) .ant-upload-list-item-name, .semi-upload-file-list-item:not(.semi-upload-file-list-item-error), .arco-upload-list-item-done, .n-upload-file--success-status, .t-upload__single-display-text")) continue;
+    const areaText = String(uploadArea?.textContent || "").replace(/\s+/g, " ").trim();
+    const alreadyUploaded = !!uploadArea?.querySelector(".ant-upload-list-item-done, .atsx-upload-list-item-done, .el-upload-list__item.is-success, .el-upload-list__item:not(.is-fail):not(.is-error) .el-upload-list__item-name, .ant-upload-list-item:not(.ant-upload-list-item-error) .ant-upload-list-item-name, .semi-upload-file-list-item:not(.semi-upload-file-list-item-error), .arco-upload-list-item-done, .n-upload-file--success-status, .t-upload__single-display-text") || (/(?:重新上传|替换文件|更换文件|\bre-?upload\b)/i.test(areaText) && !/点击或重新上传|或重新上传/.test(areaText));
+    if (alreadyUploaded) continue;
     const description = [
       el.name, el.id, el.getAttribute("aria-label"), el.getAttribute("title"),
       label && label.textContent, nearby && nearby.textContent,

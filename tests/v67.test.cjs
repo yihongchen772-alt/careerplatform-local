@@ -310,6 +310,81 @@ test("markTypedFileInputs and markResumeFileInputs handle shadowRoot, form-item 
   assert.equal(shadowResume.getAttribute("data-cp-resume-upload"), "1");
 });
 
+test("markResumeFileInputs and scanUploadSlots skip resume auto-parse boxes and upload only to real resume attachments", () => {
+  const makeNode = ({ tagName = "div", type = "", id = "", accept = "", textContent = "", classes = [], attrs = {}, parent = null } = {}) => {
+    const attrMap = new Map(Object.entries(attrs));
+    const el = {
+      tagName: tagName.toUpperCase(),
+      type,
+      id,
+      name: "",
+      disabled: false,
+      files: [],
+      textContent,
+      parentElement: parent,
+      _classes: classes,
+      getAttribute: (k) => (k === "accept" ? accept : attrMap.get(k) ?? null),
+      setAttribute: (k, v) => attrMap.set(k, String(v)),
+      removeAttribute: (k) => attrMap.delete(k),
+      hasAttribute: (k) => attrMap.has(k),
+      getRootNode: () => doc,
+      closest: (sel) => {
+        const tokens = sel.split(",").map((s) => s.trim());
+        for (let cur = el; cur; cur = cur.parentElement) {
+          for (const t of tokens) {
+            if (t.startsWith(".") && cur._classes?.includes(t.slice(1))) return cur;
+            if (t.includes("form-item") && cur._classes?.some((c) => /form-item/i.test(c))) return cur;
+            if (t.includes("upload") && cur._classes?.some((c) => /upload/i.test(c))) return cur;
+          }
+        }
+        return null;
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    return el;
+  };
+
+  // 1. Top-of-page Beisen/Zhiye quick-parse dropzone (MUST be skipped)
+  const parseBanner = makeNode({ textContent: "上传简历 拖拽或点击上传简历，我们帮你快速解析~ 支持doc、docx、pdf" });
+  const parseInput = makeNode({ tagName: "input", type: "file", id: "parse-resume", parent: parseBanner });
+
+  // 2. Real form resume attachment slot (MUST be marked)
+  const attachFormItem = makeNode({ textContent: "简历附件 上传文件", classes: ["form-item"] });
+  const attachInput = makeNode({ tagName: "input", type: "file", id: "resume-attachment", parent: attachFormItem });
+
+  // 3. Already-uploaded Beisen attachment slot with "重新上传" (MUST be skipped as uploaded)
+  const reuploadFormItem = makeNode({ textContent: "简历附件 重新上传 张三-简历.pdf", classes: ["form-item"] });
+  const reuploadInput = makeNode({ tagName: "input", type: "file", id: "resume-uploaded", parent: reuploadFormItem });
+
+  // 4. Explicit attachment field that mentions auto-parse in hint (MUST still be marked because explicitly 简历附件)
+  const explicitParseFormItem = makeNode({ textContent: "附件简历（上传后将自动解析）", classes: ["form-item"] });
+  const explicitParseInput = makeNode({ tagName: "input", type: "file", id: "explicit-attachment", parent: explicitParseFormItem });
+
+  const allInputs = [parseInput, attachInput, reuploadInput, explicitParseInput];
+  const doc = {
+    querySelector: () => null,
+    querySelectorAll: (s) => (s === 'input[type="file"]' ? allInputs : []),
+  };
+  const CSS = { escape: (s) => s };
+
+  const marked = vm.runInNewContext(`(${core.markResumeFileInputs.toString()})()`, { document: doc, CSS });
+  assert.equal(marked, 2);
+  assert.equal(parseInput.getAttribute("data-cp-resume-upload"), null);
+  assert.equal(attachInput.getAttribute("data-cp-resume-upload"), "1");
+  assert.equal(reuploadInput.getAttribute("data-cp-resume-upload"), null);
+  assert.equal(explicitParseInput.getAttribute("data-cp-resume-upload"), "1");
+
+  const slots = vm.runInNewContext(`(${core.scanUploadSlots.toString()})()`, { document: doc, CSS });
+  assert.equal(slots[0].fileKind, "resume_parse");
+  assert.equal(slots[0].uploaded, false);
+  assert.equal(slots[1].fileKind, "resume");
+  assert.equal(slots[1].uploaded, false);
+  assert.equal(slots[2].fileKind, "resume");
+  assert.equal(slots[2].uploaded, true);
+  assert.equal(slots[3].fileKind, "resume");
+});
+
 test("fieldIdsInRect supports partial overlap, radio label rect fallback, and shadow DOM", () => {
   const CSS = { escape: (s) => s };
   const radioLabel = {
