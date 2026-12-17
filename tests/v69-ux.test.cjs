@@ -84,7 +84,9 @@ test("UX v69: lifecycle IA clusters, categorized tools, collapsible sidebar, and
   assert.match(navToolsSrc, /group: "材料与记录"/);
 
   const toolsPageSrc = fs.readFileSync(path.join(__dirname, "..", "src/app/(dashboard)/tools/page.tsx"), "utf8");
-  assert.match(toolsPageSrc, /TOOL_LINKS\.filter\(\(item\) => item\.group === group\.id\)/);
+  assert.match(toolsPageSrc, /<ToolsGrid/);
+  const toolsGridSrc = fs.readFileSync(path.join(__dirname, "..", "src/components/tools/tools-grid.tsx"), "utf8");
+  assert.match(toolsGridSrc, /TOOL_LINKS\.filter\(\(item\) => item\.group === group\.id\)/);
 
   const navSrc = fs.readFileSync(path.join(__dirname, "..", "src/components/dashboard/nav.tsx"), "utf8");
   assert.match(navSrc, /careerplatform\.sidebar\.collapsed/);

@@ -1223,10 +1223,11 @@ function markResumeFileInputs(options = {}) {
   for (const el of inputs) {
     if (el.disabled || el.files?.length) continue;
     const label = el.id ? (el.getRootNode?.() || document).querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
-    const formItem = el.closest("label, .form-item, .atsx-form-item, .ant-form-item, .el-form-item, .semi-form-field, [class*='form-item' i], [class*='field' i], tr");
+    const formItem = el.closest("label, .form-item, .atsx-form-item, .ant-form-item, .el-form-item, .semi-form-field, [class*='form-item' i]:not([class*='form-item__']):not([class*='form-item-control']), [class*='field' i]:not([class*='field__control']):not([class*='field-control']), tr");
     const uploadWrap = el.closest("[class*='upload']");
-    const nearby = formItem || uploadWrap;
-    const uploadArea = el.closest(".ant-form-item, .el-form-item, .atsx-form-item, .semi-form-field, .arco-form-item, .n-form-item, .t-form__item") || uploadWrap || nearby;
+    const fallbackWrap = (el.parentElement && (el.parentElement.textContent || "").trim()) ? el.parentElement : el.parentElement?.parentElement;
+    const nearby = formItem || uploadWrap || fallbackWrap;
+    const uploadArea = el.closest(".form-item, .ant-form-item, .el-form-item, .atsx-form-item, .semi-form-field, .arco-form-item, .n-form-item, .t-form__item") || uploadWrap || nearby;
     if (uploadArea?.querySelector(".ant-upload-list-item-done, .atsx-upload-list-item-done, .el-upload-list__item.is-success, .el-upload-list__item:not(.is-fail):not(.is-error) .el-upload-list__item-name, .ant-upload-list-item:not(.ant-upload-list-item-error) .ant-upload-list-item-name, .semi-upload-file-list-item:not(.semi-upload-file-list-item-error), .arco-upload-list-item-done, .n-upload-file--success-status, .t-upload__single-display-text")) continue;
     const description = [
       el.name, el.id, el.getAttribute("aria-label"), el.getAttribute("title"),
@@ -1262,12 +1263,14 @@ function scanUploadSlots() {
   for (const el of inputs.slice(0, 20)) {
     if (el.disabled) continue;
     const labelEl = el.id ? (el.getRootNode?.() || document).querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
-    const formItem = el.closest("label, .form-item, .atsx-form-item, .ant-form-item, .el-form-item, .semi-form-field, [class*='form-item' i], [class*='field' i], tr");
+    const formItem = el.closest("label, .form-item, .atsx-form-item, .ant-form-item, .el-form-item, .semi-form-field, [class*='form-item' i]:not([class*='form-item__']):not([class*='form-item-control']), [class*='field' i]:not([class*='field__control']):not([class*='field-control']), tr");
     const uploadWrap = el.closest("[class*='upload']");
-    const uploadArea = el.closest(".ant-form-item, .el-form-item, .atsx-form-item, .semi-form-field, .arco-form-item, .n-form-item, .t-form__item") || uploadWrap || formItem;
+    const fallbackWrap = (el.parentElement && (el.parentElement.textContent || "").trim()) ? el.parentElement : el.parentElement?.parentElement;
+    const nearby = formItem || uploadWrap || fallbackWrap;
+    const uploadArea = el.closest(".form-item, .ant-form-item, .el-form-item, .atsx-form-item, .semi-form-field, .arco-form-item, .n-form-item, .t-form__item") || uploadWrap || nearby;
     const description = clean([
       el.getAttribute("aria-label"), el.getAttribute("title"),
-      labelEl && labelEl.textContent, (formItem || uploadWrap) && (formItem || uploadWrap).textContent, el.name, el.id,
+      labelEl && labelEl.textContent, nearby && nearby.textContent, el.name, el.id,
     ].filter(Boolean).join(" "));
     const accept = (el.getAttribute("accept") || "").toLowerCase();
     const uploaded = !!(el.files && el.files.length) || !!uploadArea?.querySelector(".ant-upload-list-item-done, .atsx-upload-list-item-done, .el-upload-list__item.is-success, .el-upload-list__item:not(.is-fail):not(.is-error) .el-upload-list__item-name, .ant-upload-list-item:not(.ant-upload-list-item-error) .ant-upload-list-item-name, .semi-upload-file-list-item:not(.semi-upload-file-list-item-error), .arco-upload-list-item-done, .n-upload-file--success-status, .t-upload__single-display-text");
@@ -1307,10 +1310,11 @@ function markTypedFileInputs(wantedRoles) {
     if (el.disabled || el.files?.length) continue;
     if (el.getAttribute("data-cp-resume-upload") === "1") continue;
     const label = el.id ? (el.getRootNode?.() || document).querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
-    const formItem = el.closest("label, .form-item, .atsx-form-item, .ant-form-item, .el-form-item, .semi-form-field, [class*='form-item' i], [class*='field' i], tr");
+    const formItem = el.closest("label, .form-item, .atsx-form-item, .ant-form-item, .el-form-item, .semi-form-field, [class*='form-item' i]:not([class*='form-item__']):not([class*='form-item-control']), [class*='field' i]:not([class*='field__control']):not([class*='field-control']), tr");
     const uploadWrap = el.closest("[class*='upload']");
-    const nearby = formItem || uploadWrap;
-    const uploadArea = el.closest(".ant-form-item, .el-form-item, .atsx-form-item, .semi-form-field, .arco-form-item, .n-form-item, .t-form__item") || uploadWrap || nearby;
+    const fallbackWrap = (el.parentElement && (el.parentElement.textContent || "").trim()) ? el.parentElement : el.parentElement?.parentElement;
+    const nearby = formItem || uploadWrap || fallbackWrap;
+    const uploadArea = el.closest(".form-item, .ant-form-item, .el-form-item, .atsx-form-item, .semi-form-field, .arco-form-item, .n-form-item, .t-form__item") || uploadWrap || nearby;
     if (uploadArea?.querySelector(".ant-upload-list-item-done, .atsx-upload-list-item-done, .el-upload-list__item.is-success, .el-upload-list__item:not(.is-fail):not(.is-error) .el-upload-list__item-name, .ant-upload-list-item:not(.ant-upload-list-item-error) .ant-upload-list-item-name, .semi-upload-file-list-item:not(.semi-upload-file-list-item-error), .arco-upload-list-item-done, .n-upload-file--success-status, .t-upload__single-display-text")) continue;
     const description = [
       el.name, el.id, el.getAttribute("aria-label"), el.getAttribute("title"),
@@ -6993,8 +6997,8 @@ function missingRepeatCounts(profile, rowIndexes, all = false, forExpand = false
     const primary = (rowIndexes.get(`${group}:${kind}:in`) || 0) || (rowIndexes.get(`${group}:${kind}:out`) || 0);
     const extra = group === "paper"
       ? Math.max(primary, rowIndexes.get("paper:paper:title:in") || 0, rowIndexes.get("paper:patent:title:in") || 0, rowIndexes.get("blocks:paper") || 0)
-      : group === "project"
-        ? Math.max(primary, rowIndexes.get("blocks:project") || 0)
+      : group === "project" || group === "education" || group === "experience" || group === "experience:intern" || group === "experience:work"
+        ? Math.max(primary, rowIndexes.get(`blocks:${group}`) || 0)
         : primary;
     return extra + (rowIndexes.get(`${group}:saved`) || 0);
   };
@@ -7082,32 +7086,45 @@ async function clickAddBlock(group, dryRun = false) {
   const words = listPick === "intern" ? /实习|internship/i
     : listPick === "work" ? /工作经历|工作经验|全职|职业经历|工作履历|职业履历|从业经历|任职履历|work experience|employment/i
       : GROUP_WORDS[group];
-  const ADD = /^(?:[+＋]\s*)?(?:添加|新增|增加|继续添加|再添加|再加一条|加一条|追加|add(?:\s+another)?\b)|^[+＋]\s*(?:教育|学历|实习|工作|项目|课题|获奖|荣誉|校园|实践|社团|技能|语言|证书|论文|专著|专利|学术|一条|一段)/i;
+  const ADD = /^(?:[+＋]\s*)?(?:点击)?(?:添加|新增|增加|继续添加|再添加|再加一条|加一条|追加|新建|补充|add(?:\s+another)?\b)|^[+＋]\s*(?:教育|学历|实习|工作|项目|课题|获奖|荣誉|校园|实践|社团|技能|语言|证书|论文|专著|专利|学术|一条|一段)/i;
   const NEVER_ADD = /附件|简历|作品集|文件|图片|照片|头像|标签|备注|提交|投递|保存|删除|取消|清空|attachment|resume|file|upload|submit|delete|remove/i;
+  const HINT_ONLY = /^(?:[*＊]?\s*)?(?:必填|选填|非必填|可不填|暂无(?:内容|数据|记录|信息)?|无|请按时间(?:倒序|顺序)?填写.*|最多(?:可)?(?:添加|填写)\s*\d+\s*[条项段个].*|至少(?:需)?(?:添加|填写)\s*\d+\s*[条项段个].*|支持(?:添加|填写).*|提示[:：].*|说明[:：].*)$/i;
+  const allGroupWords = Object.values(GROUP_WORDS);
+  const isHintOnly = (text) => HINT_ONLY.test(text) && !allGroupWords.some((re) => re.test(text)) && !NEVER_ADD.test(text);
   const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
   const context = (el) => {
     let node = el;
-    for (let depth = 0; node && node !== document.body && depth < 10; depth++, node = node.parentElement) {
+    let fallback = "";
+    for (let depth = 0; node && node !== document.body && depth < 12; depth++, node = node.parentElement) {
       let sibling = node.previousElementSibling;
-      for (let hops = 0; sibling && hops < 8; hops++, sibling = sibling.previousElementSibling) {
+      for (let hops = 0; sibling && hops < 16; hops++, sibling = sibling.previousElementSibling) {
         if (sibling.querySelector("input, select, textarea, .card, [class*='card']")) continue;
         if (sibling.children && sibling.children.length > 1 && !/^H[1-6]$/.test(sibling.tagName)) {
           // 飞书: the module name sits in a title box next to an (empty) description line.
           const title = sibling.querySelector("h1, h2, h3, h4, h5, legend, [class*='title'], [class*='Title']");
           const titleText = title ? (title.textContent || "").replace(/\s+/g, " ").trim() : "";
-          if (titleText && titleText.length <= 40) return titleText;
+          if (titleText && titleText.length <= 40) {
+            if (!isHintOnly(titleText)) return titleText;
+            if (!fallback) fallback = titleText;
+          }
           continue;
         }
         const text = (sibling.textContent || "").replace(/\s+/g, " ").trim();
-        if (text && text.length <= 100) return text;
+        if (text && text.length <= 100) {
+          if (!isHintOnly(text)) return text;
+          if (!fallback) fallback = text;
+        }
       }
       const heading = node.querySelector && node.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > legend, :scope > [class*='title'], :scope > [class*='Title'], :scope > [class*='header'], :scope > [class*='Header']");
       if (heading && !heading.contains(el) && !heading.querySelector("input, select, textarea")) {
         const text = (heading.textContent || "").replace(/\s+/g, " ").trim();
-        if (text && text.length <= 100) return text;
+        if (text && text.length <= 100) {
+          if (!isHintOnly(text)) return text;
+          if (!fallback) fallback = text;
+        }
       }
     }
-    return "";
+    return fallback;
   };
   const qAll = (selector) => {
     const out = [document];
@@ -7115,7 +7132,7 @@ async function clickAddBlock(group, dryRun = false) {
     return out.flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
   };
   const otherWords = Object.entries(GROUP_WORDS).filter(([k]) => k !== group).map(([, re]) => re);
-  const candidates = qAll("button, a, [role='button'], .ant-btn, .el-button, span, div")
+  const candidates = qAll("button, a, [role='button'], .ant-btn, .el-button, .phoenix-button, [id$='_addButton'], span, div")
     .filter((el) => {
       const text = (el.textContent || "").replace(/\s+/g, " ").trim();
       if (!text || text.length > 28 || !ADD.test(text) || NEVER_ADD.test(text) || !visible(el)) return false;
@@ -7135,19 +7152,19 @@ async function clickAddBlock(group, dryRun = false) {
       if (otherWords.some((re) => re.test(text))) return false;
       return words.test(ctx);
     })
-    .map((el) => el.closest("button, a, [role='button'], .ant-btn, .el-button") || el);
-  const target = candidates.find((el) => !el.disabled && el.getAttribute("aria-disabled") !== "true");
+    .map((el) => el.closest("button, a, [role='button'], .ant-btn, .el-button, .phoenix-button, [id$='_addButton']") || el);
+  const target = candidates.find((el) => !el.disabled && el.getAttribute("aria-disabled") !== "true" && !el.classList?.contains("phoenix-button--disabled"));
   if (dryRun) return { found: !!target };
   if (!target) return { clicked: false };
-  const controlCountBefore = qAll("input:not([type='hidden']), textarea, select, [role='combobox']").filter(visible).length;
+  const controlCountBefore = qAll("input:not([type='hidden']), textarea, select, [role='combobox'], .phoenix-select").filter(visible).length;
   target.scrollIntoView({ block: "center" });
   target.click();
   // Wait dynamically for newly added block controls or modal to settle (min 200ms, max 1200ms).
   let modal = false;
   for (let waited = 0; waited < 1200; waited += 100) {
     await new Promise((resolve) => setTimeout(resolve, 100));
-    modal = qAll(".ant-modal-wrap, .el-dialog__wrapper, .el-overlay-dialog, [role='dialog'][aria-modal='true']").some(visible);
-    const controlCountNow = qAll("input:not([type='hidden']), textarea, select, [role='combobox']").filter(visible).length;
+    modal = qAll(".ant-modal-wrap, .el-dialog__wrapper, .el-overlay-dialog, .phoenix-modal, .phoenix-drawer, .phoenix-dialog, [role='dialog'][aria-modal='true']").some(visible);
+    const controlCountNow = qAll("input:not([type='hidden']), textarea, select, [role='combobox'], .phoenix-select").filter(visible).length;
     if (waited >= 200 && (modal || controlCountNow > controlCountBefore)) {
       await new Promise((resolve) => setTimeout(resolve, 120));
       break;
@@ -7169,7 +7186,7 @@ async function saveFilledBlock(ids, issues = []) {
   const clean = (text) => String(text || "").replace(/\s+/g, " ").trim();
   const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const MODAL = ".ant-modal-wrap, .el-dialog__wrapper, .el-overlay-dialog, .vxe-modal--box, .ant-drawer-open, .el-drawer, [role='dialog'][aria-modal='true']";
+  const MODAL = ".ant-modal-wrap, .el-dialog__wrapper, .el-overlay-dialog, .vxe-modal--box, .ant-drawer-open, .el-drawer, .phoenix-modal, .phoenix-drawer, .phoenix-dialog, [role='dialog'][aria-modal='true']";
   const allRoots = () => {
     const out = [document];
     for (let i = 0; i < out.length; i++) Array.from(out[i].querySelectorAll ? out[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) out.push(node.shadowRoot); });
@@ -7182,7 +7199,7 @@ async function saveFilledBlock(ids, issues = []) {
   const mine = new Set(ids);
   const own = marked(document).filter((el) => mine.has(idOf(el)));
   if (!own.length) return { found: false };
-  const buttonsIn = (root) => Array.from(root.querySelectorAll("button, a, [role='button'], .ant-btn, .el-button, input[type='button']"))
+  const buttonsIn = (root) => Array.from(root.querySelectorAll("button, a, [role='button'], .ant-btn, .el-button, .phoenix-button, input[type='button']"))
     .filter((el) => visible(el) && !el.disabled && el.getAttribute("aria-disabled") !== "true" && SAVE.test(clean(el.textContent || el.value)));
   const modal = openModals().pop();
   let scope = null;
@@ -9402,6 +9419,8 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       !options.region &&
       !onlyKeys &&
       !options.round &&
+      !options.preExpand?.step &&
+      !options.preExpandDone &&
       options.mode !== "preview" &&
       typeof adapter.uploadResume === "function" &&
       (options.resumeUploadFirst === true || (options.resumeUploadFirst !== false && isAutoParseAtsUrl(initialUrl)));
@@ -9433,7 +9452,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         const opened = await adapter.run(frame, openEditSection, []).catch(() => null);
         if (opened && opened.clicked) {
           adapter.status({ phase: "scanning", message: `已点开${opened.section ? `「${opened.section}」的` : "页面上的"}「编辑」，继续填写…` });
-          return runAutofillCore(adapter, resumeVersionId, { ...options, openedSection: opened });
+          return runAutofillCore(adapter, resumeVersionId, { ...options, openedSection: opened, resumeUploadFirst: false });
         }
       }
     }
@@ -9480,12 +9499,12 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       for (const group of [...stalledGroups, ...(modalGroup ? [] : tried)]) pressed[group] = shownNow[group] || 0;
       if (modalGroup) {
         adapter.status({ phase: "scanning", message: `已点「添加」补出 ${modalGroup.label}（弹窗），继续填写…` });
-        return runAutofillCore(adapter, resumeVersionId, { ...options, preExpandDone: true, round: 1, modal: true, modalGroup, pressed, added });
+        return runAutofillCore(adapter, resumeVersionId, { ...options, preExpandDone: true, round: 1, modal: true, modalGroup, pressed, added, resumeUploadFirst: false });
       }
       if (clicked.length) {
         adapter.status({ phase: "scanning", message: `先把栏目加够：已点「添加」补出 ${clicked.join("、")}…` });
         await new Promise((resolve) => setTimeout(resolve, 400));
-        return runAutofillCore(adapter, resumeVersionId, { ...options, preExpand: { step: preExpand.step + 1, last, stalled: [...stalledGroups] }, pressed, added });
+        return runAutofillCore(adapter, resumeVersionId, { ...options, preExpand: { step: preExpand.step + 1, last, stalled: [...stalledGroups] }, pressed, added, resumeUploadFirst: false });
       }
       options = { ...options, preExpandDone: true, pressed };
     }
@@ -10737,8 +10756,8 @@ function validatePageFields() {
         if (text) { message = text; break; }
       }
     }
-    const hasSdInputError = el.matches("[class*='sd-Input-error']") || !!el.closest("[class*='sd-Input-error']");
-    const hasPhoenixInputError = el.matches(".phoenix-input--statusError, .phoenix-input__input--statusError, .phoenix-select--statusError, .phoenix-textarea--statusError") || !!el.closest(".phoenix-input--statusError, .phoenix-select--statusError, .phoenix-textarea--statusError");
+    const hasSdInputError = (typeof el.matches === "function" && el.matches("[class*='sd-Input-error']")) || !!el.closest?.("[class*='sd-Input-error']");
+    const hasPhoenixInputError = (typeof el.matches === "function" && el.matches(".phoenix-input--statusError, .phoenix-input__input--statusError, .phoenix-select--statusError, .phoenix-textarea--statusError")) || !!el.closest?.(".phoenix-input--statusError, .phoenix-select--statusError, .phoenix-textarea--statusError");
     const hasFilledValue = !!(String(el.value || "").trim() || (el.isContentEditable && String(el.innerText || "").trim()));
     const isStaleRequiredOnly = hasFilledValue && /^(?:必填|此项必填|必填项|不能为空|不得为空|请填写|请输入|请选择|required|this field is required)[!！。.]*$/i.test(message);
     if ((message && !isStaleRequiredOnly) || (!isStaleRequiredOnly && (el.getAttribute("aria-invalid") === "true" || hasSdInputError || hasPhoenixInputError))) {

@@ -43,7 +43,7 @@ test("小欧's drafts: matched by module + label, and never written into an unti
   assert.match(browser, /fillModules\.length < ALL_FILL_MODULES\.length \? \{ modules: fillModules \} : undefined/);
   assert.match(browser, /section: d\.section/);
   assert.match(browser, /skippedModules,/);
-  assert.match(browser, /excluded\.has\(item\.id\) \? OUT_OF_SCOPE : ""/);
+  assert.match(browser, /outOfScope: excluded\.has\(item\.id\)/);
 });
 
 test("小欧 is told the 填写范围 and only repairs self-check items inside it", () => {
@@ -52,7 +52,7 @@ test("小欧 is told the 填写范围 and only repairs self-check items inside i
   assert.match(chat, /report\.skippedModules\?\.length\) scopeNote = /);
   assert.match(chat, /\$\{notice\}\$\{scopeNote\}/);
   assert.match(chat, /section 填「·」前面的模块名/);
-  assert.match(chat, /fixable = issues\?\.filter\(\(item\) => !item\.endsWith\(OUT_OF_SCOPE\)\)/);
+  assert.match(chat, /fixable = issues\?\.filter\(\(item\) => !item\.outOfScope\)/);
   assert.match(chat, /selfCheck\(convo, otp, scopeNote\)/);
 });
 

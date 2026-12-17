@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, FileCode2, FileText, FolderOpen, Globe, LayoutList, ListTree, Loader2, LocateFixed, RefreshCw, RotateCcw, Search, SkipForward, Stamp, Trash2, Undo2, Upload, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, ChevronDown, ChevronUp, FileCode2, FileText, FolderOpen, Globe, LayoutList, ListTree, Loader2, LocateFixed, RefreshCw, RotateCcw, Search, SkipForward, Stamp, Trash2, Undo2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -724,7 +724,12 @@ export function MdListsPanel({
   const [viewMode, setViewMode] = useState<"cards" | "raw">(() => readPanelView());
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<PanelFilter>("all");
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [dragging, setDragging] = useState(false);
+
+  const toggleExpandJd = (id: string) => {
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const toggleViewMode = () => {
     setViewMode((prev) => {
@@ -757,6 +762,7 @@ export function MdListsPanel({
     setSeenDocPath(doc?.path ?? null);
     setQuery("");
     setFilter("all");
+    setExpandedIds({});
   }
 
   const restoredRef = useRef<string | null>(null);
@@ -878,7 +884,7 @@ export function MdListsPanel({
       if (filter === "unvisited" && (isApplied || isSkip || isOpen)) return false;
 
       if (q) {
-        const hay = `${item.title} ${item.subtitle} ${item.tags.join(" ")} ${item.group} ${item.note} ${item.href}`.toLowerCase();
+        const hay = `${item.title} ${item.subtitle} ${item.tags.join(" ")} ${item.group} ${item.note} ${item.jdSummary ?? ""} ${item.jdFull ?? ""} ${item.href}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -991,7 +997,7 @@ export function MdListsPanel({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="搜公司、岗位、城市或分组…"
+                  placeholder="搜公司、岗位、城市或 JD 关键词…"
                   aria-label="搜索清单条目"
                   className="h-7 w-full rounded-md border bg-background pr-6 pl-7 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-primary/60"
                 />
@@ -1098,7 +1104,7 @@ export function MdListsPanel({
                       <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/70">{grp.items.length}</span>
                     </div>
                   )}
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     {grp.items.map((item) => {
                       const match = itemMatches.get(item.id);
                       const openedAt = opened?.[item.href];
@@ -1107,11 +1113,16 @@ export function MdListsPanel({
                       const isCurrent = matchedTab ? matchedTab.id === activeTabId : samePage(currentUrl, item.href);
                       const ap = matchedTab ? autopilotStates?.[matchedTab.id] : undefined;
                       const visual = resolveCardStatus({ isCurrent, match, isSkipped, openedAt, ap });
-                      const subLine = [item.subtitle, ...item.tags].filter(Boolean).join(" · ");
-                      const hintLine = visual.hint || item.note;
+                      const jdSummary = item.jdSummary || item.note;
+                      const jdFull = item.jdFull || "";
+                      const isExpanded = !!expandedIds[item.id];
+                      const canExpandJd = Boolean(
+                        jdFull && (jdFull.length > jdSummary.length + 12 || jdFull.includes("\n") || jdFull.length > 95),
+                      );
                       const tooltip = [
                         item.title,
-                        subLine,
+                        item.subtitle,
+                        item.tags.join(" · "),
                         match ? `投递记录：${match.name}（${match.count} 个岗位 · ${match.ended ? "已结束" : match.stageLabel}）` : "",
                         openedAt ? `上次打开：${when(openedAt)}` : "",
                         matchedTab ? "点击切回已打开的标签页" : item.href,
@@ -1126,51 +1137,113 @@ export function MdListsPanel({
                             "group relative flex min-w-0 scroll-my-20 overflow-hidden rounded-lg border transition-colors",
                             isCurrent
                               ? "border-primary/50 bg-primary/[0.06] ring-1 ring-primary/25"
-                              : "border-border/70 bg-background hover:border-border hover:bg-muted/40",
+                              : "border-border/70 bg-background hover:border-border hover:bg-muted/35",
                             isSkipped && !isCurrent && "opacity-60",
                           )}
                         >
                           <span className={cn("w-1 shrink-0", visual.barClass)} aria-hidden />
-                          <button
-                            type="button"
-                            onClick={() => go(item.href)}
-                            className="flex min-w-0 flex-1 flex-col gap-0.5 px-2.5 py-1.5 text-left"
-                          >
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span
-                                className={cn(
-                                  "min-w-0 flex-1 truncate text-[13px] font-medium leading-snug text-foreground",
-                                  isSkipped && "line-through text-muted-foreground",
-                                )}
-                              >
-                                {item.title}
-                              </span>
-                              {visual.label && (
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <button
+                              type="button"
+                              onClick={() => go(item.href)}
+                              className="flex min-w-0 w-full flex-col gap-1 px-2.5 py-2 text-left"
+                            >
+                              {/* Row 1: Bold Company Name + Status Badge */}
+                              <div className="flex min-w-0 items-center gap-1.5">
                                 <span
                                   className={cn(
-                                    "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium leading-tight",
-                                    visual.badgeClass,
+                                    "min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-foreground",
+                                    isSkipped && "line-through text-muted-foreground",
                                   )}
                                 >
-                                  {visual.spinning && <Loader2 className="size-2.5 animate-spin" />}
-                                  {visual.label}
+                                  {item.title}
                                 </span>
+                                {visual.label && (
+                                  <span
+                                    className={cn(
+                                      "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium leading-tight",
+                                      visual.badgeClass,
+                                    )}
+                                  >
+                                    {visual.spinning && <Loader2 className="size-2.5 animate-spin" />}
+                                    {visual.label}
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Row 2: Specific Role / Link Role */}
+                              {item.subtitle && (
+                                <p
+                                  className={cn(
+                                    "line-clamp-2 text-[12px] font-medium leading-snug",
+                                    item.linkKind === "portal"
+                                      ? "text-muted-foreground"
+                                      : "text-foreground/85",
+                                  )}
+                                >
+                                  {item.subtitle}
+                                </p>
                               )}
-                            </div>
-                            {subLine && (
-                              <p className="truncate text-[11px] leading-snug text-muted-foreground">
-                                {subLine}
-                              </p>
+
+                              {/* Row 3: Compact City / Salary / Rule Tags */}
+                              {item.tags.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                  {item.tags.map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className="max-w-full truncate rounded bg-muted/75 px-1.5 py-px text-[10px] leading-tight text-muted-foreground"
+                                    >
+                                      {tag}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Row 4: Live Autopilot Status Hint */}
+                              {visual.hint && (
+                                <p className={cn(
+                                  "truncate text-[11px] leading-snug",
+                                  visual.kind === "attention" ? "text-rose-600 dark:text-rose-400" : visual.kind === "ready" ? "text-amber-700 dark:text-amber-300" : "text-sky-700 dark:text-sky-300",
+                                )}>
+                                  {visual.hint}
+                                </p>
+                              )}
+
+                              {/* Row 5: Collapsed JD / Core Requirements Summary */}
+                              {jdSummary && !isExpanded && (
+                                <p className="line-clamp-3 text-[11px] leading-relaxed text-muted-foreground">
+                                  {jdSummary}
+                                </p>
+                              )}
+                            </button>
+
+                            {/* Expanded Full JD Content (outside link button so reading/scrolling never navigates) */}
+                            {isExpanded && jdFull && (
+                              <div className="mx-2.5 mb-1.5 max-h-56 overflow-y-auto whitespace-pre-line rounded-md border border-border/60 bg-muted/45 px-2 py-1.5 text-[11px] leading-relaxed text-foreground/85">
+                                {jdFull}
+                              </div>
                             )}
-                            {hintLine && (
-                              <p className={cn(
-                                "truncate text-[11px] leading-snug",
-                                visual.kind === "attention" ? "text-rose-600 dark:text-rose-400" : visual.kind === "ready" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground/75",
-                              )}>
-                                {hintLine}
-                              </p>
+
+                            {/* Expand / Collapse JD Toggle */}
+                            {canExpandJd && (
+                              <div className="px-2.5 pb-1.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleExpandJd(item.id);
+                                  }}
+                                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] font-medium text-primary/85 hover:bg-primary/10 hover:text-primary"
+                                >
+                                  {isExpanded ? (
+                                    <>收起 JD<ChevronUp className="size-3" /></>
+                                  ) : (
+                                    <>展开 JD<ChevronDown className="size-3" /></>
+                                  )}
+                                </button>
+                              </div>
                             )}
-                          </button>
+                          </div>
 
                           <div className="pointer-events-none absolute top-1 right-1 flex items-center gap-0.5 rounded-md bg-background/95 px-0.5 py-0.5 opacity-0 shadow-xs ring-1 ring-border/70 backdrop-blur-xs transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
                             {openedAt && !match && !isSkipped && (

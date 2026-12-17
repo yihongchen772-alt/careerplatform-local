@@ -297,12 +297,9 @@ test("v3.3.0: 批量连投遇到岗位页交给领航，清单可选打开后自
   assert.match(view, /child\.batchMeta = tab\.batchMeta/, "the batch entry follows a form opened in a new tab");
   const browser = fs.readFileSync(path.join(__dirname, "../src/components/browser/embedded-browser.tsx"), "utf8");
   assert.match(browser, /async function openFromLists/);
-  assert.match(browser, /autoStarted: true/);
-  assert.match(browser, /opened\.reused/);
+  assert.match(browser, /const opened = await bridge\.openUrl\(url\)/);
+  assert.doesNotMatch(browser, /autoStarted: true/, "v4.0: opening a job from 清单 never auto-starts autopilot");
   assert.match(browser, /activeAp\?\.quietLook/);
-  const lists = fs.readFileSync(path.join(__dirname, "../src/components/lists/md-lists-client.tsx"), "utf8");
-  assert.match(lists, /cp\.lists\.autopilot/);
-  assert.match(lists, /打开岗位后自动领航/);
 });
 
 test("v3.3.0: 批量连投刚开的标签在首次导航提交前也算有页面（不再被整批跳过、卡在排队中）", () => {

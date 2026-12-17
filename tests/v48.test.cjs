@@ -31,9 +31,10 @@ test("the sidebar is short; the rest is one click away on 工具箱", () => {
   assert.ok(main <= 11, `sidebar links (with 工具箱 and 设置): ${main}`);
   const tools = read("src/lib/nav-tools.ts");
   for (const href of ["/interviews", "/question-banks", "/companies", "/compare", "/contacts", "/library", "/journey", "/personality", "/resume-drill"]) assert.match(tools, new RegExp(`href: "${href}"`));
-  assert.match(nav, /TOOL_LINKS\.some\(\(link\) => isActive\(link\.href\)\)/, "工具箱 lights up on its pages");
+  assert.match(nav, /TOOL_LINKS\.some\(\(link\) => !pinnedToolSet\.has\(link\.href\) && isActive\(link\.href\)\)/, "工具箱 lights up on its unpinned pages");
   assert.match(nav, /setMode\(dark \? "light" : "dark"\)/, "one-click light/dark");
-  assert.match(read("src/app/(dashboard)/tools/page.tsx"), /from "@\/lib\/nav-tools"/);
+  assert.match(read("src/app/(dashboard)/tools/page.tsx"), /<ToolsGrid/);
+  assert.match(read("src/components/tools/tools-grid.tsx"), /from "@\/lib\/nav-tools"/);
 });
 
 test("投递记录 opens on the list: no second 接下来, the numbers in one row, the tables folded", () => {

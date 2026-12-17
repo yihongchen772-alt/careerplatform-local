@@ -25,5 +25,5 @@ test("模拟面试 starts from an interview that is coming up; 简历版本 show
   const resumes = read("src/app/(dashboard)/resumes/page.tsx");
   assert.match(resumes, /row\.applied \+= 1/);
   assert.match(read("src/components/resumes/resume-list.tsx"), /投了 \$\{r\.applied\} 次 · 进面/);
-  assert.match(read("src/components/insights/funnel-card.tsx"), /现在停在：/);
+  assert.match(read("src/components/insights/funnel-card.tsx"), /当前停在：/);
 });

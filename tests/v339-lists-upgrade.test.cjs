@@ -87,6 +87,92 @@ test("v3.3.9 md-list-parse: extracts structured items from bullet lists and fall
   assert.equal(plain.length, 0);
 });
 
+test("v3.3.9 md-list-parse: extracts real company, job title, and JD from hierarchical company/job sections without generic label titles", () => {
+  const md = [
+    "## 第一部分：高薪私企 — 2 家",
+    "### 1A. 人形机器人与具身智能（2 家 · 3 岗）",
+    "#### 1. 银河通用 Galbot —— 🔥 S级首选（冲/中/稳兼备）",
+    "- **公司简介**：国内头部具身大模型与通用人形机器人独角兽。",
+    "- **参考薪酬档位**：行业校招参考约 35–55W/年。",
+    "- **校招入口与规则**：Moka 校招站实测在招；**限投 2 次**。 · [官方校招主页直达](https://app.mokahr.com/campus-recruitment/yinhetongyong/165930#/jobs)",
+    "- **✅ 简历命中点**：Isaac Sim 4.5 + PPO 策略 Sim-to-Real 部署精准命中。",
+    "",
+    "##### 岗位 1.1：强化学习算法工程师-工业方向（中偏冲 · 极度对口）",
+    "- **工作地点**：江苏·苏州市 · **Job ID**：`a8c37b66`",
+    "- **官网直达链接**：[https://app.mokahr.com/campus-recruitment/yinhetongyong/165930#/job/a8c37b66](https://app.mokahr.com/campus-recruitment/yinhetongyong/165930#/job/a8c37b66)",
+    "",
+    "**【岗位职责与任职要求（官网原文）】**",
+    "> 1. 参与机器人操作强化学习算法的研发与优化，实现抓取、装配任务。",
+    "> 2. 硕士及以上学历，熟练掌握 Python/C++ 及主流 RL 算法。",
+    "",
+    "#### 2. 宇树科技 Unitree —— 🔥 S级首选（冲刺）",
+    "- **参考薪酬档位**：运控/RL 算法硕约 35–55W/年。",
+    "- **多城/补充直链**：注：运动控制算法工程师（校招）另有 [上海链接](https://unitree.zhiye.com/campus/detail?jobAdId=sh1) 与 [杭州链接](https://unitree.zhiye.com/campus/detail?jobAdId=hz1)。",
+    "",
+    "## 第二部分：在华高薪外企 — 1 家",
+    "### 1. NVIDIA 英伟达中国（美资 AI/机器人仿真绝对龙头 · 上海/北京/深圳｜硕士约 55–80W+ RMB）",
+    "- **岗位名称**：`NVIDIA 2027 NCG: Autonomous Vehicles and Robotics`",
+    "- **Job ID**：`JR2024109` ｜ **实测工作城市**：上海 / 北京 / 深圳",
+    "- **官网直达链接**：https://nvidia.wd5.myworkdayjobs.com/job/JR2024109",
+    "- **【官网 JD 实测核心原文摘录】**：",
+    "  > 基于 Isaac Sim & Isaac Lab 构建物理仿真与 Sim-to-Real 迁移。",
+    "",
+    "## 第三部分：高薪国企 & 顶级实验室 — 1 家",
+    "### 2. 北京通用人工智能研究院 BIGAI（北京市新型研发机构 · 朱松纯院士领衔｜北京｜硕士约 35–50W + 强京户）",
+    "- **核验状态与入口**：实测 active ｜ 总入口：https://app.mokahr.com/campus-recruitment/bigai-ai/170593#/jobs",
+    "1. **`算法工程师（强化学习）`**｜Job ID：`8696714c`｜城市：**北京**",
+    "   - **官网直达**：https://app.mokahr.com/campus-recruitment/bigai-ai/170593#/job/8696714c",
+    "   - **实测 JD 核心原文要点**：负责人形运动控制、自研 RL/模仿学习开发训练与奖励函数设计。",
+  ].join("\n");
+
+  const items = listParse.extractListItems(mdLite.parseMarkdown(md));
+  assert.equal(items.length, 7);
+
+  // Never use generic field labels as card titles
+  for (const item of items) {
+    assert.doesNotMatch(item.title, /^(?:校招入口与规则|官网直达链接|官网直达|多城\/补充直链|核验状态与入口|校招总入口)/);
+  }
+
+  // 1. Galbot portal
+  assert.equal(items[0].title, "银河通用 Galbot");
+  assert.equal(items[0].subtitle, "官方校招主页");
+  assert.equal(items[0].linkKind, "portal");
+  assert.ok(items[0].tags.includes("限投2次"));
+  assert.ok(items[0].tags.includes("35–55W"));
+  assert.match(items[0].jdSummary, /限投 2 次/);
+
+  // 2. Galbot job 1.1 with blockquote JD
+  assert.equal(items[1].title, "银河通用 Galbot");
+  assert.equal(items[1].subtitle, "强化学习算法工程师-工业方向");
+  assert.equal(items[1].linkKind, "job");
+  assert.ok(items[1].tags.includes("江苏·苏州市"));
+  assert.match(items[1].jdSummary, /参与机器人操作强化学习算法/);
+  assert.match(items[1].jdFull, /Python\/C\+\+/);
+  assert.equal(items[1].mdLink.company, "银河通用 Galbot");
+
+  // 3 & 4. Unitree multi-city extra links
+  assert.equal(items[2].title, "宇树科技 Unitree");
+  assert.equal(items[2].subtitle, "运动控制算法工程师（校招） · 上海链接");
+  assert.equal(items[2].linkKind, "extra");
+  assert.equal(items[3].title, "宇树科技 Unitree");
+  assert.equal(items[3].subtitle, "运动控制算法工程师（校招） · 杭州链接");
+
+  // 5. NVIDIA single-job section with cleaned company name & nested quote JD
+  assert.equal(items[4].title, "NVIDIA 英伟达中国");
+  assert.equal(items[4].subtitle, "NVIDIA 2027 NCG: Autonomous Vehicles and Robotics");
+  assert.ok(items[4].tags.includes("上海 / 北京 / 深圳"));
+  assert.ok(items[4].tags.includes("55–80W+"));
+  assert.match(items[4].jdSummary, /Isaac Sim & Isaac Lab/);
+
+  // 6 & 7. BIGAI portal + numbered job with nested JD bullet
+  assert.equal(items[5].title, "北京通用人工智能研究院 BIGAI");
+  assert.equal(items[5].subtitle, "官方校招主页");
+  assert.equal(items[6].title, "北京通用人工智能研究院 BIGAI");
+  assert.equal(items[6].subtitle, "算法工程师（强化学习）");
+  assert.ok(items[6].tags.includes("北京"));
+  assert.match(items[6].jdSummary, /自研 RL\/模仿学习/);
+});
+
 test("v3.3.9 md-list-progress: supports toggleSkipped, unmarkVisited and nextUnvisited skipping", () => {
   const store = memoryStore();
   const file = "/lists/fall.md";
@@ -141,10 +227,13 @@ test("v3.3.9 browser & lists integration: no auto-start on page open, unified on
   assert.doesNotMatch(openPanelBody, /setListsPanel\(false\)/);
   assert.doesNotMatch(openAgentBody, /setListsPanel\(false\)/);
 
-  // MdListsPanel supports card/raw toggle, search, filter pills, drag-drop, and tab reuse
+  // MdListsPanel supports card/raw toggle, search, filter pills, drag-drop, JD expand/collapse, and tab reuse
   assert.match(lists, /extractListItems/);
   assert.match(lists, /toggleSkipped/);
   assert.match(lists, /unmarkVisited/);
   assert.match(lists, /onSwitchTab/);
   assert.match(lists, /appliedVersion/);
+  assert.match(lists, /展开 JD/);
+  assert.match(lists, /收起 JD/);
+  assert.match(lists, /item\.jdSummary/);
 });

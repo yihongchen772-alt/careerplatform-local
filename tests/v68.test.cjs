@@ -498,9 +498,9 @@ test("v1.69.2: Apple/iOS + Google/Android UI styles, distinct light/dark palette
   assert.match(css, /\[data-style="pixel"\] \.app-sidebar/);
 
   const navSrc = fs.readFileSync(path.resolve(__dirname, "../src/components/dashboard/nav.tsx"), "utf8");
-  assert.match(navSrc, /QuickThemeSwitcher/);
+  assert.match(navSrc, /QuickThemeGallery/);
   assert.match(navSrc, /nav-item-chip/);
-  assert.match(navSrc, /THEME_PRESETS/);
+  assert.match(navSrc, /ThemePackGrid/);
 });
 
 test("v1.69.3: BUILT_IN_BOARDS focuses exclusively on Moka, Beisen (zhiye.com), and Feishu ATS boards", () => {

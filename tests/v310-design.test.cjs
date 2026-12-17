@@ -45,7 +45,7 @@ test("v3.1: every sidebar, 新建 and 工具箱 entry has a tone that compass.cs
 
   const nav = read("src/components/dashboard/nav.tsx");
   const tools = read("src/lib/nav-tools.ts");
-  const hrefs = [...nav.matchAll(/\{ href: "(\/[a-z-]+)", label:/g), ...tools.matchAll(/\{ href: "(\/[a-z-]+)", label:/g)].map((m) => m[1]);
+  const hrefs = [...nav.matchAll(/\{\s*href:\s*"(\/[a-z-]+)",\s*label:/g), ...tools.matchAll(/\{\s*href:\s*"(\/[a-z-]+)",\s*label:/g)].map((m) => m[1]);
   assert.ok(hrefs.length >= 20, `found the nav and tool links (${hrefs.length})`);
   const mapped = read("src/lib/nav-tone.ts");
   for (const href of hrefs) {
@@ -57,8 +57,10 @@ test("v3.1: every sidebar, 新建 and 工具箱 entry has a tone that compass.cs
   const createTones = [...nav.matchAll(/\{ thing: "[a-z]+", path: "[^"]+",[^}]*tone: "([a-z]+)" \}/g)].map((m) => m[1]);
   assert.equal(createTones.length, 4, "every 新建 item declares a tone");
   for (const tone of createTones) assert.ok(defined.has(tone), `新建 tone ${tone} is styled`);
-  assert.match(read("src/components/layout/dashboard-main.tsx"), /data-tone=\{toneForPath\(pathname\)\}/, "the page title tile takes the tone");
-  assert.match(read("src/app/(dashboard)/tools/page.tsx"), /data-tone=\{toneForPath\(href\)\}/);
+  const dashboardMain = read("src/components/layout/dashboard-main.tsx");
+  assert.match(dashboardMain, /const tone = toneForPath\(pathname\)/, "the page computes the tone from pathname");
+  assert.match(dashboardMain, /data-tone=\{tone\}/, "the page title tile takes the tone");
+  assert.match(read("src/components/tools/tools-grid.tsx"), /data-tone=\{toneForPath\(tool\.href\)\}/);
 });
 
 test("v3.1: glass is soft or clear, stored, applied before paint and by applyTheme", () => {
