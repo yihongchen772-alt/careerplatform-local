@@ -453,7 +453,7 @@ export function EmbeddedBrowser({
     const leftEmpty = (status: DesktopBridgeAutofillStatus | null | undefined) => [...new Set((status?.details || [])
       // Everything still empty goes to 小欧 (身份证、家庭成员、内推码 included: it fills from 库 or says where to save it);
       // only what the user typed or the page already had stays out.
-      .filter((d) => d.source === "manual" && !/保持不动|页面已有内容|选不到时才/.test(d.state))
+      .filter((d) => d.source === "manual" && !/保持不动|页面已有内容|选不到时才|没有可以空着/.test(d.state))
       .map((d) => d.label)
       .filter(Boolean))];
     const skippedModules = FILL_MODULES.filter(({ id }) => !fillModules.includes(id)).map(({ label }) => label);

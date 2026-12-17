@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>实习经历与工作经历分成两个模块</title>
+<style>
+body{font:14px sans-serif;max-width:860px;margin:20px auto}
+.form-item{display:flex;gap:10px;align-items:center;margin:6px 0}.form-item__title{width:120px;text-align:right;color:#555}
+.form-item__control{flex:1}.phoenix-input__input{width:100%;padding:5px;box-sizing:border-box}
+.sec{font-weight:600;margin-top:18px}.add-row span{color:#2563eb;cursor:pointer}
+.group{border-top:1px dashed #ddd;padding-top:6px}
+</style></head>
+<body>
+<!-- Made-up page: separate 实习经历 and 工作经历 modules, one group each, more only after 「添加X」 (Moka / 国企 forms). -->
+<div id="modules"></div>
+<script>
+const MODULES = [
+  ["edu", "教育经历", ["学校名称", "学历", "专业名称", "开始时间", "结束时间"]],
+  ["intern", "实习经历", ["公司名称", "职位名称", "开始时间", "结束时间", "工作内容"]],
+  ["work", "工作经历", ["公司名称", "职位名称", "开始时间", "结束时间", "工作内容", "离职原因"]],
+];
+const root = document.getElementById("modules");
+function group(key, n, labels) {
+  const g = document.createElement("div");
+  g.className = "group";
+  g.innerHTML = labels.map((label, i) => '<div class="fields-col"><div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">' + label + '</label></div><div class="form-item__control"><div class="phoenix-input"><input id="' + key + n + '-' + i + '" class="phoenix-input__input" type="text" placeholder="请输入"></div></div></div></div>').join("");
+  return g;
+}
+for (const [key, title, labels] of MODULES) {
+  const sec = document.createElement("div");
+  sec.innerHTML = '<div class="sec">' + title + '</div><div class="groups"></div><div class="add-row"><span>添加' + title + '</span></div>';
+  const groups = sec.querySelector(".groups");
+  groups.appendChild(group(key, 0, labels));
+  // React re-renders the module on 添加: what was typed survives only in state, as on the real page.
+  sec.querySelector(".add-row span").addEventListener("click", () => setTimeout(() => groups.appendChild(group(key, groups.children.length, labels)), 120));
+  root.appendChild(sec);
+}
+</script>
+</body></html>

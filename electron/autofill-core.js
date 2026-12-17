@@ -5392,6 +5392,10 @@ function resolveRepeatField(field, rowIndexes) {
   if (rangePart && info.kind === "range") info = { ...info, kind: rangePart };
   // A stray "预计毕业时间" in 基本信息 must not push the education blocks
   // below it down a row, so in-block and loose fields count separately.
+  if (info.group === "experience" && rowIndexes?.get("__expSplit")) {
+    const pick = experienceSectionPick(section);
+    if (pick) info = { ...info, pick };
+  }
   const pickTag = info.pick ? `:${info.pick}` : "";
   // 听说 and 读写 are two levels of the same language row, each counted on its own.
   // 学历 (本科/硕士) and 学位 (工学硕士) are two boxes of the same row: each counts on its own.
@@ -5726,7 +5730,7 @@ function repeatFieldValue(field, info, profile) {
   }
   if (info.all && info.kind === "summary") {
     if (info.summaryText) return info.summaryText;
-    const rows = rowsForGroup(profile, info.group);
+    const rows = repeatRowsFor(profile, info);
     return rows.map((_, row) => repeatFieldValue(field, { ...info, all: false, row }, profile)).filter(Boolean).join(info.group === "skill" ? "；" : "\n\n") || profile.summaries?.[info.group] || null;
   }
   if (info.group === "paper") {
@@ -5917,7 +5921,7 @@ function repeatFieldValue(field, info, profile) {
     return matchFieldOption(field, value);
   }
   if (info.group === "experience") {
-    const experience = (profile.experiences || [])[info.row];
+    const experience = experienceRows(profile, info.pick)[info.row];
     if (!experience) return null;
     if (info.kind === "city") return matchFieldOption(field, experience.city || experience.location || null);
     if (info.kind === "jobType") {
@@ -6197,13 +6201,27 @@ function savedRecordsOnPage(profile, pageText) {
 
 // `savedGroups`: modules this run just saved an entry of. Their cards count
 // even with the form gone (a pop-up closes once its entry is saved).
+// A box inside a 实习 / 工作经历 list: not Moka's 「工作经验」 dropdown (在校生 / 应届毕业生) in 个人信息,
+// whose own label is all the section it has.
+function inExperienceList(field) {
+  const section = String(field.section || "").replace(/[\s*＊:：]/g, "");
+  return sectionGroup(field.section || "") === "experience" && !isWorkYearsChoice(field) && section !== String(field.label || "").replace(/[\s*＊:：]/g, "");
+}
+
+// A page with a 实习经历 module and a 工作经历 module of its own: the two count their rows apart.
+function markExperienceSplit(fields, rowIndexes) {
+  const picks = new Set((fields || []).filter(inExperienceList).map((field) => experienceSectionPick(field.section)).filter(Boolean));
+  if (picks.has("intern") && picks.has("work")) rowIndexes.set("__expSplit", 1);
+}
+
 function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) {
   const rowIndexes = new Map(), repeats = new Map(), blocks = new Map();
+  markExperienceSplit(fields, rowIndexes);
   for (const field of fields) {
     const info = resolveRepeatField(field, rowIndexes);
     if (!info) continue;
     repeats.set(field.id, info);
-    if (!blocks.has(info.blockKey)) blocks.set(info.blockKey, { id: info.blockKey, group: info.group, row: info.row, fields: [] });
+    if (!blocks.has(info.blockKey)) blocks.set(info.blockKey, { id: info.blockKey, group: info.group, row: info.row, fields: [], ...(info.pick && info.group === "experience" ? { pick: info.pick } : {}) });
     blocks.get(info.blockKey).fields.push(field);
   }
   // How many 教育经历 slots the page has: an exchange row only gets one when every row fits.
@@ -6226,7 +6244,7 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
   const reserved = new Map();
   const deferredAmbiguous = [];
   for (const block of blocks.values()) {
-    const rows = rowsForGroup(profile, block.group);
+    const rows = repeatRowsFor(profile, block);
     const known = block.fields.filter((field) => field.hasValue && field.currentValue && ["name", "title", "company", "school", "major", "role", "degree", "journal", "issuer", "number", "start", "end", "date", "publishDate"].includes(repeats.get(field.id).kind));
     if (!known.length) continue;
     const normalized = (value) => String(value || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
@@ -6268,8 +6286,8 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
     if (candidates.length === 1) {
       block.unmatched = false;
       block.row = candidates[0].index;
-      if (!reserved.has(block.group)) reserved.set(block.group, new Set());
-      reserved.get(block.group).add(block.row);
+      if (!reserved.has(listOf(block))) reserved.set(listOf(block), new Set());
+      reserved.get(listOf(block)).add(block.row);
       block.anchored = true;
     } else if (candidates.length > 1) {
       deferredAmbiguous.push({ block, candidates });
@@ -6281,8 +6299,8 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
   // When multiple education/experience rows share the same school/company (e.g., Bachelor + Master
   // at the same university), disambiguate sequentially across page blocks by unused row index / degree order.
   for (const { block, candidates } of deferredAmbiguous) {
-    if (!reserved.has(block.group)) reserved.set(block.group, new Set());
-    const used = reserved.get(block.group);
+    if (!reserved.has(listOf(block))) reserved.set(listOf(block), new Set());
+    const used = reserved.get(listOf(block));
     const unused = candidates.filter((c) => !used.has(c.index));
     const blockDegreeHint = block.fields.map((f) => repeats.get(f.id)?.degreeHint || 0).find(Boolean) || 0;
     const picked = (blockDegreeHint ? unused.find((c) => degreeLevel(c.row?.degree) === blockDegreeHint) : null) || unused[0] || null;
@@ -6313,16 +6331,16 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
   const remapped = new Map();
   for (const block of blocks.values()) {
     if (!block.anchored) {
-      const key = `${block.group}:${block.row}`;
+      const key = `${listOf(block)}:${block.row}`;
       if (!remapped.has(key)) {
-        const used = reserved.get(block.group) || new Set();
-        const rows = rowsForGroup(profile, block.group);
+        const used = reserved.get(listOf(block)) || new Set();
+        const rows = repeatRowsFor(profile, block);
         let row = block.row;
         // Past the last record because earlier blocks the page already filled
         // with something else used up the count (埃夫特: 工作经历 ×2 parsed from
         // the résumé, then an empty 实习经历): the first record nobody holds.
         if (used.has(row) || row >= rows.length) row = rows.findIndex((_, index) => !used.has(index));
-        if (row >= 0) { used.add(row); reserved.set(block.group, used); }
+        if (row >= 0) { used.add(row); reserved.set(listOf(block), used); }
         // Every record is already saved on the page: nothing left for this
         // empty form (filling the first one again would duplicate it).
         else if (rowIndexes.get(`${block.group}:saved`)) row = rows.length;
@@ -6355,7 +6373,7 @@ function classifyRepeatBlocks(fields, profile, pageText = "", savedGroups = []) 
     if (!block.anchored) {
       const refs = new Set(block.fields.map((field) => (profile.mappings || []).find((item) => item.fieldKey === field.mappingKey)?.ref).filter((ref) => ref?.startsWith(`row:${block.group}:`)).map((ref) => ref.slice(0, ref.lastIndexOf(":"))));
       if (refs.size === 1) {
-        const record = rowsForGroup(profile, block.group, true).find((row) => refs.has(recordReference(block.group, row)));
+        const record = repeatRowsFor(profile, block, true).find((row) => refs.has(recordReference(block.group, row)));
         if (record) for (const field of block.fields) repeats.get(field.id).record = record;
       }
     }
@@ -6369,7 +6387,7 @@ function previewRecordBlocks(blocks, repeats, profile) {
     id: block.id, label: `${labels[block.group]} · ${block.fields[0].section || `第 ${index + 1} 段`}`,
     note: block.unmatched ? "网页已有的名称或日期无法唯一匹配，请核对这段经历后选择来源" : "整段选择一条经历，已有内容保持不动",
     fieldIds: block.fields.map((field) => field.id),
-    choices: rowsForGroup(profile, block.group, true).map((row, rowIndex) => {
+    choices: repeatRowsFor(profile, block, true).map((row, rowIndex) => {
       const ref = recordReference(block.group, row);
       const one = { ...profile, [listKey(block.group)]: [row] };
       return { ref, label: [row.school || row.company || row.title || row.name || `经历 ${rowIndex + 1}`, row.role || row.degree || row.level || row.journal || row.issuer, row.start || row.date || row.publishDate, row.__memoryLabel].filter(Boolean).join(" · "),
@@ -6394,6 +6412,61 @@ function isOtherChoiceBox(field) {
   return /^(?:本科|硕士|博士|研究生)?(?:其他|其它)(?:学校|院校|专业|院系|学院|资质(?:[/／]证书)?|证书|行业|城市|地点)(?:名称|说明)?\d*$/.test(bareLabel(field));
 }
 
+// 「实习经历」和「工作经历」分成两个模块的页面（Moka、国企）：每段经历只进一边。
+const INTERN_SECTION = /实习|internship/i;
+const WORK_SECTION = /工作经历|工作经验|全职|职业经历|工作履历|职业履历|从业经历|任职履历|work experience|employment/i;
+function experienceSectionPick(section) {
+  const text = String(section || "");
+  if (INTERN_SECTION.test(text) && !WORK_SECTION.test(text)) return "intern";
+  if (WORK_SECTION.test(text) && !INTERN_SECTION.test(text)) return "work";
+  return "";
+}
+function monthNumber(value) {
+  const match = /(\d{4})(?:\D{1,3}(\d{1,2}))?/.exec(String(value || ""));
+  return match ? Number(match[1]) * 12 + (Number(match[2] || 1) - 1) : null;
+}
+/** 实习 or 全职: the title says so, else whether it began while she was studying (a summer
+ *  between two degrees still counts; years of work between them do not). */
+function isInternshipRow(row, profile) {
+  const text = `${row?.role || ""} ${row?.company || ""}`;
+  if (/实习|intern/i.test(text)) return true;
+  if (/全职|正式员工|full.?time/i.test(text)) return false;
+  const start = monthNumber(row?.start);
+  const spans = (profile?.education || [])
+    .map((edu) => [monthNumber(edu?.start), /至今|现在|now|present/i.test(String(edu?.end || "")) ? Infinity : monthNumber(edu?.end)])
+    .filter(([from, to]) => from !== null || to !== null)
+    .map(([from, to]) => [from ?? -Infinity, to ?? Infinity])
+    .sort((a, b) => a[0] - b[0]);
+  if (start === null || !spans.length) return true;
+  const merged = [];
+  for (const span of spans) {
+    const last = merged[merged.length - 1];
+    if (last && span[0] - last[1] <= 6) last[1] = Math.max(last[1], span[1]);
+    else merged.push([...span]);
+  }
+  return merged.some(([from, to]) => start >= from - 3 && start <= to);
+}
+function experienceRows(profile, pick, rows = profile?.experiences || []) {
+  return pick === "intern" ? rows.filter((row) => isInternshipRow(row, profile)) : pick === "work" ? rows.filter((row) => !isInternshipRow(row, profile)) : rows;
+}
+/** The saved rows a repeated box (or block) takes its value from: on a split page, 实习 or 全职 only. */
+function repeatRowsFor(profile, info, includeLibrary = false) {
+  const rows = rowsForGroup(profile, info.group, includeLibrary);
+  return info.group === "experience" && info.pick ? experienceRows(profile, info.pick, rows) : rows;
+}
+/** On a page with 实习经历 and 工作经历 apart, the name of the one this box is in when nothing saved
+ *  belongs there (no full-time job, say); "" otherwise. */
+function emptySplitList(field, rowIndexes, profile) {
+  if (!rowIndexes?.get("__expSplit") || !inExperienceList(field)) return "";
+  const pick = experienceSectionPick(field.section);
+  if (!pick || experienceRows(profile, pick).length) return "";
+  return pick === "work" ? "毕业后的全职工作经历" : "实习经历";
+}
+/** The page list a box belongs to: 「experience:intern」 and 「experience:work」 on a split page. */
+function listOf(info) {
+  return info?.group === "experience" && info.pick ? `experience:${info.pick}` : info?.group;
+}
+
 // How many saved rows a repeated box could take its value from (专利 only counts patents).
 function repeatPoolSize(profile, info) {
   if (info.group === "paper") {
@@ -6403,7 +6476,7 @@ function repeatPoolSize(profile, info) {
   }
   if (info.group === "award" && info.pick === "certificate") return certificationRows(profile).length + (profile.awards || []).filter((item) => CERT_AWARD.test(item?.name || "")).length;
   if (info.group === "award" && info.pick) return (profile.awards || []).filter((item) => (info.pick === "scholarship" ? SCHOLARSHIP_AWARD : HONOR_AWARD).test(item?.name || "")).length;
-  return rowsForGroup(profile, info.group).length;
+  return repeatRowsFor(profile, info).length;
 }
 const EMPTY_MODULE_NAMES = { paper: "论文、专利", award: "获奖", certification: "证书", campus: "校园经历", project: "项目经历", experience: "实习经历", skill: "技能", language: "语言成绩" };
 
@@ -6455,7 +6528,9 @@ function missingRepeatCounts(profile, rowIndexes, all = false, forExpand = false
     // A 交换 row is asked for too (she lists it on forms that take every row); a page that can't
     // add the slot puts the degrees first instead (see educationRows).
     ["education", "school", cap("education", educationRows(profile).length), "教育经历"],
-    ["experience", "company", cap("experience", (profile.experiences || []).length), "实习/工作经历"],
+    ...(rowIndexes?.get("__expSplit")
+      ? [["experience:intern", "company", experienceRows(profile, "intern").length, "实习经历"], ["experience:work", "company", experienceRows(profile, "work").length, "工作经历"]]
+      : [["experience", "company", cap("experience", (profile.experiences || []).length), "实习/工作经历"]]),
     ["project", "name", cap("project", (profile.projects || []).length), "项目经历"],
     ["award", "name", cap("award", (profile.awards || []).length), "获奖情况"],
     ["campus", "name", cap("campus", (profile.campus || []).length), "校园经历"],
@@ -6477,7 +6552,9 @@ function emptyModules(profile, rowIndexes, fields) {
   const present = (group) => [...rowIndexes.keys()].some((key) => key.startsWith(`${group}:`) && rowIndexes.get(key) > 0);
   const lists = [
     ["education", (profile.education || []).filter((row) => row?.school).length, "教育经历"],
-    ["experience", (profile.experiences || []).length, "实习/工作经历"],
+    ...(rowIndexes?.get("__expSplit")
+      ? [["experience:intern", experienceRows(profile, "intern").length, "实习经历"], ["experience:work", experienceRows(profile, "work").length, "工作经历"]]
+      : [["experience", (profile.experiences || []).length, "实习/工作经历"]]),
     ["project", (profile.projects || []).length, "项目经历"],
     ["award", (profile.awards || []).length, "获奖情况"],
     ["campus", (profile.campus || []).length, "校园经历"],
@@ -6496,6 +6573,7 @@ function emptyModules(profile, rowIndexes, fields) {
 }
 /** The 填写范围 module a page module belongs to. */
 function moduleOfGroup(group) {
+  group = String(group || "").split(":")[0];
   return group === "social" || group === "language" ? "basic" : group === "selfIntro" ? "questions" : group === "paper" || group === "certification" ? "award" : group;
 }
 
@@ -6523,7 +6601,12 @@ async function clickAddBlock(group, dryRun = false) {
     paper: /论文|专著|专利|学术成果|科研成果|著作|出版物|publications?|papers?|patents?/i,
     certification: /技能证书|资格证书|职业资格|专业证书|证书|certifications?|certificates?|licenses?/i,
   };
-  const words = GROUP_WORDS[group];
+  // 「experience:intern」 / 「experience:work」: a page with both modules, each with its own 「添加」.
+  const [baseGroup, listPick] = String(group).split(":");
+  group = baseGroup;
+  const words = listPick === "intern" ? /实习|internship/i
+    : listPick === "work" ? /工作经历|工作经验|全职|职业经历|工作履历|职业履历|从业经历|任职履历|work experience|employment/i
+      : GROUP_WORDS[group];
   const ADD = /^(?:[+＋]\s*)?(?:添加|新增|增加|继续添加|再添加|再加一条|加一条|追加|add(?:\s+another)?\b)|^[+＋]\s*(?:教育|学历|实习|工作|项目|课题|获奖|荣誉|校园|实践|社团|技能|语言|证书|论文|专著|专利|学术|一条|一段)/i;
   const NEVER_ADD = /附件|简历|作品集|文件|图片|照片|头像|标签|备注|提交|投递|保存|删除|取消|清空|attachment|resume|file|upload|submit|delete|remove/i;
   const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
@@ -6570,6 +6653,8 @@ async function clickAddBlock(group, dryRun = false) {
       if (group === "award" && /技能证书|资格证书|职业资格|专业证书/.test(`${text} ${ctx}`) && !/获奖|荣誉|奖项/.test(text)) return false;
       if (group === "certification" && /语言|外语|英语/.test(`${text} ${ctx}`) && !/技能证书|资格证书/.test(text)) return false;
       if (group === "experience" && /在校实践|校内实践/.test(`${text} ${ctx}`) && !/实习|工作/.test(text)) return false;
+      if (listPick === "work" && /实习|internship/i.test(`${text} ${ctx}`)) return false;
+      if (listPick === "intern" && /工作经历|工作经验|全职|work experience|employment/i.test(text)) return false;
       if (words.test(text)) return true;
       // If the button text itself explicitly names another module (e.g. "+ 添加获奖情况"), never click it via ctx.
       if (otherWords.some((re) => re.test(text))) return false;
@@ -6744,7 +6829,7 @@ function repeatFieldGoesToAi(info, profile) {
     return !!(row && !row.responsibilities && row.description);
   }
   if (["description", "responsibilities", "summary", "link", "teamSize", "thesis", "tier", "tierYes"].includes(info.kind)) return false;
-  const saved = info.group === "education" ? educationRows(profile) : info.group === "experience" ? profile.experiences || [] : profile.projects || [];
+  const saved = info.group === "education" ? educationRows(profile) : info.group === "experience" ? experienceRows(profile, info.pick) : profile.projects || [];
   return saved.length === 0 && info.row === 0 && !info.degreeHint && !info.nthDegree;
 }
 
@@ -8873,6 +8958,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     let multiSelectUnmatchedCount = 0;
     const excluded = new Set();
     const outside = new Set();
+    const splitEmpty = new Set();
     const social = socialValues(fields, profile);
     for (const field of fields) {
       // Classify before skipping prefilled fields: a filled first education
@@ -8884,6 +8970,12 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       }
       if (!modules.has(fieldModule(field, repeat))) {
         excluded.add(field.id);
+        continue;
+      }
+      // 工作经历 of its own beside 实习经历, and no full-time job saved: nothing in it is hers to fill
+      // (离职原因、汇报对象 included), so it stays empty instead of borrowing an internship.
+      if (!field.hasValue && emptySplitList(field, rowIndexes, profile)) {
+        splitEmpty.add(field.id);
         continue;
       }
       const atsKey = field.mappingKey || field.id;
@@ -8984,13 +9076,13 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       const structured = repeatCtx ? repeatFieldValue(field, repeatCtx, profile) : null;
       if (structured) {
         const named = repeat.group === "education" ? namedEducationRow(educationRows(profile), repeat) : undefined;
-        const row = repeat.record || (named === undefined ? rowsForGroup(profile, repeat.group)[repeat.row] : named);
+        const row = repeat.record || (named === undefined ? repeatRowsFor(profile, repeat)[repeat.row] : named);
         const alts = repeat.group === "skill" && repeat.kind === "level"
           ? skillLevelAlternatives(structured)
           : field.tag === "custom-select" || field.tag === "select"
             ? customValueAlternatives(structured, repeat.kind, field)
             : degreeAlternatives(field, structured);
-        pairs.push({ id: field.id, value: structured, source: "profile", label: field.label, tag: field.tag, ref: repeat.all && (repeat.summaryText || !rowsForGroup(profile, repeat.group).length) ? repeat.summaryRef || `summary:${repeat.group}` : row && !repeat.all ? `${recordReference(repeat.group, row)}:${repeat.kind}` : "", alternatives: alts, ...(atsAutoParsed ? { forceOverwrite: true } : {}) });
+        pairs.push({ id: field.id, value: structured, source: "profile", label: field.label, tag: field.tag, ref: repeat.all && (repeat.summaryText || !repeatRowsFor(profile, repeat).length) ? repeat.summaryRef || `summary:${repeat.group}` : row && !repeat.all ? `${recordReference(repeat.group, row)}:${repeat.kind}` : "", alternatives: alts, ...(atsAutoParsed ? { forceOverwrite: true } : {}) });
         continue;
       }
       // Confirmed semantic memories can fill row 0 (e.g. school alias) or supplemental
@@ -9374,12 +9466,13 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     // An empty form below saved cards with no record left for it.
     const allSavedOnPage = (field) => {
       const repeat = repeats.get(field.id);
-      return !!repeat && !field.hasValue && !filledSet.has(field.id) && !!rowIndexes.get(`${repeat.group}:saved`) && repeat.row >= rowsForGroup(profile, repeat.group).length;
+      return !!repeat && !field.hasValue && !filledSet.has(field.id) && !!rowIndexes.get(`${repeat.group}:saved`) && repeat.row >= repeatRowsFor(profile, repeat).length;
     };
     const emptyModule = (field) => {
+      if (splitEmpty.has(field.id)) return emptySplitList(field, rowIndexes, profile);
       const repeat = repeats.get(field.id);
       if (!repeat || !EMPTY_MODULE_NAMES[repeat.group] || field.hasValue || field.userEdited || filledSet.has(field.id) || pairs.some((p) => p.id === field.id)) return "";
-      return repeatPoolSize(profile, repeat) === 0 ? (repeat.group === "paper" && repeat.pick === "patent" ? "专利" : EMPTY_MODULE_NAMES[repeat.group]) : "";
+      return repeatPoolSize(profile, repeat) === 0 ? (repeat.group === "paper" && repeat.pick === "patent" ? "专利" : repeat.group === "experience" && repeat.pick === "work" ? "毕业后的全职工作经历" : repeat.group === "experience" && repeat.pick === "intern" ? "实习经历" : EMPTY_MODULE_NAMES[repeat.group]) : "";
     };
     const details = fields.map((field) => excluded.has(field.id)
       ? { label: field.section ? `${field.section} · ${displayLabel(field)}` : displayLabel(field), id: field.id, state: "未勾选此模块，已跳过", source: "excluded" }
@@ -9546,7 +9639,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     if (pickOnPageCount > 0) parts.push(`${pickOnPageCount} 个日期只能在网页上点选`);
     if (multiSelectUnmatchedCount > 0) parts.push(`${multiSelectUnmatchedCount} 个多选框没有对应资料，请在网页上点选`);
     const attempted = repeatedEmpty + filled.length + neverGuessCount + thirdPartyCount + pickOnPageCount + multiSelectUnmatchedCount + alreadyFilled + failed.length + skipped.length;
-    const stillManual = fields.length - excluded.size - attempted;
+    const stillManual = fields.length - excluded.size - splitEmpty.size - attempted;
     if (stillManual > 0) {
       parts.push(aiError ? `${stillManual} 个字段没能自动填（${aiError}）` : `${stillManual} 个字段简历里没有对应信息，需要自己填`);
     }
@@ -9628,9 +9721,9 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     // 没有「添加」可点：这类栏目一次只有一张空表，存了这段才出下一段。
     // 这一轮替你存过的栏目，最后一段也一并存上，不留半截。
     if (options.saveBlocks && !options.region && !onlyKeys && !options.modal && round < maxRounds && adapter.stillOnPage(initialUrl)) {
-      const rows = missingRepeatCounts(profile, rowIndexes, true).filter(({ group }) => modules.has(group));
+      const rows = missingRepeatCounts(profile, rowIndexes, true).filter(({ group }) => modules.has(moduleOfGroup(group)));
       for (const { group, label, shown } of rows.filter(({ group }) => missing.some((row) => row.group === group) || group in saveGuard)) {
-        const blockKeys = new Set(filled.filter((id) => repeats.get(id)?.group === group).map((id) => repeats.get(id).blockKey));
+        const blockKeys = new Set(filled.filter((id) => listOf(repeats.get(id)) === group).map((id) => repeats.get(id).blockKey));
         if (!blockKeys.size) continue;
         if (stalled(group)) { guardStop = label; continue; }
         const ids = fields.filter((field) => blockKeys.has(repeats.get(field.id)?.blockKey)).map((field) => field.id);
@@ -9831,6 +9924,7 @@ async function saveCorrectionsCore(adapter, resumeVersionId, onlyUserEdited = fa
   // A fresh scan (preserving existing data-cp-fill-id so focus/preview stay valid) also includes answers the user wrote entirely by hand.
   const { fields, frameById } = await scanFrames(adapter, { preserveIds: true });
   const rowIndexes = new Map();
+  markExperienceSplit(fields, rowIndexes);
   const snapshots = {};
   // One IPC/script call per frame, rather than one per field.
   for (const frame of new Set(frameById.values())) {
@@ -10345,6 +10439,8 @@ module.exports = {
   isAutoParseAtsUrl,
   clearSavedUserEdits,
   clickAddBlock,
+  isInternshipRow,
+  experienceSectionPick,
   saveFilledBlock,
   openEditSection,
   emptyModules,

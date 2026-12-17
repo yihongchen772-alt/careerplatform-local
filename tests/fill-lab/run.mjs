@@ -1050,6 +1050,33 @@ Object.assign(suites, {
     p.school = "南洋理工大学"; p.major = "人工智能"; p.educationStart = "2026-01"; p.educationEnd = "2027-06"; p.graduationYear = 2027;
     p.awards = [];
   } }],
+  // v3.3.7：实习经历、工作经历分成两个模块时，每段经历只进一边——在校/毕业前的进实习，毕业后的全职进工作经历。
+  "v337-intern-work": [[
+    { label: "实习1 公司", read: val("#intern0-0"), expect: "字节跳动" },
+    { label: "实习2 公司(补出来的)", read: val("#intern1-0"), expect: "某某咨询" },
+    { label: "工作经历留空", read: val("#work0-0"), expect: "" },
+    { label: "工作经历没多加", read: `document.querySelectorAll("[id^=work]").length`, expect: "6" },
+    { label: "离职原因不借实习", read: val("#work0-5"), expect: "" },
+    { label: "工作经历说明没有全职", result: (r) => (r.details || []).find((d) => /工作经历/.test(d.label) && /公司名称/.test(d.label))?.state || "", expect: /没有毕业后的全职工作经历/ },
+  ], { options: { expandBlocks: true }, profile: (p) => {
+    p.leaveReason = "个人发展";
+    p.experiences = [
+      { company: "字节跳动", role: "数据分析实习生", start: "2025-06", end: "2025-09", description: "负责抖音电商用户增长分析" },
+      { company: "某某咨询", role: "研究助理", start: "2024-07", end: "2024-09", description: "行业研究与访谈整理" },
+    ];
+  } }],
+  "v337-intern-work-job": [[
+    { label: "毕业前实习进实习", read: val("#intern0-0"), expect: "某某咨询" },
+    { label: "毕业后全职进工作", read: val("#work0-0"), expect: "某某科技" },
+    { label: "全职职位", read: val("#work0-1"), expect: "数据分析师" },
+    { label: "实习没多加", read: `document.querySelectorAll("[id^=intern]").length`, expect: "5" },
+  ], { options: { expandBlocks: true }, profile: (p) => {
+    p.educationEnd = "2024-06"; p.education = [{ school: "复旦大学", major: "统计学", degree: "硕士", start: "2021-09", end: "2024-06" }];
+    p.experiences = [
+      { company: "某某科技", role: "数据分析师", start: "2024-07", end: "至今", description: "负责增长分析" },
+      { company: "某某咨询", role: "研究助理", start: "2023-07", end: "2023-09", description: "行业研究与访谈整理" },
+    ];
+  }, page: "v337-intern-work" }],
   // v3.3.2：先把栏目加够再填——每类只有一组、下面一行「添加X」（北森式），一次填完，不是填一遍加一组再填。
   "v332-add-first": [[
     { label: "教育1 学校", read: val("#edu0-0"), expect: "复旦大学" },
