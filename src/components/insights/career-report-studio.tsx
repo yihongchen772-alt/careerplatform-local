@@ -318,11 +318,17 @@ export function CareerReportStudio({
   return (
     <div className="space-y-4">
       {/* Interactive Sankey Funnel + Battle Poster Studio */}
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
+      <Card className="surface-card relative overflow-hidden rounded-2xl border-foreground/[0.07]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-pink-500/80 via-fuchsia-400/75 to-cyan-400/80"
+        />
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
           <div className="space-y-0.5">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <GitBranch className="size-4 text-primary" />
+            <CardTitle className="flex items-center gap-2 text-base tracking-tight">
+              <span className="grid size-7 place-items-center rounded-lg bg-pink-500/12 text-pink-600 dark:bg-pink-400/15 dark:text-pink-300">
+                <GitBranch className="size-4" />
+              </span>
               {trackLabel ? `${trackLabel}投递流向桑基图（Sankey）& 战报海报` : "投递流向桑基图（Sankey）& 一键求职战报海报"}
             </CardTitle>
             <p className="text-xs text-muted-foreground">
@@ -343,13 +349,17 @@ export function CareerReportStudio({
               aria-label="战报主题风格"
               value={posterStyle}
               onChange={(e) => setPosterStyle(e.target.value as PosterStyle)}
-              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              className="h-8 rounded-full border border-input bg-background/85 px-3 text-xs font-medium"
             >
               <option value="midnight_gold">暗夜黑金海报</option>
               <option value="apple_light">Apple 极简浅色</option>
               <option value="material_blue">深海蓝渐变</option>
             </select>
-            <Button size="sm" onClick={downloadBattlePoster}>
+            <Button
+              size="sm"
+              onClick={downloadBattlePoster}
+              className="gap-1.5 bg-gradient-to-r from-pink-600 to-fuchsia-600 text-white shadow-[0_6px_16px_-6px_rgba(219,39,119,0.55)] hover:from-pink-700 hover:to-fuchsia-700"
+            >
               <Download className="size-3.5" />
               导出战报 PNG
             </Button>
@@ -358,7 +368,7 @@ export function CareerReportStudio({
 
         <CardContent className="space-y-3">
           {layout.paths.length > 0 ? (
-            <div className="overflow-x-auto rounded-xl border bg-muted/20 p-3">
+            <div className="overflow-x-auto rounded-2xl border border-foreground/[0.06] bg-gradient-to-br from-pink-500/[0.03] via-card/60 to-cyan-500/[0.03] p-4">
               <svg viewBox={`0 0 ${layout.W} ${layout.H}`} className="h-[260px] w-full min-w-[640px]">
                 {layout.paths.map((p) => {
                   const active = hoveredLink === p.key;
@@ -368,7 +378,7 @@ export function CareerReportStudio({
                       key={p.key}
                       d={p.d}
                       fill={p.color}
-                      fillOpacity={active ? 0.58 : dimmed ? 0.12 : 0.3}
+                      fillOpacity={active ? 0.62 : dimmed ? 0.12 : 0.32}
                       className="cursor-pointer transition-opacity duration-150"
                       onMouseEnter={() => setHoveredLink(p.key)}
                       onMouseLeave={() => setHoveredLink(null)}
@@ -391,8 +401,8 @@ export function CareerReportStudio({
                   </g>
                 ))}
               </svg>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-foreground/[0.06] pt-2.5 text-[11.5px] text-muted-foreground">
+                <span className="tabular-nums">
                   {hoveredLink
                     ? (() => {
                         const hit = sankey.links.find((l) => `${l.from}->${l.to}` === hoveredLink);
@@ -400,8 +410,8 @@ export function CareerReportStudio({
                       })()
                     : "将鼠标移到任意流带上查看精准分流人数与占比"}
                 </span>
-                <span className="inline-flex items-center gap-1">
-                  <Sparkles className="size-3 text-primary" />
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-pink-500/10 px-2.5 py-0.5 font-medium text-pink-700 tabular-nums dark:text-pink-300">
+                  <Sparkles className="size-3" />
                   总进面率 {pct(sankey.interview1Count, sankey.total)} · Offer 率 {pct(sankey.offerCount, sankey.total)}
                 </span>
               </div>
@@ -413,29 +423,31 @@ export function CareerReportStudio({
       </Card>
 
       {/* 18-Week Submission Activity Heatmap */}
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Flame className="size-4 text-orange-500" />
+      <Card className="surface-card rounded-2xl">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
+          <CardTitle className="flex items-center gap-2 text-base tracking-tight">
+            <span className="grid size-7 place-items-center rounded-lg bg-orange-500/12 text-orange-600 dark:bg-orange-400/15 dark:text-orange-300">
+              <Flame className="size-4" />
+            </span>
             近 18 周投递活跃热力图
           </CardTitle>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Badge variant="secondary">近 18 周共投 {heatmap.totalInWindow} 家</Badge>
-            <Badge variant="outline">活跃 {heatmap.activeDays} 天</Badge>
-            <Badge variant="outline">最长连投 {heatmap.longestStreak} 天</Badge>
-            {heatmap.peakDay && <Badge variant="outline">峰值 {heatmap.peakDay.date}（{heatmap.peakDay.count} 家）</Badge>}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
+            <Badge variant="secondary" className="rounded-full">近 18 周共投 {heatmap.totalInWindow} 家</Badge>
+            <Badge variant="outline" className="rounded-full">活跃 {heatmap.activeDays} 天</Badge>
+            <Badge variant="outline" className="rounded-full">最长连投 {heatmap.longestStreak} 天</Badge>
+            {heatmap.peakDay && <Badge variant="outline" className="rounded-full">峰值 {heatmap.peakDay.date}（{heatmap.peakDay.count} 家）</Badge>}
           </div>
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto pb-1">
-            <div className="inline-flex gap-1">
+            <div className="inline-flex gap-1.5">
               {weeks.map((week, wIdx) => (
-                <div key={wIdx} className="flex flex-col gap-1">
+                <div key={wIdx} className="flex flex-col gap-1.5">
                   {week.map((day) => (
                     <div
                       key={day.date}
                       title={`${day.date}：投递 ${day.count} 家`}
-                      className={cn("size-3.5 rounded-[3px] transition-transform hover:scale-125", HEATMAP_CELL[day.level])}
+                      className={cn("size-3.5 rounded-[4px] transition-transform hover:scale-125", HEATMAP_CELL[day.level])}
                     />
                   ))}
                 </div>

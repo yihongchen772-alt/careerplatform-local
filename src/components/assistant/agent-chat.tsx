@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Send, Check, Plus, Loader2, CircleAlert, CircleCheck, Trash2, Copy, MessageSquareText, ChevronRight, Square, RotateCcw, Pencil, ArrowDown, ImagePlus, Camera, X, Brain, StickyNote, Download } from "lucide-react";
+import { Send, Check, Plus, Loader2, CircleAlert, CircleCheck, Trash2, Copy, MessageSquareText, ChevronRight, Square, RotateCcw, Pencil, ArrowDown, ImagePlus, Camera, X, Brain, StickyNote, Download, Crosshair, ShieldCheck, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,6 +46,8 @@ type DisplayMessage = AssistantChatMessage & {
   /** Answers drafted for the open page's questions (「填进这一栏」), and which went in. */
   drafts?: PageDraft[];
   filled?: number[];
+  /** Remaining validation/missing issues from selfCheck, rendered as interactive locate + rewrite rows. */
+  issues?: AgentCheckIssue[];
 };
 
 const MAX_ATTACH_IMAGES = 4;
@@ -87,7 +89,25 @@ async function compressDataUrl(rawUrl: string, fallbackMime = "image/png", name?
   return { dataUrl: compressed, mimeType: "image/jpeg", name };
 }
 
-export type PageDraft = { question: string; answer: string; section?: string };
+export type PageDraft = {
+  question: string;
+  answer: string;
+  section?: string;
+  overwrite?: boolean;
+  kind?: "normal" | "compliance" | "missing_input";
+  options?: string[];
+  placeholder?: string;
+  rememberGlobally?: boolean;
+};
+
+export type AgentCheckIssue = {
+  id: string;
+  label: string;
+  message: string;
+  kind: string;
+  repairable: boolean;
+  outOfScope?: boolean;
+};
 
 export type AgentPageField = {
   label: string;
@@ -314,12 +334,17 @@ function toStored(messages: DisplayMessage[]) {
     ...(refs ? { refs: refs.slice(0, 4000) } : {}),
     ...(drafts?.length
       ? {
-          drafts: drafts.slice(0, 40).map((d) => ({
+          drafts: drafts.slice(0, 60).map((d) => ({
             question: d.question.slice(0, 500),
             answer: d.answer.slice(0, 6000),
             ...(d.section ? { section: d.section.slice(0, 80) } : {}),
+            ...(d.overwrite ? { overwrite: true } : {}),
+            ...(d.kind && d.kind !== "normal" ? { kind: d.kind } : {}),
+            ...(d.options?.length ? { options: d.options.slice(0, 20) } : {}),
+            ...(d.placeholder ? { placeholder: d.placeholder.slice(0, 120) } : {}),
+            ...(typeof d.rememberGlobally === "boolean" ? { rememberGlobally: d.rememberGlobally } : {}),
           })),
-          filled: (filled ?? []).filter((idx) => idx >= 0 && idx < 40).slice(0, 40),
+          filled: (filled ?? []).filter((idx) => idx >= 0 && idx < 60).slice(0, 60),
         }
       : {}),
     content: content.slice(0, 16000),
@@ -341,7 +366,7 @@ function when(iso: string) {
  * 小欧's conversation, plan and memory — the floating window on every page
  * and the 网申浏览器's side panel (with the open page as context) both show this.
  */
-export function AgentChat({ header, pageContext, routeContext, captureBrowserScreenshot, suggestions = DEFAULT_SUGGESTIONS, quickQuestions = DEFAULT_QUICK_QUESTIONS, intro, askText, askSend = false, askMode, onAskConsumed, onNavigate, onReply, onFillField, onFillFields, onFillPage, onCheckPage, className }: {
+export function AgentChat({ header, pageContext, routeContext, captureBrowserScreenshot, suggestions = DEFAULT_SUGGESTIONS, quickQuestions = DEFAULT_QUICK_QUESTIONS, intro, askText, askSend = false, askMode, onAskConsumed, onNavigate, onReply, onFillField, onFillFields, onFillPage, onCheckPage, onLocateIssue, autopilotProgress, className }: {
   header: ReactNode;
   pageContext?: () => Promise<AgentPageContext | null>;
   routeContext?: { pathname: string };
@@ -365,9 +390,13 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
   /** 网申浏览器 only: batch writes drafted answers and returns filled draft indices. */
   onFillFields?: (drafts: PageDraft[]) => Promise<number[]>;
   /** 网申浏览器 only: runs the full one-click fill on the open page and reports what is still empty. */
-  onFillPage?: () => Promise<AgentFillReport | null>;
-  /** 网申浏览器 only: 体检 of the open page — what's still empty, wrong or unticked, one line each. */
-  onCheckPage?: () => Promise<string[] | null>;
+  onFillPage?: (options?: { resume?: boolean }) => Promise<AgentFillReport | null>;
+  /** 网申浏览器 only: 体检 of the open page — structured issues (missing, error, agreement). */
+  onCheckPage?: () => Promise<AgentCheckIssue[] | null>;
+  /** 网申浏览器 only: scrolls to and highlights a specific issue field on the page. */
+  onLocateIssue?: (issueId: string) => Promise<void> | void;
+  /** 网申浏览器 only: live autopilot phase/step progress text while autopilot is running. */
+  autopilotProgress?: string | null;
   className?: string;
 }) {
   const router = useRouter();
@@ -391,6 +420,8 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
   const [state, setState] = useState<AgentState | null>(null);
   const [planDraft, setPlanDraft] = useState<string | null>(null);
   const [memoryDraft, setMemoryDraft] = useState("");
+  const [draftValues, setDraftValues] = useState<Record<string, string>>({});
+  const [draftRemember, setDraftRemember] = useState<Record<string, boolean>>({});
   const nextId = useRef(0);
   const [loaded, setLoaded] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
@@ -501,9 +532,9 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
     setMessages(next);
   }
 
-  function addMessage(role: "user" | "assistant", content: string, actions?: AssistantAction[], steps?: AgentStep[], notices?: string[], drafts?: PageDraft[], refs?: string, images?: ChatImageAttachment[], thought?: string) {
+  function addMessage(role: "user" | "assistant", content: string, actions?: AssistantAction[], steps?: AgentStep[], notices?: string[], drafts?: PageDraft[], refs?: string, images?: ChatImageAttachment[], thought?: string, issues?: AgentCheckIssue[]) {
     const id = nextId.current++;
-    update((prev) => [...prev, { id, role, content, ...(images?.length ? { images } : {}), ...(thought ? { thought } : {}), ...(refs ? { refs } : {}), actions, steps, notices, applied: [], drafts: drafts?.length ? drafts : undefined, filled: [] }]);
+    update((prev) => [...prev, { id, role, content, ...(images?.length ? { images } : {}), ...(thought ? { thought } : {}), ...(refs ? { refs } : {}), actions, steps, notices, applied: [], drafts: drafts?.length ? drafts : undefined, filled: [], ...(issues?.length ? { issues } : {}) }]);
     return id;
   }
 
@@ -693,7 +724,7 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
     let scopeNote = "";
     for (let round = 0; round < 4; round++) {
       setLive({ steps: [], note: round ? "接着往下填（不会提交）…" : "正在填写这份网申（会自己点下一步，不会提交）…", text: "", thought: "" });
-      const report = await onFillPage().catch(() => null);
+      const report = await onFillPage({ resume: round > 0 }).catch(() => null);
       setLive({ steps: [], note: "", text: "", thought: "" });
       if (!report) {
         addMessage("assistant", round ? "领航停下来了，剩下的请看网页上的提示。" : "这页没能自动填写（可能页面还在加载或已经换页），可以点工具栏的「填写」或「领航」再试一次。");
@@ -715,7 +746,7 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
         return;
       }
       if (!missed.length && (atSubmit || otp)) return void (await selfCheck(convo, otp, scopeNote));
-      const ask = `${notice}${scopeNote}\n\n请把上面空着的栏目里，能根据我的简历、网申资料和我说过的事可靠回答的，用 draft_page_answers 写出来（question 照抄「·」后面的栏目名，section 填「·」前面的模块名，比如实习经历第 2 段的「描述」就对应资料里第 2 段实习；选项题严格照抄选项；${scopeNote ? "我勾选的模块里" : "页面上"}还有其他没填的必填项也一起看）；先查我的网申资料和简历再写；同一模块有几段（比如 3 段实习都有「所在部门」），就按页面上的顺序一段写一条、question 都写同一个栏目名，会依次填进第 1、2、3 段，不用纠结怎么区分；别把实习的内容写进项目；资料里确实没有的别编；身份证号、家庭成员、内推码、协议勾选这类，库里存了的网申浏览器会直接填，没存的告诉我去「网申资料」哪一栏（家庭成员 / 证件信息 / 内推码保险箱）存一次、或在「填写设置」里打开「协议也帮我勾」，以后就不用再管。最后用一句话列出要我自己填的。不要提交。`;
+      const ask = `${notice}${scopeNote}\n\n请把上面空着的栏目里，能根据我的简历、网申资料和我说过的事可靠回答的，用 draft_page_answers 写出来（question 照抄「·」后面的栏目名，section 填「·」前面的模块名，比如实习经历第 2 段的「描述」就对应资料里第 2 段实习；选项题严格照抄选项；${scopeNote ? "我勾选的模块里" : "页面上"}还有其他没填的必填项也一起看）；先查我的网申资料和简历再写；同一模块有几段（比如 3 段实习都有「所在部门」），就按页面上的顺序一段写一条、question 都写同一个栏目名，会依次填进第 1、2、3 段，不用纠结怎么区分；别把实习的内容写进项目；遇到多道合规/健康/亲属/利益冲突单选，用 kind: "compliance" 列出方便我一键批量确认；遇到资料里确实没有的非高敏必填项（如高考成绩），别编，用 kind: "missing_input"、answer: "" 做成行内补填卡让我直接输入并记住；身份证号、家庭成员、内推码、协议勾选这类，库里存了的网申浏览器会直接填，没存的告诉我去「网申资料」哪一栏存一次、或在「填写设置」里打开「协议也帮我勾」。不要提交。`;
       const res = await runTurn(ask, convo, undefined, undefined, true);
       if (!res.ok) {
         if (!res.aborted) addMessage("assistant", res.message);
@@ -723,40 +754,63 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
       }
       const id = addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined);
       convo = [...convo, { role: "user", content: notice }, { role: "assistant", content: res.reply }];
-      if (res.drafts.length) await fillAllDrafts(id, res.drafts, []);
-      if (atSubmit || otp || !res.drafts.length) return void (await selfCheck(convo, otp, scopeNote));
+      // Auto-fill normal drafts with concrete answers; leave compliance batch cards and missing_input cards for the user to confirm/type.
+      const autoEntries = res.drafts
+        .map((draft, index) => ({ draft, index }))
+        .filter(({ draft }) => draft.kind !== "compliance" && draft.kind !== "missing_input" && !!draft.answer.trim());
+      if (autoEntries.length) {
+        await fillDraftEntries(id, autoEntries);
+      }
+      const needsUserCard = res.drafts.some((d) => d.kind === "compliance" || d.kind === "missing_input");
+      if (needsUserCard) return;
+      if (atSubmit || otp || !autoEntries.length) return void (await selfCheck(convo, otp, scopeNote));
     }
     await selfCheck(convo, false, scopeNote);
   }
 
   // Filled: 小欧 checks the page itself (必填空项、校验报错、没勾的协议), fixes what it reliably can once,
-  // checks again, and only what is still left goes to the user to do by hand.
+  // checks again, and only what is still left goes to the user to do by hand (with Locate & AI Rewrite buttons).
   async function selfCheck(convo: AssistantChatMessage[], otp = false, scopeNote = "") {
     const codeNote = otp ? "\n还差网站的验证码：点页面上的「获取验证码」，把手机收到的码填进去，然后跟我说「继续」，我接着往下走。" : "";
     if (!onCheckPage) {
       addMessage("assistant", "这份网申填到提交前了。请从头核对一遍再自己点提交——我不会替你提交。");
       return;
     }
+    const isOtpIssue = (item: AgentCheckIssue) => /验证码|校验码|动态码/.test(`${item.label} ${item.message}`);
     setLive({ steps: [], note: "填完了，我再从头核对一遍…", text: "", thought: "" });
-    let issues = (await onCheckPage().catch(() => null))?.filter((item) => !(otp && /验证码|校验码|动态码/.test(item))) ?? null;
+    let issues = (await onCheckPage().catch(() => null))?.filter((item) => !(otp && isOtpIssue(item))) ?? null;
     setLive({ steps: [], note: "", text: "", thought: "" });
     // Items in an unticked module are only listed; 小欧 fixes the rest.
-    const fixable = issues?.filter((item) => !item.endsWith(OUT_OF_SCOPE)) ?? [];
+    const fixable = issues?.filter((item) => !item.outOfScope) ?? [];
     if (fixable.length) {
-      const notice = `（自查）这一页还有这些问题：\n${fixable.slice(0, 30).map((item) => `- ${item}`).join("\n")}`;
+      const notice = `（自查）这一页还有这些问题：\n${fixable.slice(0, 30).map((item) => `- ${item.label}：${item.message}`).join("\n")}`;
       addMessage("user", notice);
-      const res = await runTurn(`${notice}${scopeNote}\n\n能根据我的简历、网申资料可靠修好或补上的，用 draft_page_answers 写出来（question 照抄栏目名，section 写所属模块，选项题照抄选项，按报错要求改格式）；改不了的别编。不要提交。`, convo, undefined, undefined, true);
+      const res = await runTurn(`${notice}${scopeNote}\n\n能根据我的简历、网申资料可靠修好或补上的，用 draft_page_answers 写出来（question 照抄栏目名，section 写所属模块，选项题照抄选项，按报错要求改格式，修复已有报错内容务必设 overwrite: true）；合规声明单选用 kind: "compliance"；资料里确实没有的非高敏必填项用 kind: "missing_input"、answer: "" 让我行内输入；改不了的别编。不要提交。`, convo, undefined, undefined, true);
       if (res.ok) {
         const id = addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined);
-        if (res.drafts.length) {
-          await fillAllDrafts(id, res.drafts, []);
-          issues = (await onCheckPage().catch(() => issues))?.filter((item) => !(otp && /验证码|校验码|动态码/.test(item))) ?? issues;
+        const autoEntries = res.drafts
+          .map((draft, index) => ({ draft: { ...draft, overwrite: true }, index }))
+          .filter(({ draft }) => draft.kind !== "compliance" && draft.kind !== "missing_input" && !!draft.answer.trim());
+        if (autoEntries.length) {
+          await fillDraftEntries(id, autoEntries);
+          issues = (await onCheckPage().catch(() => issues))?.filter((item) => !(otp && isOtpIssue(item))) ?? issues;
         }
       }
     }
-    addMessage("assistant", issues?.length
-      ? `核对完了，还剩这些要你手动处理：\n${issues.slice(0, 30).map((item) => `- ${item}`).join("\n")}${codeNote}\n弄好后再整体看一遍，自己点提交——我不会替你提交。`
-      : `核对完了：没有空着的必填项和报错。${codeNote || "提交前请再扫一眼（尤其是标着「AI 生成，请核对」的栏目），然后自己点提交——我不会替你提交。"}`);
+    addMessage(
+      "assistant",
+      issues?.length
+        ? `核对完了，还剩 ${issues.length} 项待处理（可点下方「定位」直接跳到网页字段，或点「AI 重写」让我按报错修正）：${codeNote}\n弄好后再整体看一遍，自己点提交——我不会替你提交。`
+        : `核对完了：没有空着的必填项和报错。${codeNote || "提交前请再扫一眼（尤其是标着「AI 生成，请核对」的栏目），然后自己点提交——我不会替你提交。"}`,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      issues?.length ? issues.slice(0, 30) : undefined
+    );
   }
 
   async function handleSend(text?: string, modeOverride?: AgentMode) {
@@ -895,33 +949,72 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
     }
   }
 
-  async function fillDraft(messageId: number, index: number, draft: PageDraft) {
-    if (!onFillField) return;
-    const ok = await onFillField(draft);
-    if (ok) update((prev) => prev.map((m) => (m.id === messageId ? { ...m, filled: [...(m.filled ?? []), index] } : m)));
+  function getDraftValue(messageId: number, index: number, draft: PageDraft): string {
+    const key = `${messageId}:${index}`;
+    return key in draftValues ? draftValues[key] : draft.answer;
   }
 
-  async function fillAllDrafts(messageId: number, drafts: PageDraft[], alreadyFilled: number[]) {
-    if ((!onFillFields && !onFillField) || applying) return;
-    const pendingEntries = drafts.map((draft, index) => ({ draft, index })).filter(({ index }) => !alreadyFilled.includes(index));
-    if (!pendingEntries.length) return;
-    setApplying(`${messageId}:drafts`);
+  function getDraftRemember(messageId: number, index: number, draft: PageDraft): boolean {
+    const key = `${messageId}:${index}`;
+    if (key in draftRemember) return draftRemember[key];
+    if (typeof draft.rememberGlobally === "boolean") return draft.rememberGlobally;
+    return draft.kind === "compliance" || draft.kind === "missing_input" || draft.answer.length <= 40;
+  }
+
+  function getComplianceRemember(messageId: number): boolean {
+    const key = `${messageId}:compliance`;
+    return key in draftRemember ? draftRemember[key] : true;
+  }
+
+  async function fillDraft(messageId: number, index: number, draft: PageDraft) {
+    if (!onFillField) return;
+    const resolved: PageDraft = {
+      ...draft,
+      answer: getDraftValue(messageId, index, draft).trim(),
+      rememberGlobally: getDraftRemember(messageId, index, draft),
+    };
+    if (!resolved.answer) {
+      toast.error("请先输入要填入的内容");
+      return;
+    }
+    const ok = await onFillField(resolved);
+    if (ok) update((prev) => prev.map((m) => (m.id === messageId ? { ...m, filled: [...new Set([...(m.filled ?? []), index])] } : m)));
+  }
+
+  async function fillDraftEntries(messageId: number, entries: { draft: PageDraft; index: number }[], busyKey = "drafts") {
+    if ((!onFillFields && !onFillField) || applying || !entries.length) return;
+    setApplying(`${messageId}:${busyKey}`);
     try {
       let filledRelative: number[] = [];
       if (onFillFields) {
-        filledRelative = await onFillFields(pendingEntries.map((item) => item.draft));
+        filledRelative = await onFillFields(entries.map((item) => item.draft));
       } else if (onFillField) {
-        for (let i = 0; i < pendingEntries.length; i++) {
-          if (await onFillField(pendingEntries[i].draft)) filledRelative.push(i);
+        for (let i = 0; i < entries.length; i++) {
+          if (await onFillField(entries[i].draft)) filledRelative.push(i);
         }
       }
-      const filledIndexes = filledRelative.map((relIdx) => pendingEntries[relIdx]?.index).filter((v): v is number => typeof v === "number");
+      const filledIndexes = filledRelative.map((relIdx) => entries[relIdx]?.index).filter((v): v is number => typeof v === "number");
       if (filledIndexes.length) {
         update((prev) => prev.map((m) => (m.id === messageId ? { ...m, filled: [...new Set([...(m.filled ?? []), ...filledIndexes])] } : m)));
       }
     } finally {
       setApplying(null);
     }
+  }
+
+  async function fillAllDrafts(messageId: number, drafts: PageDraft[], alreadyFilled: number[]) {
+    const pendingEntries = drafts
+      .map((draft, index) => ({
+        draft: {
+          ...draft,
+          answer: getDraftValue(messageId, index, draft).trim(),
+          rememberGlobally: getDraftRemember(messageId, index, draft),
+        },
+        index,
+      }))
+      .filter(({ draft, index }) => !alreadyFilled.includes(index) && draft.kind !== "compliance" && draft.kind !== "missing_input" && !!draft.answer);
+    if (!pendingEntries.length) return;
+    await fillDraftEntries(messageId, pendingEntries, "drafts");
   }
 
   async function savePlan() {
@@ -1170,25 +1263,254 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
                     )}
                     {!!m.notices?.length && <p className="px-1 text-xs text-amber-600 dark:text-amber-400">{m.notices.join("；")}</p>}
 
-                    {(m.drafts?.length ?? 0) - (m.filled?.length ?? 0) >= 2 && (onFillFields || onFillField) && (
-                      <Button size="sm" variant="outline" className="w-full text-xs" disabled={!!applying} onClick={() => void fillAllDrafts(m.id, m.drafts ?? [], m.filled ?? [])}>
-                        {applying === `${m.id}:drafts` ? <><Loader2 className="size-3.5 animate-spin" />正在填入网页…</> : <><Check className="size-3.5" />一键全部填入本页（{(m.drafts?.length ?? 0) - (m.filled?.length ?? 0)} 项）</>}
-                      </Button>
-                    )}
-                    {m.drafts?.map((draft, i) => {
-                      const done = m.filled?.includes(i);
+                    {(() => {
+                      if (!m.drafts?.length) return null;
+                      const complianceEntries = m.drafts
+                        .map((draft, index) => ({ draft, index }))
+                        .filter(({ draft }) => draft.kind === "compliance");
+                      const missingEntries = m.drafts
+                        .map((draft, index) => ({ draft, index }))
+                        .filter(({ draft }) => draft.kind === "missing_input");
+                      const normalEntries = m.drafts
+                        .map((draft, index) => ({ draft, index }))
+                        .filter(({ draft }) => draft.kind !== "compliance" && draft.kind !== "missing_input");
+                      const pendingNormalCount = normalEntries.filter(({ index }) => !m.filled?.includes(index)).length;
+                      const complianceAllDone = complianceEntries.length > 0 && complianceEntries.every(({ index }) => m.filled?.includes(index));
+                      const complianceRemember = getComplianceRemember(m.id);
+
                       return (
-                        <div key={`d${i}`} className="space-y-1.5 rounded-lg border border-primary/30 bg-primary/5 p-2.5 text-xs">
-                          <p className="font-medium text-foreground">{draft.section ? `${draft.section} · ${draft.question}` : draft.question}</p>
-                          <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-sm leading-6">{draft.answer}</p>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {onFillField && <Button size="sm" variant={done ? "outline" : "default"} onClick={() => fillDraft(m.id, i, draft)}>{done ? <><Check className="size-3.5" />已填进去（再填一次）</> : "填进这一栏"}</Button>}
-                            <Button size="sm" variant="ghost" onClick={() => copy(draft.answer)}><Copy className="size-3.5" />复制</Button>
-                            <span className="text-muted-foreground">{draft.answer.replace(/\s/g, "").length} 字</span>
-                          </div>
+                        <div className="space-y-1.5">
+                          {complianceEntries.length > 0 && (
+                            <div className="space-y-2 rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-2.5 text-xs">
+                              <div className="flex items-center gap-1.5 font-medium text-foreground">
+                                <ShieldCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                <span>合规 / 常规声明批量确认（{complianceEntries.length} 项）</span>
+                              </div>
+                              <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
+                                {complianceEntries.map(({ draft, index }) => {
+                                  const val = getDraftValue(m.id, index, draft);
+                                  const opts = draft.options?.length ? draft.options : ["否", "是"];
+                                  const done = m.filled?.includes(index);
+                                  return (
+                                    <div key={`c${index}`} className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border/60 bg-background/85 px-2 py-1.5">
+                                      <span className="min-w-0 flex-1 text-foreground">
+                                        {done && <Check className="mr-1 inline size-3 text-emerald-600" />}
+                                        {draft.section ? `${draft.section} · ${draft.question}` : draft.question}
+                                      </span>
+                                      <div className="flex shrink-0 flex-wrap gap-1">
+                                        {opts.slice(0, 6).map((opt) => (
+                                          <button
+                                            key={opt}
+                                            type="button"
+                                            onClick={() => setDraftValues((prev) => ({ ...prev, [`${m.id}:${index}`]: opt }))}
+                                            className={cn(
+                                              "rounded-md border px-2 py-0.5 text-[11px] transition-colors",
+                                              val === opt
+                                                ? "border-primary bg-primary font-medium text-primary-foreground"
+                                                : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                                            )}
+                                          >
+                                            {opt}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground select-none">
+                                  <input
+                                    type="checkbox"
+                                    className="size-3.5 rounded accent-primary"
+                                    checked={complianceRemember}
+                                    onChange={(e) => setDraftRemember((prev) => ({ ...prev, [`${m.id}:compliance`]: e.target.checked }))}
+                                  />
+                                  记住这些常规声明，以后通用自动填
+                                </label>
+                                {(onFillFields || onFillField) && (
+                                  <Button
+                                    size="sm"
+                                    variant={complianceAllDone ? "outline" : "default"}
+                                    disabled={!!applying}
+                                    onClick={() => {
+                                      const entries = complianceEntries
+                                        .map(({ draft, index }) => ({
+                                          draft: {
+                                            ...draft,
+                                            answer: (getDraftValue(m.id, index, draft) || draft.options?.[0] || "否").trim(),
+                                            overwrite: true,
+                                            rememberGlobally: complianceRemember,
+                                          },
+                                          index,
+                                        }))
+                                        .filter(({ draft }) => !!draft.answer);
+                                      void fillDraftEntries(m.id, entries, "compliance");
+                                    }}
+                                  >
+                                    {applying === `${m.id}:compliance` ? (
+                                      <><Loader2 className="size-3.5 animate-spin" />正在填入…</>
+                                    ) : complianceAllDone ? (
+                                      <><Check className="size-3.5" />已全部填入（再填一次）</>
+                                    ) : (
+                                      <><Check className="size-3.5" />确认并全部填入本页</>
+                                    )}
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {missingEntries.map(({ draft, index }) => {
+                            const val = getDraftValue(m.id, index, draft);
+                            const remember = getDraftRemember(m.id, index, draft);
+                            const done = m.filled?.includes(index);
+                            return (
+                              <div key={`m${index}`} className="space-y-1.5 rounded-lg border border-amber-500/40 bg-amber-500/5 p-2.5 text-xs">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <p className="font-medium text-foreground">{draft.section ? `${draft.section} · ${draft.question}` : draft.question}</p>
+                                  <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">待你补充</span>
+                                </div>
+                                {draft.options?.length ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {draft.options.slice(0, 12).map((opt) => (
+                                      <button
+                                        key={opt}
+                                        type="button"
+                                        onClick={() => setDraftValues((prev) => ({ ...prev, [`${m.id}:${index}`]: opt }))}
+                                        className={cn(
+                                          "rounded-md border px-2 py-0.5 text-[11px] transition-colors",
+                                          val === opt
+                                            ? "border-primary bg-primary font-medium text-primary-foreground"
+                                            : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                                        )}
+                                      >
+                                        {opt}
+                                      </button>
+                                    ))}
+                                  </div>
+                                ) : null}
+                                <Input
+                                  value={val}
+                                  onChange={(e) => setDraftValues((prev) => ({ ...prev, [`${m.id}:${index}`]: e.target.value }))}
+                                  placeholder={draft.placeholder || `输入「${draft.question}」的内容`}
+                                  className="h-8 bg-background text-xs"
+                                />
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground select-none">
+                                    <input
+                                      type="checkbox"
+                                      className="size-3.5 rounded accent-primary"
+                                      checked={remember}
+                                      onChange={(e) => setDraftRemember((prev) => ({ ...prev, [`${m.id}:${index}`]: e.target.checked }))}
+                                    />
+                                    记住此回答，以后通用自动填
+                                  </label>
+                                  {onFillField && (
+                                    <Button
+                                      size="sm"
+                                      variant={done ? "outline" : "default"}
+                                      disabled={!val.trim() || !!applying}
+                                      onClick={() => void fillDraft(m.id, index, draft)}
+                                    >
+                                      {done ? <><Check className="size-3.5" />已填入（再填一次）</> : remember ? "填入并记住" : "填入本页"}
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {pendingNormalCount >= 2 && (onFillFields || onFillField) && (
+                            <Button size="sm" variant="outline" className="w-full text-xs" disabled={!!applying} onClick={() => void fillAllDrafts(m.id, m.drafts ?? [], m.filled ?? [])}>
+                              {applying === `${m.id}:drafts` ? <><Loader2 className="size-3.5 animate-spin" />正在填入网页…</> : <><Check className="size-3.5" />一键全部填入本页（{pendingNormalCount} 项）</>}
+                            </Button>
+                          )}
+                          {normalEntries.map(({ draft, index: i }) => {
+                            const done = m.filled?.includes(i);
+                            const remember = getDraftRemember(m.id, i, draft);
+                            return (
+                              <div key={`d${i}`} className="space-y-1.5 rounded-lg border border-primary/30 bg-primary/5 p-2.5 text-xs">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <p className="font-medium text-foreground">{draft.section ? `${draft.section} · ${draft.question}` : draft.question}</p>
+                                  {draft.overwrite && (
+                                    <span className="shrink-0 rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:text-violet-300">覆盖修正</span>
+                                  )}
+                                </div>
+                                <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-sm leading-6">{draft.answer}</p>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {onFillField && <Button size="sm" variant={done ? "outline" : "default"} onClick={() => void fillDraft(m.id, i, draft)}>{done ? <><Check className="size-3.5" />已填进去（再填一次）</> : draft.overwrite ? "覆盖填入这一栏" : "填进这一栏"}</Button>}
+                                  <Button size="sm" variant="ghost" onClick={() => copy(draft.answer)}><Copy className="size-3.5" />复制</Button>
+                                  <span className="text-muted-foreground">{draft.answer.replace(/\s/g, "").length} 字</span>
+                                  <label className="ml-auto flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground select-none">
+                                    <input
+                                      type="checkbox"
+                                      className="size-3 rounded accent-primary"
+                                      checked={remember}
+                                      onChange={(e) => setDraftRemember((prev) => ({ ...prev, [`${m.id}:${i}`]: e.target.checked }))}
+                                    />
+                                    以后通用自动填
+                                  </label>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       );
-                    })}
+                    })()}
+
+                    {!!m.issues?.length && (
+                      <div className="space-y-1 rounded-xl border border-amber-500/35 bg-amber-500/5 p-2 text-xs">
+                        <p className="font-medium text-foreground">待处理栏位（{m.issues.length} 项）</p>
+                        <ul className="space-y-1">
+                          {m.issues.map((issue) => (
+                            <li key={`${issue.id}-${issue.label}`} className="flex items-center gap-1.5 rounded-lg border border-border/60 bg-background/90 px-2 py-1.5">
+                              <span
+                                className={cn(
+                                  "shrink-0 rounded px-1 py-0.5 text-[10px] font-medium",
+                                  issue.outOfScope
+                                    ? "bg-muted text-muted-foreground"
+                                    : issue.kind === "agreement"
+                                      ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                                      : "bg-red-500/15 text-red-700 dark:text-red-300"
+                                )}
+                              >
+                                {issue.outOfScope ? "范围外" : issue.kind === "agreement" ? "需亲勾" : issue.kind === "error" ? "报错" : "必填"}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate font-medium text-foreground">{issue.label}</p>
+                                <p className="truncate text-[11px] text-muted-foreground">{issue.message}</p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {onLocateIssue && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onLocateIssue(issue.id)}
+                                    className="inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                                    title="滚动并高亮网页上的这一栏"
+                                  >
+                                    <Crosshair className="size-3" />
+                                    定位
+                                  </button>
+                                )}
+                                {!issue.outOfScope && issue.kind !== "agreement" && (
+                                  <button
+                                    type="button"
+                                    disabled={sending || !!applying}
+                                    onClick={() => void handleSend(`请帮我修复或补齐页面上的「${issue.label}」栏目，当前页面提示：${issue.message}。请调用 draft_page_answers 生成修正后的内容并设置 overwrite: true（如果是资料里确实没有的非高敏必填项，请用 kind: "missing_input" 让我行内输入）。`)}
+                                    className="inline-flex items-center gap-0.5 rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15 disabled:opacity-50"
+                                    title="让小欧按报错要求重新生成并覆盖写入"
+                                  >
+                                    <Sparkles className="size-3" />
+                                    AI 重写
+                                  </button>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
                     {(() => {
                       const safePending = (m.actions ?? []).filter((act, idx) => !m.applied?.includes(idx) && !DESTRUCTIVE_ACTIONS.has(act.type)).length;
@@ -1269,7 +1591,9 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
                       return live.steps.length ? "小欧正在整理结果…" : "小欧在想该怎么做…";
                     })()}
                   </p>
-                  {live.note && <p className="mt-1 text-muted-foreground">{live.note}</p>}
+                  {(autopilotProgress || live.note) && (
+                    <p className="mt-1 text-muted-foreground">{autopilotProgress || live.note}</p>
+                  )}
                   {!!live.thought.trim() && (
                     <details className="group/thought mt-1.5">
                       <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">

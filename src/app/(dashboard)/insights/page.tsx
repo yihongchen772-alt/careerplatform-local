@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { TrendingUp } from "lucide-react";
+import { Award, Layers, Send, Sparkles, TrendingUp, Users } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { readActiveTrack } from "@/lib/recruitment-track-server";
@@ -123,6 +123,10 @@ export default async function InsightsPage({
   // see it).
   const hasApplications = applications.length > 0;
   const hasGrouped = bySource.length > 0 || byTrack.length > 0 || byIndustry.length > 0 || byCity.length > 0;
+  const interviewRate = sankey.total > 0 ? sankey.interview1Count / sankey.total : 0;
+  const deepInterviewRate = sankey.interview1Count > 0 ? sankey.interview2Count / sankey.interview1Count : 0;
+  const offerRate = sankey.total > 0 ? sankey.offerCount / sankey.total : 0;
+  const activeRatio = Math.min(1, heatmap.activeDays / 126);
 
   return (
     <div className="space-y-6">
@@ -158,6 +162,158 @@ export default async function InsightsPage({
         </div>
       ) : (
         <>
+          {/* Data Editorial Hero KPI Bento Strip (Rose Pink / Neon Cyan) */}
+          <section aria-label="核心转化指标" className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+            {/* KPI 1: Total Applications */}
+            <div className="surface-card relative overflow-hidden rounded-2xl border border-foreground/[0.06] p-5 transition-all duration-300 ease-(--ease-apple) hover:-translate-y-0.5 hover:border-pink-500/25">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-35 blur-2xl"
+                style={{ background: "radial-gradient(circle, #f472b6, transparent 70%)" }}
+              />
+              <div className="relative flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  累计投递
+                </span>
+                <span className="grid size-7 place-items-center rounded-lg bg-pink-500/12 text-pink-600 dark:bg-pink-400/15 dark:text-pink-300">
+                  <Send className="size-3.5" />
+                </span>
+              </div>
+              <div className="relative mt-3 flex items-baseline gap-2">
+                <span className="text-4xl font-bold tracking-tight text-foreground tabular-nums">
+                  {sankey.total}
+                </span>
+                <span className="text-xs font-medium text-muted-foreground">个岗位</span>
+              </div>
+              <div className="relative mt-3.5 space-y-1.5">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-pink-500 via-fuchsia-500 to-cyan-400"
+                    style={{ width: `${Math.max(12, Math.round(activeRatio * 100))}%` }}
+                  />
+                </div>
+                <p className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                  <span>近 18 周活跃 {heatmap.activeDays} 天</span>
+                  <span>连投 {heatmap.longestStreak} 天</span>
+                </p>
+              </div>
+            </div>
+
+            {/* KPI 2: Interview Conversion */}
+            <div className="surface-card relative overflow-hidden rounded-2xl border border-foreground/[0.06] p-5 transition-all duration-300 ease-(--ease-apple) hover:-translate-y-0.5 hover:border-cyan-500/25">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-35 blur-2xl"
+                style={{ background: "radial-gradient(circle, #22d3ee, transparent 70%)" }}
+              />
+              <div className="relative flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  进面转化率
+                </span>
+                <span className="grid size-7 place-items-center rounded-lg bg-cyan-500/12 text-cyan-600 dark:bg-cyan-400/15 dark:text-cyan-300">
+                  <Users className="size-3.5" />
+                </span>
+              </div>
+              <div className="relative mt-3 flex items-baseline gap-2">
+                <span className="text-4xl font-bold tracking-tight text-foreground tabular-nums">
+                  {formatPercent(interviewRate)}
+                </span>
+                <span className="rounded-full bg-cyan-500/12 px-2 py-0.5 text-[11px] font-semibold text-cyan-700 tabular-nums dark:text-cyan-300">
+                  {sankey.interview1Count} 场
+                </span>
+              </div>
+              <div className="relative mt-3.5 space-y-1.5">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-sky-500"
+                    style={{ width: `${Math.max(sankey.interview1Count > 0 ? 6 : 0, Math.round(interviewRate * 100))}%` }}
+                  />
+                </div>
+                <p className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                  <span>笔试/测评 {sankey.examCount} 场</span>
+                  <span>占总投递 {formatPercent(interviewRate)}</span>
+                </p>
+              </div>
+            </div>
+
+            {/* KPI 3: Deep Interview Progression */}
+            <div className="surface-card relative overflow-hidden rounded-2xl border border-foreground/[0.06] p-5 transition-all duration-300 ease-(--ease-apple) hover:-translate-y-0.5 hover:border-fuchsia-500/25">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-35 blur-2xl"
+                style={{ background: "radial-gradient(circle, #e879f9, transparent 70%)" }}
+              />
+              <div className="relative flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  二面 / 终面推进
+                </span>
+                <span className="grid size-7 place-items-center rounded-lg bg-fuchsia-500/12 text-fuchsia-600 dark:bg-fuchsia-400/15 dark:text-fuchsia-300">
+                  <Layers className="size-3.5" />
+                </span>
+              </div>
+              <div className="relative mt-3 flex items-baseline gap-2">
+                <span className="text-4xl font-bold tracking-tight text-foreground tabular-nums">
+                  {formatPercent(deepInterviewRate)}
+                </span>
+                <span className="rounded-full bg-fuchsia-500/12 px-2 py-0.5 text-[11px] font-semibold text-fuchsia-700 tabular-nums dark:text-fuchsia-300">
+                  {sankey.interview2Count} 场
+                </span>
+              </div>
+              <div className="relative mt-3.5 space-y-1.5">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-fuchsia-500 to-violet-500"
+                    style={{ width: `${Math.max(sankey.interview2Count > 0 ? 6 : 0, Math.round(deepInterviewRate * 100))}%` }}
+                  />
+                </div>
+                <p className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                  <span>一面 → 二/终面</span>
+                  <span>核心推进率</span>
+                </p>
+              </div>
+            </div>
+
+            {/* KPI 4: Offers */}
+            <div className="surface-card relative overflow-hidden rounded-2xl border border-foreground/[0.06] p-5 transition-all duration-300 ease-(--ease-apple) hover:-translate-y-0.5 hover:border-emerald-500/25">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-35 blur-2xl"
+                style={{ background: "radial-gradient(circle, #34d399, transparent 70%)" }}
+              />
+              <div className="relative flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  收获 Offer
+                </span>
+                <span className="grid size-7 place-items-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300">
+                  <Award className="size-3.5" />
+                </span>
+              </div>
+              <div className="relative mt-3 flex items-baseline gap-2">
+                <span className="text-4xl font-bold tracking-tight text-foreground tabular-nums">
+                  {sankey.offerCount}
+                </span>
+                <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums dark:text-emerald-300">
+                  转化 {formatPercent(offerRate)}
+                </span>
+              </div>
+              <div className="relative mt-3.5 space-y-1.5">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400"
+                    style={{ width: `${Math.max(sankey.offerCount > 0 ? 8 : 0, Math.round(offerRate * 100))}%` }}
+                  />
+                </div>
+                <p className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                  <span>已接受 {outcomes.accepted} · 待定 {outcomes.offers}</span>
+                  <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
+                    <Sparkles className="size-3" />
+                    战果
+                  </span>
+                </p>
+              </div>
+            </div>
+          </section>
+
           <CareerReportStudio
             sankey={sankey}
             heatmap={heatmap}
@@ -220,52 +376,94 @@ function ConversionCard({
   const shown = rows.length > 8 ? rows.filter((r, index) => !r.smallSample || index < 6) : rows;
   const folded = rows.filter((r) => !shown.includes(r));
   const rowOf = (r: ConversionRow) => (
-    <div key={r.key} className="space-y-1 border-b pb-3 last:border-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">{r.key}</span>
-        <span className="text-xs text-muted-foreground">
+    <div
+      key={r.key}
+      className="space-y-2.5 rounded-xl border border-foreground/[0.06] bg-foreground/[0.02] p-3.5 transition-colors hover:border-pink-500/20 hover:bg-pink-500/[0.025]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold tracking-tight text-foreground">{r.key}</span>
+          {r.smallSample && (
+            <Badge variant="outline" className="rounded-full text-[11px]">
+              样本少
+            </Badge>
+          )}
+        </div>
+        <span className="rounded-full bg-foreground/[0.055] px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
           投递 {r.total}
         </span>
-        {r.smallSample && (
-          <Badge variant="outline" className="text-xs">
-            样本少
-          </Badge>
-        )}
       </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        <span>
-          <span className="text-muted-foreground">笔试/测评 </span>
-          <span className="font-medium">{formatPercent(r.assessedRate)}</span>
-          <span className="text-xs text-muted-foreground"> ({r.assessed})</span>
-        </span>
-        <span>
-          <span className="text-muted-foreground">面试 </span>
-          <span className="font-medium">{formatPercent(r.interviewedRate)}</span>
-          <span className="text-xs text-muted-foreground"> ({r.interviewed})</span>
-        </span>
-        <span>
-          <span className="text-muted-foreground">Offer </span>
-          <span className="font-medium">{formatPercent(r.offerRate)}</span>
-          <span className="text-xs text-muted-foreground"> ({r.offers})</span>
-        </span>
+      <div className="grid grid-cols-3 gap-2.5 text-xs">
+        <div className="space-y-1">
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-muted-foreground">笔试/测评</span>
+            <span className="font-semibold text-foreground tabular-nums">
+              {formatPercent(r.assessedRate)}
+              <span className="ml-0.5 text-[10px] font-normal text-muted-foreground">({r.assessed})</span>
+            </span>
+          </div>
+          <div className="h-1 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-indigo-400 to-cyan-400"
+              style={{ width: `${Math.max(r.assessed > 0 ? 6 : 0, Math.round(r.assessedRate * 100))}%` }}
+            />
+          </div>
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-muted-foreground">面试</span>
+            <span className="font-semibold text-foreground tabular-nums">
+              {formatPercent(r.interviewedRate)}
+              <span className="ml-0.5 text-[10px] font-normal text-muted-foreground">({r.interviewed})</span>
+            </span>
+          </div>
+          <div className="h-1 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-pink-500 to-fuchsia-400"
+              style={{ width: `${Math.max(r.interviewed > 0 ? 6 : 0, Math.round(r.interviewedRate * 100))}%` }}
+            />
+          </div>
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-muted-foreground">Offer</span>
+            <span className="font-semibold text-foreground tabular-nums">
+              {formatPercent(r.offerRate)}
+              <span className="ml-0.5 text-[10px] font-normal text-muted-foreground">({r.offers})</span>
+            </span>
+          </div>
+          <div className="h-1 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400"
+              style={{ width: `${Math.max(r.offers > 0 ? 8 : 0, Math.round(r.offerRate * 100))}%` }}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
-        {best && <p className="text-xs text-muted-foreground">{best}</p>}
+    <Card className="surface-card rounded-2xl">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base tracking-tight">{title}</CardTitle>
+        {best && (
+          <p className="inline-flex items-center gap-1.5 text-xs text-pink-700 dark:text-pink-300">
+            <Sparkles className="size-3 shrink-0" />
+            {best}
+          </p>
+        )}
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-2.5">
         {rows.length === 0 && (
           <p className="text-sm text-muted-foreground">{emptyHint}</p>
         )}
         {shown.map(rowOf)}
         {folded.length > 0 && (
-          <details className="text-sm">
-            <summary className="cursor-pointer text-xs font-medium text-muted-foreground">其余 {folded.length} 组（样本太少）</summary>
-            <div className="mt-3 space-y-3">{folded.map(rowOf)}</div>
+          <details className="pt-1 text-sm">
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+              其余 {folded.length} 组（样本太少）
+            </summary>
+            <div className="mt-2.5 space-y-2.5">{folded.map(rowOf)}</div>
           </details>
         )}
         {note && <p className="text-xs text-muted-foreground">{note}</p>}

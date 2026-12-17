@@ -88,6 +88,11 @@ export const AGENT_TOOLS: ToolSpec[] = [
   { name: "research_cities", description: `联网查几条投递的工作城市：读 JD、打开岗位页面、搜索岗位和公司校招的工作地点，返回资料给你判断。一次最多 ${MAX_RESEARCH} 条，查完按资料用 propose_actions 的 set_city 给按钮。`, parameters: { type: "object", properties: { applicationIds: { type: "array", items: { type: "string" }, description: `最多 ${MAX_RESEARCH} 个[投递ID]` } }, required: ["applicationIds"] } },
   { name: "recall_conversations", description: "翻你和他以前的对话记录（按关键词，如公司名、面试、offer）。他说「上次说的」「之前聊过」或需要以前的结论时用。", parameters: { type: "object", properties: { query: str("一个关键词") }, required: ["query"] } },
   { name: "remember", description: "把用户长期有效的信息记进你的长期记忆（目标方向、城市、薪资底线、不考虑的公司或行业、时间安排、个人情况）。只记用户明确说过的，一条一件事；与已有记忆冲突时先 forget 旧的。不要记一次性的事。", parameters: { type: "object", properties: { content: str("一句话，如「不考虑外包和销售岗」") }, required: ["content"] } },
+  { name: "save_autofill_answer", description: "把用户的通用网申回答写入全局网申记忆库（AutofillAnswer, contextKey=null, confirmed=true），以后一键填写或领航在任何招聘网站遇到同类字段都会自动填入。当用户说「以后遇到 XX 都填 YY」「记住我高考 650 分」「合规声明都填否」或补充了一个可跨公司复用的网申信息时调用。绝不保存密码、验证码、银行卡、身份证号等高敏信息。", parameters: { type: "object", properties: {
+    questionLabel: str("字段名或常见问法，如「高考成绩」「是否曾在本公司任职」「是否接受调剂」「是否有亲属在本公司」"),
+    answer: str("要记住的通用回答，如「650」「否」「是」"),
+    kind: { type: "string", enum: ["short", "essay"], description: "可选：短答/选项填 short，长文开放题填 essay；不填则按长度自动判断" },
+  }, required: ["questionLabel", "answer"] } },
   { name: "forget", description: "删掉一条过时或错误的长期记忆。", parameters: { type: "object", properties: { memoryId: str("[记忆ID]") }, required: ["memoryId"] } },
   { name: "update_plan", description: "整份重写你为用户维护的求职计划（Markdown）。做规划、排优先级、复盘后更新：本周重点、按优先级的待推进事项（带日期）、策略和要注意的风险。保留仍有效的旧内容。", parameters: { type: "object", properties: { plan: str("完整的新计划，Markdown，800 字以内") }, required: ["plan"] } },
   { name: "propose_actions", description: "提出要改用户记录的操作（记投递、改阶段、记Offer薪资总包、加/改岗位、记时间、确认邮件日程、记面经、加待办、改求职偏好、记心路历程等），用户点按钮确认后才执行。可以多次调用，按「操作说明」填字段。", parameters: { type: "object", properties: { actions: { type: "array", items: { type: "object", properties: {
@@ -106,7 +111,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
 const TOOL_LABELS: Record<string, string> = {
   search_records: "查记录", filter_applications: "筛选投递记录", get_workspace_overview: "读全库模块数据", search_emails: "查求职邮件", get_funnel_analytics: "算求职漏斗", get_activity: "按时间统计", batch_evaluate_jobs: "CareerOps 批量评岗", get_application: "看投递详情", get_position: "看岗位 JD", resume_context: "读简历",
   web_search: "全网实时搜索", research_web: "联网研究", find_jobs: "到官网找岗位", read_webpage: "读网页", prepare_application: "准备投递",
-  list_missing_cities: "看哪些投递没写城市", research_cities: "联网查工作城市", recall_conversations: "翻以前的对话", remember: "记住", forget: "忘掉一条记忆", update_plan: "更新求职计划", propose_actions: "提出操作",
+  list_missing_cities: "看哪些投递没写城市", research_cities: "联网查工作城市", recall_conversations: "翻以前的对话", remember: "记住", save_autofill_answer: "记入全局网申记忆库", forget: "忘掉一条记忆", update_plan: "更新求职计划", propose_actions: "提出操作",
   draft_page_answers: "生成网页填表草稿", sync_current_portal_page: "同步当前进度页",
 };
 
@@ -158,7 +163,7 @@ const text = (value: unknown, max = 2000) => (typeof value === "string" ? value.
 
 export function describeToolCall(call: ToolCall): string {
   const span = call.args.from || call.args.to ? [call.args.from, call.args.to].filter(Boolean).join(" ~ ") : undefined;
-  const rawDetail = text(call.args.query ?? call.args.keywords ?? call.args.question ?? call.args.content ?? call.args.url ?? call.args.section ?? call.args.city ?? call.args.company ?? call.args.filter ?? span ?? call.args.period, 40);
+  const rawDetail = text(call.args.query ?? call.args.keywords ?? call.args.question ?? call.args.questionLabel ?? call.args.content ?? call.args.url ?? call.args.section ?? call.args.city ?? call.args.company ?? call.args.filter ?? span ?? call.args.period, 40);
   const detail = ENUM_LABELS[rawDetail] ?? rawDetail;
   return `${TOOL_LABELS[call.name] ?? call.name}${detail ? `：${detail}` : ""}`;
 }
@@ -431,6 +436,47 @@ export async function executeTool(userId: string, call: ToolCall, proposed: Assi
       if (count >= MAX_MEMORIES) throw new UserFacingError(`记忆已满 ${MAX_MEMORIES} 条，先 forget 过时的`);
       const memory = await db.agentMemory.create({ data: { userId, content } });
       return { content: `已记住 [记忆ID:${memory.id}]`, label: `记住：${content}`, summary: "已加入长期记忆，可在「记忆」里查看和删除" };
+    }
+    case "save_autofill_answer": {
+      const questionLabel = text(call.args.questionLabel, 500);
+      const answer = text(call.args.answer, 10000);
+      if (!questionLabel || !answer) throw new UserFacingError("字段名和回答内容都不能为空");
+      const SENSITIVE_AUTOFILL = /密码|验证码|身份证|银行卡|护照|户口|家庭住址|紧急联系人|password|captcha|passport|social security|bank account/i;
+      if (SENSITIVE_AUTOFILL.test(questionLabel) || /\d{17}[\dXx]/.test(answer)) {
+        throw new UserFacingError("高敏感字段（密码/验证码/证件号/银行卡/住址等）不会写入通用网申记忆库");
+      }
+      const normKey = (s: string) => s.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ").replace(/[?？*＊:：]+$/, "");
+      const targetKey = normKey(questionLabel);
+      const rawKind = text(call.args.kind, 20);
+      const kind = rawKind === "short" || rawKind === "essay" ? rawKind : (answer.length > 60 ? "essay" : "short");
+      const existing = await db.autofillAnswer.findMany({
+        where: { userId, contextKey: null },
+        orderBy: { updatedAt: "desc" },
+      });
+      const hit = existing.find((row) => normKey(row.questionLabel) === targetKey);
+      if (hit) {
+        await db.autofillAnswer.update({
+          where: { id: hit.id },
+          data: { questionLabel, answer, kind, confirmed: true },
+        });
+      } else {
+        await db.autofillAnswer.create({
+          data: {
+            userId,
+            resumeVersionId: null,
+            questionLabel,
+            answer,
+            kind,
+            confirmed: true,
+            contextKey: null,
+          },
+        });
+      }
+      return {
+        content: `已${hit ? "更新" : "写入"}全局网申记忆库：「${questionLabel}」→「${answer.slice(0, 120)}」。以后一键填写和领航在任何招聘网站遇到同类栏目都会自动填入。`,
+        label: `记入全局网申记忆库：${questionLabel.slice(0, 24)}`,
+        summary: `${questionLabel} → ${answer.slice(0, 40)}`,
+      };
     }
     case "forget": {
       const memory = await db.agentMemory.findFirst({ where: { id: text(call.args.memoryId, 150), userId } });

@@ -4,13 +4,13 @@ import { useSyncExternalStore } from "react";
 import { Check, Laptop, Moon, Pipette, Sparkles, Sun } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useThemeSettings } from "@/components/theme-provider";
+import { ModuleAmbienceToggle, ThemePackGrid } from "@/components/theme/theme-gallery";
 import {
   CUSTOM_SEED_SWATCHES,
   DENSITIES,
   GLASS_MODES,
   PALETTES,
   STYLES,
-  THEME_PRESETS,
   type ThemeMode,
   type ThemePalette,
   type ThemeStyle,
@@ -264,7 +264,24 @@ function PaletteCard({
 }
 
 export function AppearanceForm() {
-  const { mode, palette, style, density, seedColor, glass, setMode, setPalette, setStyle, setDensity, setSeedColor, setGlass } = useThemeSettings();
+  const {
+    mode,
+    palette,
+    style,
+    pack,
+    moduleAmbience,
+    density,
+    seedColor,
+    glass,
+    setMode,
+    setPalette,
+    setStyle,
+    applyPack,
+    setModuleAmbience,
+    setDensity,
+    setSeedColor,
+    setGlass,
+  } = useThemeSettings();
   const systemDark = useSyncExternalStore(
     (cb) => {
       const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -285,58 +302,26 @@ export function AppearanceForm() {
         <CardTitle className="text-base font-semibold">外观与主题</CardTitle>
       </CardHeader>
       <CardContent className="space-y-8">
-        {/* 一键氛围预设 */}
+        {/* Theme Store 2.0：5 套精选整机主题包 */}
         <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Sparkles className="size-3.5 text-primary" />
-              一键搭配（罗盘 · Apple · Google）
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              <Sparkles className="size-4 text-primary" />
+              主题画廊 · 5 套精选整机皮肤包
             </p>
-            <span className="text-xs text-muted-foreground">点击同时切换风格与配色</span>
+            <span className="text-xs text-muted-foreground">
+              像换手机主题一样，一键切换壁纸材质、圆角几何与色彩气质
+            </span>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {THEME_PRESETS.map((preset) => {
-              const active = style === preset.style && palette === preset.palette;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => {
-                    setStyle(preset.style);
-                    setPalette(preset.palette);
-                  }}
-                  aria-pressed={active}
-                  className={cn(
-                    "flex items-center gap-2.5 rounded-2xl border px-3 py-2.5 text-left transition-all duration-200 ease-(--ease-apple) hover:-translate-y-0.5",
-                    active
-                      ? "border-primary/60 bg-primary/8 ring-1 ring-primary/25"
-                      : "border-border/80 bg-card/70 hover:border-foreground/25"
-                  )}
-                >
-                  <span
-                    className="size-7 shrink-0 rounded-full ring-2 ring-white/80 shadow-sm"
-                    style={{ background: `linear-gradient(135deg, ${preset.swatch}, ${preset.swatch2})` }}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                      <span className="truncate">{preset.label}</span>
-                      <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {preset.tag}
-                      </span>
-                    </span>
-                  </span>
-                  {active && <Check className="size-3.5 shrink-0 text-primary" />}
-                </button>
-              );
-            })}
-          </div>
+          <ThemePackGrid activePack={pack} onSelect={applyPack} />
+          <ModuleAmbienceToggle enabled={moduleAmbience} onChange={setModuleAmbience} />
         </div>
 
-        {/* 6 大界面风格 */}
-        <div className="space-y-3">
+        {/* 进阶自由混搭：界面风格 */}
+        <div className="space-y-3 border-t border-border/60 pt-6">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-xs font-medium text-muted-foreground">界面风格</p>
-            <span className="text-xs text-muted-foreground">{STYLES.length} 套 · 罗盘 3.1 是默认</span>
+            <p className="text-xs font-medium text-muted-foreground">进阶自由混搭 · 界面风格</p>
+            <span className="text-xs text-muted-foreground">{STYLES.length} 套 · 手动调整将切为自由混搭</span>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {STYLES.map((item) => (

@@ -271,6 +271,56 @@ export function SidebarTrackSwitcher({
 }
 
 /**
+ * v4.0 Compact inline track pill for the 1-row Workspace Header.
+ * Clicking cycles 全部 → 秋招 → 实习 with zero extra vertical height.
+ */
+export function CompactTrackPill({
+  initialTrack = "all",
+}: {
+  initialTrack?: TrackFilter;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [track, setTrack] = useActiveTrack(initialTrack);
+
+  function cycleTrack() {
+    const order: TrackFilter[] = ["all", "autumn", "intern"];
+    const next = order[(order.indexOf(track) + 1) % order.length];
+    setTrack(next);
+    const params = new URLSearchParams(searchParams.toString());
+    if (params.has("track")) {
+      if (next === "all") params.delete("track");
+      else params.set("track", next);
+      params.delete("page");
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    }
+    router.refresh();
+  }
+
+  const label = TRACK_FILTER_LABELS[track];
+  return (
+    <button
+      type="button"
+      onClick={cycleTrack}
+      title={`当前轨道：${label}（点击一键切换 全部 / 秋招 / 实习）`}
+      aria-label={`当前招聘轨道：${label}，点击切换`}
+      className={cn(
+        "inline-flex h-6 shrink-0 items-center rounded-full px-2 text-[10.5px] font-semibold transition-all duration-200 ease-(--ease-apple)",
+        track === "autumn"
+          ? "bg-indigo-500/15 text-indigo-700 ring-1 ring-indigo-500/25 hover:bg-indigo-500/22 dark:text-indigo-300"
+          : track === "intern"
+            ? "bg-teal-500/15 text-teal-700 ring-1 ring-teal-500/25 hover:bg-teal-500/22 dark:text-teal-300"
+            : "bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground"
+      )}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
  * Crisp color-coded recruitment track badge (`秋招` / `实习` / `春招` / `社招`).
  */
 export function RecruitmentTypeBadge({

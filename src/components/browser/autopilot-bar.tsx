@@ -14,6 +14,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Square,
   TriangleAlert,
   Wand2,
@@ -24,6 +25,7 @@ import {
   computeAutopilotRail,
   type AutopilotMode,
   type AutopilotTabState,
+  type AutopilotValidationIssue,
   type AutopilotValidationReport,
 } from "@/lib/autopilot-engine";
 
@@ -46,6 +48,7 @@ export function AutopilotBar({
   onValidate,
   onRepair,
   onLocateIssue,
+  onAskAssistant,
   onLayoutChange,
   onClose,
 }: {
@@ -67,6 +70,7 @@ export function AutopilotBar({
   onValidate?: () => void;
   onRepair?: () => void;
   onLocateIssue?: (issueId?: string) => void;
+  onAskAssistant?: (item: AutopilotValidationIssue) => void;
   onLayoutChange?: () => void;
   onClose?: () => void;
 }) {
@@ -416,11 +420,11 @@ export function AutopilotBar({
           className="mt-1.5 space-y-1 overflow-y-auto rounded-md border bg-background/90 p-1.5 text-[11px]"
         >
           {report.items.map((item) => (
-            <li key={item.id}>
+            <li key={item.id} className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => onLocateIssue?.(item.id)}
-                className="group flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-muted"
+                className="group flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-muted"
                 title="点击在网页上高亮并定位到该字段"
               >
                 <span
@@ -442,6 +446,17 @@ export function AutopilotBar({
                 </span>
                 <Crosshair className="size-3 shrink-0 text-muted-foreground opacity-50 group-hover:opacity-100" />
               </button>
+              {!item.repairable && item.kind !== "agreement" && onAskAssistant && (
+                <button
+                  type="button"
+                  onClick={() => onAskAssistant(item)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-primary/30 bg-primary/8 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/15"
+                  title="打开小欧侧栏补齐或按报错重写此栏"
+                >
+                  <Sparkles className="size-2.5" />
+                  交给小欧
+                </button>
+              )}
             </li>
           ))}
         </ul>

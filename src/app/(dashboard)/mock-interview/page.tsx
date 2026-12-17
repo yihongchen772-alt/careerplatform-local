@@ -6,7 +6,7 @@ import { MockInterviewSessionList } from "@/components/mock-interview/session-li
 import { PageHero } from "@/components/layout/page-hero";
 import { MODULE_CLUSTERS, ModuleTabs } from "@/components/layout/module-tabs";
 import Link from "next/link";
-import { CalendarClock, MessageSquare } from "lucide-react";
+import { ArrowRight, AudioLines, CalendarClock, MessageSquare, Sparkles } from "lucide-react";
 import { loadUpcomingSchedule } from "@/lib/schedule-loader";
 import { relativeText } from "@/lib/interview-schedule";
 import { currentTimeMs } from "@/lib/dates";
@@ -63,17 +63,49 @@ export default async function MockInterviewPage({
       <ModuleTabs items={MODULE_CLUSTERS.prep} activeHref="/mock-interview" />
 
       {coming.length > 0 && !preset && (
-        <Card>
-          <CardContent className="space-y-2 pt-6">
-            <p className="flex items-center gap-1.5 text-sm font-medium"><CalendarClock className="size-4 text-primary" />接下来的面试，先模拟一场</p>
-            <div className="grid gap-2 sm:grid-cols-2">
+        <Card className="surface-card relative overflow-hidden border-violet-500/20">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-16 -right-12 h-44 w-72 rounded-full opacity-55 blur-3xl animate-pulse"
+            style={{
+              background:
+                "radial-gradient(circle, var(--mod-glow-1, #c084fc) 0%, var(--mod-glow-2, #818cf8) 55%, transparent 75%)",
+              animationDuration: "5s",
+            }}
+          />
+          <CardContent className="relative space-y-3.5 pt-5 pb-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground">
+                <span className="grid size-7 place-items-center rounded-lg bg-violet-500/15 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300">
+                  <CalendarClock className="size-4" />
+                </span>
+                接下来的面试，先在演播室热身一场
+              </p>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/20 bg-violet-500/10 px-2.5 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
+                <AudioLines className="size-3 animate-pulse" />
+                即将面试 · 一键模拟
+              </span>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
               {coming.map((item) => (
-                <Link key={item.applicationId} href={`/mock-interview?application=${item.applicationId}`} className="flex items-center justify-between gap-3 rounded-xl border p-3 text-sm transition-colors hover:border-primary/40 hover:bg-primary/5">
+                <Link
+                  key={item.applicationId}
+                  href={`/mock-interview?application=${item.applicationId}`}
+                  className="group flex items-center justify-between gap-3 rounded-xl border border-violet-500/15 bg-card/75 px-3.5 py-3 text-sm transition-all duration-200 ease-(--ease-apple) hover:-translate-y-0.5 hover:border-violet-500/40 hover:bg-violet-500/[0.06] hover:shadow-sm"
+                >
                   <span className="min-w-0">
-                    <span className="block truncate font-medium">{[item.companyName, item.title].filter(Boolean).join(" · ")}</span>
-                    <span className="block text-xs text-muted-foreground">{relativeText(item, now)}</span>
+                    <span className="block truncate font-semibold text-foreground group-hover:text-violet-700 dark:group-hover:text-violet-300">
+                      {[item.companyName, item.title].filter(Boolean).join(" · ")}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
+                      {relativeText(item, now)}
+                    </span>
                   </span>
-                  <span className="shrink-0 text-xs font-medium text-primary">按这个岗位模拟 →</span>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-500/12 px-2.5 py-1 text-xs font-medium text-violet-700 transition-colors group-hover:bg-violet-600 group-hover:text-white dark:bg-violet-400/15 dark:text-violet-300 dark:group-hover:bg-violet-500 dark:group-hover:text-white">
+                    <Sparkles className="size-3" />
+                    一键开练
+                    <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
+                  </span>
                 </Link>
               ))}
             </div>
@@ -101,8 +133,8 @@ export default async function MockInterviewPage({
       />
 
       {sessions.length > 0 && (
-        <Card>
-          <CardContent className="pt-6">
+        <Card className="surface-card rounded-2xl">
+          <CardContent className="pt-5 pb-5">
             <MockInterviewSessionList
               sessions={sessions.map((s) => ({
                 id: s.id,

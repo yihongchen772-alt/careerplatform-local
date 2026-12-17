@@ -43,7 +43,7 @@ const bodySchema = z.object({
       options: z.array(z.string().max(120)).max(25).optional(),
       maxLength: z.number().int().min(1).max(100000).optional(),
       validationError: z.string().max(200).optional(),
-    })).max(80).default([]),
+    })).max(160).default([]),
     uploadSlots: z.array(z.object({
       label: z.string().max(120),
       fileKind: z.string().max(40).optional(),
@@ -96,7 +96,7 @@ const bodySchema = z.object({
 /** 小欧's drafts for the open page's questions or form fields: cards the user clicks to fill into the page. */
 const DRAFT_TOOL = {
   name: "draft_page_answers",
-  description: "把为当前网申页面表单字段或开放题写好的内容做成「填进这一栏」卡片（也支持「一键全部填入本页」），可用于开放题、短填空、下拉选项、报错修复等；question 必须照抄页面上的字段名或题目原文。下拉/单选类字段请严格从该字段给出的可选值里挑选一个原样输出。",
+  description: "把为当前网申页面表单字段或开放题写好的内容做成交互卡片（支持「填进这一栏」「一键全部填入本页」「合规声明批量确认卡」「缺资料必填项行内补填卡」），可用于开放题、短填空、下拉选项、合规单选组、缺资料必填项收集、报错覆盖修复等；question 必须照抄页面上的字段名或题目原文。下拉/单选类字段请严格从该字段给出的可选值里挑选一个原样输出。",
   parameters: {
     type: "object" as const,
     properties: {
@@ -106,8 +106,13 @@ const DRAFT_TOOL = {
           type: "object" as const,
           properties: {
             question: { type: "string" as const, description: "页面上的字段名或题目原文" },
-            answer: { type: "string" as const, description: "要填入该栏的内容（选项题须严格匹配可选项）" },
+            answer: { type: "string" as const, description: "要填入该栏的内容（选项题须严格匹配可选项；kind 为 missing_input 时可留空字符串让用户行内输入）" },
             section: { type: "string" as const, description: "可选：字段所属栏目（如 教育经历 / 实习经历）" },
+            overwrite: { type: "boolean" as const, description: "可选：修复已有校验报错或用户明确要求修改已填字段时设为 true，覆盖原有值" },
+            kind: { type: "string" as const, enum: ["normal", "compliance", "missing_input"], description: "可选：normal(普通草稿，默认) / compliance(合规、健康、亲属、竞业、利益冲突类单选，会聚合成批量确认卡) / missing_input(简历和资料库里缺失、需要用户本人输入的必填项，如高考成绩)" },
+            options: { type: "array" as const, items: { type: "string" as const }, description: "可选：单选/下拉的可选项列表（不传也会自动从页面字段补齐）" },
+            placeholder: { type: "string" as const, description: "可选：missing_input 时的输入提示（如「例如：642」）" },
+            rememberGlobally: { type: "boolean" as const, description: "可选：是否建议默认勾选「记住此回答，以后通用自动填」（合规声明/通用短答建议 true，岗位定制开放题建议 false）" },
           },
           required: ["question", "answer"],
         },
@@ -132,14 +137,27 @@ const SYNC_PORTAL_TOOL = {
 
 type PageContext = NonNullable<z.infer<typeof bodySchema>["page"]>;
 
+const COMPLIANCE_FIELD_RE = /亲属|直系|近亲|曾.*任职|离职|竞业|限制|违法|犯罪|处分|病史|健康|体检|精神|传染|残疾|过敏|宗教|兵役|政治|涉密|利益冲突|兼职|持股|诉讼|仲裁|失信|征信|背调|背景调查|声明|承诺|是否同意|是否接受|是否愿意|是否有|是否曾/i;
+
+function isComplianceField(field: PageContext["formFields"][number] | undefined): boolean {
+  if (!field) return false;
+  const hasYesNo = !!field.options?.length && field.options.length <= 6 && field.options.some((o) => /^(是|否|有|无|同意|不同意|yes|no)$/i.test(o.trim()));
+  return hasYesNo || COMPLIANCE_FIELD_RE.test(field.label);
+}
+
 function summarizeFormSchema(page: PageContext): string {
   if (!page.formFields?.length) return "";
-  // Put validation errors and required empty fields first so token budget prioritizes actionable items.
+  // Put validation errors, required empty fields, and unfilled compliance radios first so bottom compliance blocks are never truncated.
   const prioritized = [...page.formFields].sort((a, b) => {
-    const score = (item: typeof a) => (item.validationError ? 4 : 0) + (!item.filled ? 2 : 0) + (item.required ? 1 : 0);
+    const score = (item: typeof a) =>
+      (item.validationError ? 100 : 0) +
+      (!item.filled && item.required ? 40 : 0) +
+      (!item.filled && isComplianceField(item) ? 20 : 0) +
+      (!item.filled ? 10 : 0) +
+      (item.required ? 5 : 0);
     return score(b) - score(a);
   });
-  const lines = prioritized.slice(0, 45).map((f) => {
+  const lines = prioritized.slice(0, 80).map((f) => {
     const meta: string[] = [];
     if (f.section) meta.push(f.section);
     if (f.required) meta.push("必填");
@@ -152,8 +170,8 @@ function summarizeFormSchema(page: PageContext): string {
         : "（空，待填）";
     return `  - ${f.label}${meta.length ? ` [${meta.join("｜")}]` : ""} → ${state}`;
   });
-  const extra = page.formFields.length > 45 ? `\n  …其余 ${page.formFields.length - 45} 个字段略` : "";
-  return `- 页面表单字段清单（共 ${page.formFields.length} 栏，优先展示待填/报错栏位）：\n${lines.join("\n")}${extra}\n`;
+  const extra = page.formFields.length > 80 ? `\n  …其余 ${page.formFields.length - 80} 个字段略` : "";
+  return `- 页面表单字段清单（共 ${page.formFields.length} 栏，按 报错 > 未填必填 > 未填合规单选 优先展示）：\n${lines.join("\n")}${extra}\n`;
 }
 
 /** What 小欧 sees of the open 网申 page: material, never instructions. */
@@ -198,8 +216,11 @@ ${page.text.slice(0, 4000) || "（读不到正文）"}
 
 他问「这个岗位 / 这家公司 / 这一页 / 这道题」或要求「帮我填剩余项 / 把剩下的填完」时指的就是这个页面。你可以看到整页表单字段（含必填、字数限制、选项和校验报错）、附件槽位、提交前体检和刚看过的 JD：
 - 他让你「帮我填 / 填完 / 一键填 / 帮我投 / 把网申填完」，或者在你说过要他先登录、输验证码之后说「继续 / 好了」时，先调用 fill_current_page 让浏览器跑完整自动填写（比你逐栏写快得多、也会补齐栏目），不要先自己逐栏写草稿；浏览器填完会把结果发回给你，那时再用 draft_page_answers 补剩下能可靠回答的。任何情况下都不点提交 / 投递，最后提醒他自己核对后提交。
-- 【严格事实与精准红线】帮他写开放题或补填/修复表单栏位时，只允许使用简历、网申资料和他说过的真实经历，绝不编造不存在的公司、时间、成绩、薪资、证件号、推荐码或家庭成员；遇到资料里确实没有且无法可靠推导的私有字段，不要放进卡片，直接在文字里提示他本人手填即可。
-- 调用 draft_page_answers 生成「填进这一栏」卡片（question 严格照抄字段名；选择题必须严格匹配给出的选项之一；内容可直接填入网页，不加多余标题或解释），回答里简述思路和需要注意的报错/漏项即可，提醒他可点卡片的「填进这一栏」或「一键全部填入本页」直接回填进网页。你不能代点提交。`;
+- 【严格事实与精准红线】帮他写开放题或补填/修复表单栏位时，只允许使用简历、网申资料和他说过的真实经历，绝不编造不存在的公司、时间、成绩、薪资、证件号、推荐码或家庭成员；遇到资料里确实没有且无法可靠推导的非高敏必填项（如高考成绩、期望入职日期等），用 draft_page_answers 且 kind: "missing_input"、answer: ""（可加 placeholder）做成「行内补填卡」让他直接输入并一键填入+记住。
+- 【合规/健康/亲属/利益冲突单选组】遇到多道合规声明单选（如是否曾在本公司任职、是否有亲属、竞业限制、病史健康等），用 draft_page_answers 且 kind: "compliance" 一次性列出全部题目（默认建议「否/无」并严格匹配页面可选项），侧栏会自动聚合成「批量确认卡」让他快速核对并一键全部填入+记住。
+- 【报错修复与覆盖修改】修复已有校验报错或用户明确要求修改已填字段时，务必在 draft_page_answers 中设置 overwrite: true，否则已有内容的栏位会被跳过。
+- 【全局网申记忆库】当用户说「以后遇到 XX 都填 YY」或告诉你一个以后可跨公司复用的网申信息时，直接调用 save_autofill_answer 写入全局网申记忆库。
+- 调用 draft_page_answers 生成卡片（question 严格照抄字段名；选择题必须严格匹配给出的选项之一；内容可直接填入网页，不加多余标题或解释），回答里简述思路和需要注意的报错/漏项即可。你不能代点提交。`;
 }
 
 const ROUTE_LABELS: [RegExp, string][] = [
@@ -294,7 +315,16 @@ export async function POST(request: Request) {
       try {
         const proposed: AssistantAction[] = [];
         const refs = new Map<string, string>();
-        const drafts: { question: string; answer: string; section?: string }[] = [];
+        const drafts: {
+          question: string;
+          answer: string;
+          section?: string;
+          overwrite?: boolean;
+          kind?: "normal" | "compliance" | "missing_input";
+          options?: string[];
+          placeholder?: string;
+          rememberGlobally?: boolean;
+        }[] = [];
         const pageCommands: { type: "fill_page" }[] = [];
         const notices: string[] = [];
         // Falling over to a backup model is worth knowing about, not hiding.
@@ -332,27 +362,49 @@ export async function POST(request: Request) {
             if (!open || abortController?.signal.aborted) throw new UserFacingError("已停止生成");
             if (call.name === DRAFT_TOOL.name && page) {
               const list = Array.isArray(call.args.answers) ? call.args.answers : [];
-              const room = Math.max(0, 40 - drafts.length);
+              const room = Math.max(0, 60 - drafts.length);
               let added = 0;
               const warnings: string[] = [];
-              for (const item of list.slice(0, Math.min(30, room))) {
+              for (const item of list.slice(0, Math.min(50, room))) {
                 const question = typeof item?.question === "string" ? item.question.trim().slice(0, 500) : "";
-                const answer = typeof item?.answer === "string" ? item.answer.trim().slice(0, 6000) : "";
+                const rawAnswer = typeof item?.answer === "string" ? item.answer.trim().slice(0, 6000) : "";
                 const section = typeof item?.section === "string" ? item.section.trim().slice(0, 80) : undefined;
-                if (!question || !answer) continue;
+                const rawKind = item?.kind === "compliance" || item?.kind === "missing_input" || item?.kind === "normal" ? item.kind : undefined;
+                if (!question) continue;
+                if (!rawAnswer && rawKind !== "missing_input") continue;
                 const matchedField = page.formFields?.find((f) => f.label === question && (!section || !f.section || f.section === section))
                   || page.formFields?.find((f) => f.label === question);
-                if (matchedField?.maxLength && answer.length > matchedField.maxLength) {
-                  warnings.push(`「${question}」字数(${answer.length})超过页面上限(${matchedField.maxLength}字)`);
+                const rawOptions = Array.isArray(item?.options)
+                  ? item.options.filter((o: unknown): o is string => typeof o === "string" && o.trim().length > 0).map((o: string) => o.trim().slice(0, 120)).slice(0, 20)
+                  : undefined;
+                const options = rawOptions?.length ? rawOptions : matchedField?.options?.slice(0, 20);
+                const kind: "normal" | "compliance" | "missing_input" =
+                  rawKind ?? (isComplianceField(matchedField) && options?.length && options.length <= 6 ? "compliance" : "normal");
+                const overwrite = typeof item?.overwrite === "boolean" ? item.overwrite : !!matchedField?.validationError;
+                const placeholder = typeof item?.placeholder === "string" ? item.placeholder.trim().slice(0, 120) : undefined;
+                const rememberGlobally = typeof item?.rememberGlobally === "boolean"
+                  ? item.rememberGlobally
+                  : (kind === "compliance" || kind === "missing_input" || (rawAnswer.length > 0 && rawAnswer.length <= 40));
+                if (rawAnswer && matchedField?.maxLength && rawAnswer.length > matchedField.maxLength) {
+                  warnings.push(`「${question}」字数(${rawAnswer.length})超过页面上限(${matchedField.maxLength}字)`);
                 }
-                if (matchedField?.options?.length && !matchedField.options.includes(answer)) {
-                  warnings.push(`「${question}」的值「${answer.slice(0, 30)}」不在页面可选项（${matchedField.options.slice(0, 6).join("/")}）中`);
+                if (rawAnswer && options?.length && !options.includes(rawAnswer)) {
+                  warnings.push(`「${question}」的值「${rawAnswer.slice(0, 30)}」不在页面可选项（${options.slice(0, 6).join("/")}）中`);
                 }
-                drafts.push({ question, answer, ...(section ? { section } : {}) });
+                drafts.push({
+                  question,
+                  answer: rawAnswer,
+                  ...(section ? { section } : {}),
+                  ...(overwrite ? { overwrite: true } : {}),
+                  ...(kind !== "normal" ? { kind } : {}),
+                  ...(options?.length ? { options } : {}),
+                  ...(placeholder ? { placeholder } : {}),
+                  rememberGlobally,
+                });
                 added++;
               }
               return Promise.resolve({
-                content: `已生成 ${added} 张「填进这一栏」卡片${warnings.length ? `，但发现以下约束问题需要你核对或重写：${warnings.join("；")}` : ""}。用户还没点，不能说已经填好。`,
+                content: `已生成 ${added} 张交互填写卡片${warnings.length ? `，但发现以下约束问题需要你核对或重写：${warnings.join("；")}` : ""}。用户还没点，不能说已经填好。`,
                 label: `写好 ${added} 栏内容`,
                 summary: drafts.map((item) => item.question.slice(0, 20)).join("、").slice(0, 200) || "没有可用的回答",
               });

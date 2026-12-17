@@ -35,8 +35,8 @@ export const MODULE_CLUSTERS = {
 };
 
 /**
- * Contextual pill navigation placed under PageHero to link closely related
- * lifecycle modules together without cluttering the primary sidebar.
+ * v4.0 Lightweight luminous segmented bar placed under PageHero to link
+ * closely related lifecycle modules together without visual heaviness.
  */
 export function ModuleTabs({
   items,
@@ -51,7 +51,7 @@ export function ModuleTabs({
     <nav
       aria-label="相关模块切换"
       className={cn(
-        "inline-flex max-w-full flex-wrap items-center gap-1 rounded-2xl bg-muted/65 p-1 ring-1 ring-foreground/[0.05] dark:bg-white/[0.04]",
+        "module-tabs-bar inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full p-1",
         className
       )}
     >
@@ -63,12 +63,19 @@ export function ModuleTabs({
             href={item.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-all duration-200 ease-(--ease-apple)",
+              "relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-200 ease-(--ease-apple)",
               active
-                ? "bg-card text-foreground shadow-[0_2px_8px_-2px_rgba(0,0,0,0.12)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
-                : "text-muted-foreground hover:text-foreground"
+                ? "module-tab-active font-semibold"
+                : "text-muted-foreground hover:bg-foreground/[0.045] hover:text-foreground"
             )}
           >
+            {active && (
+              <span
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: "var(--mod-accent, var(--primary))" }}
+              />
+            )}
             <span>{item.label}</span>
             {item.badge && (
               <span className="rounded-full bg-primary/12 px-1.5 py-0.5 text-[10px] leading-none text-primary">

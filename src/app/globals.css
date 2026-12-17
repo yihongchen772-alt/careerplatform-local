@@ -2010,3 +2010,500 @@ html[data-density="comfortable"] [data-slot="card"] {
     color: var(--destructive);
   }
 }
+
+
+/* ==========================================================================
+   求职罗盘 v4.0 — 模块氛围引擎（data-module）+ 5 套整机主题皮肤包（data-pack）
+   ========================================================================== */
+
+/* ---------- 1. 模块氛围基础回退（当 data-module-ambience="off" 或未匹配时） ---------- */
+:root {
+  --mod-accent: var(--primary);
+  --mod-glow-1: var(--glow-1);
+  --mod-glow-2: var(--glow-2);
+  --mod-wall-1: var(--wall-1);
+  --mod-wall-2: var(--wall-2);
+  --mod-sidebar-tint: color-mix(in oklch, var(--primary) 8%, transparent);
+  --mod-hero-aura: color-mix(in oklch, var(--primary) 11%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, var(--glow-2) 9%, transparent);
+  --mod-card-rim: color-mix(in oklch, var(--primary) 12%, var(--card-edge));
+}
+
+/* 当用户关闭「模块专属氛围」时，全部收敛为全站统一主题色 */
+html[data-module-ambience="off"],
+html[data-module-ambience="off"] [data-module] {
+  --mod-accent: var(--primary);
+  --mod-glow-1: var(--glow-1);
+  --mod-glow-2: var(--glow-2);
+  --mod-wall-1: var(--wall-1);
+  --mod-wall-2: var(--wall-2);
+  --mod-sidebar-tint: color-mix(in oklch, var(--primary) 7%, transparent);
+  --mod-hero-aura: color-mix(in oklch, var(--primary) 10%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, var(--glow-2) 8%, transparent);
+  --mod-card-rim: var(--card-edge);
+}
+
+/* ---------- 2. 11 大模块差异化氛围 Tokens（浅色 + 深色） ---------- */
+html:not([data-module-ambience="off"])[data-module="dashboard"],
+html:not([data-module-ambience="off"]) [data-module="dashboard"] {
+  --mod-accent: #2a66f5;
+  --mod-glow-1: #6aa4ff;
+  --mod-glow-2: #fbbf24;
+  --mod-wall-1: color-mix(in oklch, #6aa4ff 32%, transparent);
+  --mod-wall-2: color-mix(in oklch, #fbbf24 20%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #3b82f6 11%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #3b82f6 14%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #f59e0b 11%, transparent);
+  --mod-card-rim: color-mix(in oklch, #2a66f5 14%, var(--card-edge));
+}
+html.dark:not([data-module-ambience="off"])[data-module="dashboard"],
+html.dark:not([data-module-ambience="off"]) [data-module="dashboard"] {
+  --mod-accent: #5c92ff;
+  --mod-wall-1: color-mix(in oklch, #2563eb 24%, transparent);
+  --mod-wall-2: color-mix(in oklch, #d97706 14%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #3b82f6 14%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #3b82f6 18%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #f59e0b 12%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="browser"],
+html:not([data-module-ambience="off"]) [data-module="browser"] {
+  --mod-accent: #0e8bd4;
+  --mod-glow-1: #38bdf8;
+  --mod-glow-2: #06b6d4;
+  /* 驾驶舱保持极净低干扰壁纸，让网页内容成为唯一主角 */
+  --mod-wall-1: color-mix(in oklch, #38bdf8 14%, transparent);
+  --mod-wall-2: color-mix(in oklch, #06b6d4 10%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #0ea5e9 9%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #0ea5e9 10%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #06b6d4 8%, transparent);
+  --mod-card-rim: color-mix(in oklch, #0ea5e9 12%, var(--card-edge));
+}
+html.dark:not([data-module-ambience="off"])[data-module="browser"],
+html.dark:not([data-module-ambience="off"]) [data-module="browser"] {
+  --mod-accent: #38bdf8;
+  --mod-wall-1: color-mix(in oklch, #0284c7 14%, transparent);
+  --mod-wall-2: color-mix(in oklch, #0891b2 10%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #0ea5e9 12%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="lists"],
+html:not([data-module-ambience="off"]) [data-module="lists"] {
+  --mod-accent: #d97706;
+  --mod-glow-1: #fcd34d;
+  --mod-glow-2: #fb923c;
+  --mod-wall-1: color-mix(in oklch, #fbbf24 26%, transparent);
+  --mod-wall-2: color-mix(in oklch, #fdba74 22%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #f59e0b 11%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #f59e0b 15%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #fb923c 11%, transparent);
+  --mod-card-rim: color-mix(in oklch, #d97706 16%, var(--card-edge));
+}
+html.dark:not([data-module-ambience="off"])[data-module="lists"],
+html.dark:not([data-module-ambience="off"]) [data-module="lists"] {
+  --mod-accent: #fbbf24;
+  --mod-wall-1: color-mix(in oklch, #d97706 18%, transparent);
+  --mod-wall-2: color-mix(in oklch, #c2410c 14%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #f59e0b 13%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #f59e0b 17%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="applications"],
+html:not([data-module-ambience="off"]) [data-module="applications"] {
+  --mod-accent: #554ce8;
+  --mod-glow-1: #818cf8;
+  --mod-glow-2: #38bdf8;
+  --mod-wall-1: color-mix(in oklch, #6366f1 28%, transparent);
+  --mod-wall-2: color-mix(in oklch, #38bdf8 20%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #6366f1 11%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #6366f1 15%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #38bdf8 10%, transparent);
+  --mod-card-rim: color-mix(in oklch, #6366f1 15%, var(--card-edge));
+}
+html.dark:not([data-module-ambience="off"])[data-module="applications"],
+html.dark:not([data-module-ambience="off"]) [data-module="applications"] {
+  --mod-accent: #818cf8;
+  --mod-wall-1: color-mix(in oklch, #4f46e5 24%, transparent);
+  --mod-wall-2: color-mix(in oklch, #0284c7 15%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #818cf8 14%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="calendar"],
+html:not([data-module-ambience="off"]) [data-module="calendar"] {
+  --mod-accent: #e5484d;
+  --mod-glow-1: #fda4af;
+  --mod-glow-2: #fb923c;
+  --mod-wall-1: color-mix(in oklch, #fb7185 26%, transparent);
+  --mod-wall-2: color-mix(in oklch, #fdba74 20%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #f43f5e 10%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #f43f5e 14%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #fb923c 10%, transparent);
+  --mod-card-rim: color-mix(in oklch, #f43f5e 14%, var(--card-edge));
+}
+html.dark:not([data-module-ambience="off"])[data-module="calendar"],
+html.dark:not([data-module-ambience="off"]) [data-module="calendar"] {
+  --mod-accent: #fb7185;
+  --mod-wall-1: color-mix(in oklch, #e11d48 20%, transparent);
+  --mod-wall-2: color-mix(in oklch, #ea580c 13%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #fb7185 13%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="resumes"],
+html:not([data-module-ambience="off"]) [data-module="resumes"] {
+  --mod-accent: #0d9488;
+  --mod-glow-1: #5eead4;
+  --mod-glow-2: #34d399;
+  --mod-wall-1: color-mix(in oklch, #2dd4bf 26%, transparent);
+  --mod-wall-2: color-mix(in oklch, #34d399 20%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #14b8a6 10%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #14b8a6 14%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #10b981 10%, transparent);
+  --mod-card-rim: color-mix(in oklch, #0d9488 14%, var(--card-edge));
+}
+html.dark:not([data-module-ambience="off"])[data-module="resumes"],
+html.dark:not([data-module-ambience="off"]) [data-module="resumes"] {
+  --mod-accent: #2dd4bf;
+  --mod-wall-1: color-mix(in oklch, #0d9488 22%, transparent);
+  --mod-wall-2: color-mix(in oklch, #059669 14%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #2dd4bf 13%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="mock-interview"],
+html:not([data-module-ambience="off"]) [data-module="mock-interview"] {
+  --mod-accent: #7c3aed;
+  --mod-glow-1: #c084fc;
+  --mod-glow-2: #818cf8;
+  --mod-wall-1: color-mix(in oklch, #a855f7 28%, transparent);
+  --mod-wall-2: color-mix(in oklch, #6366f1 22%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #8b5cf6 11%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #8b5cf6 16%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #6366f1 11%, transparent);
+  --mod-card-rim: color-mix(in oklch, #8b5cf6 16%, var(--card-edge));
+}
+html.dark:not([data-module-ambience="off"])[data-module="mock-interview"],
+html.dark:not([data-module-ambience="off"]) [data-module="mock-interview"] {
+  --mod-accent: #a78bfa;
+  --mod-wall-1: color-mix(in oklch, #7c3aed 26%, transparent);
+  --mod-wall-2: color-mix(in oklch, #4f46e5 18%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #a78bfa 15%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="insights"],
+html:not([data-module-ambience="off"]) [data-module="insights"] {
+  --mod-accent: #db2777;
+  --mod-glow-1: #f472b6;
+  --mod-glow-2: #22d3ee;
+  --mod-wall-1: color-mix(in oklch, #ec4899 24%, transparent);
+  --mod-wall-2: color-mix(in oklch, #06b6d4 22%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #ec4899 10%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #ec4899 14%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #06b6d4 11%, transparent);
+  --mod-card-rim: color-mix(in oklch, #ec4899 14%, var(--card-edge));
+}
+html.dark:not([data-module-ambience="off"])[data-module="insights"],
+html.dark:not([data-module-ambience="off"]) [data-module="insights"] {
+  --mod-accent: #f472b6;
+  --mod-wall-1: color-mix(in oklch, #db2777 22%, transparent);
+  --mod-wall-2: color-mix(in oklch, #0891b2 16%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #f472b6 13%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="jobs"],
+html:not([data-module-ambience="off"]) [data-module="jobs"] {
+  --mod-accent: #16a34a;
+  --mod-glow-1: #4ade80;
+  --mod-glow-2: #f59e0b;
+  --mod-wall-1: color-mix(in oklch, #22c55e 24%, transparent);
+  --mod-wall-2: color-mix(in oklch, #f59e0b 18%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #10b981 10%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #10b981 13%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #f59e0b 9%, transparent);
+  --mod-card-rim: color-mix(in oklch, #10b981 14%, var(--card-edge));
+}
+html.dark:not([data-module-ambience="off"])[data-module="jobs"],
+html.dark:not([data-module-ambience="off"]) [data-module="jobs"] {
+  --mod-accent: #4ade80;
+  --mod-wall-1: color-mix(in oklch, #16a34a 20%, transparent);
+  --mod-wall-2: color-mix(in oklch, #d97706 14%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #34d399 13%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="tools"],
+html:not([data-module-ambience="off"]) [data-module="tools"] {
+  --mod-accent: #475569;
+  --mod-glow-1: #94a3b8;
+  --mod-glow-2: #60a5fa;
+  --mod-wall-1: color-mix(in oklch, #64748b 22%, transparent);
+  --mod-wall-2: color-mix(in oklch, #60a5fa 18%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, #64748b 10%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #64748b 12%, transparent);
+  --mod-hero-aura-2: color-mix(in oklch, #60a5fa 9%, transparent);
+}
+html.dark:not([data-module-ambience="off"])[data-module="tools"],
+html.dark:not([data-module-ambience="off"]) [data-module="tools"] {
+  --mod-accent: #94a3b8;
+  --mod-wall-1: color-mix(in oklch, #475569 20%, transparent);
+  --mod-wall-2: color-mix(in oklch, #3b82f6 14%, transparent);
+}
+
+html:not([data-module-ambience="off"])[data-module="settings"],
+html:not([data-module-ambience="off"]) [data-module="settings"] {
+  --mod-accent: var(--primary);
+  --mod-glow-1: #94a3b8;
+  --mod-glow-2: #cbd5e1;
+  --mod-wall-1: color-mix(in oklch, #94a3b8 18%, transparent);
+  --mod-wall-2: color-mix(in oklch, #64748b 14%, transparent);
+  --mod-sidebar-tint: color-mix(in oklch, var(--primary) 7%, transparent);
+  --mod-hero-aura: color-mix(in oklch, #64748b 10%, transparent);
+  --mod-hero-aura-2: transparent;
+}
+
+/* 「我的清单」纸感手账微点阵氛围（极淡，不喧宾夺主） */
+html:not([data-module-ambience="off"])[data-module="lists"]:not([data-pack="linear-obsidian"]) body {
+  background-image:
+    radial-gradient(64rem 42rem at 100% -10%, var(--mod-wall-1), transparent 62%),
+    radial-gradient(54rem 38rem at -12% 40%, var(--mod-wall-2), transparent 60%),
+    radial-gradient(circle, rgba(180, 130, 60, 0.08) 1px, transparent 1px);
+  background-size: auto, auto, 24px 24px;
+}
+html.dark:not([data-module-ambience="off"])[data-module="lists"]:not([data-pack="linear-obsidian"]) body {
+  background-image:
+    radial-gradient(64rem 42rem at 100% -10%, var(--mod-wall-1), transparent 62%),
+    radial-gradient(54rem 38rem at -12% 40%, var(--mod-wall-2), transparent 60%),
+    radial-gradient(circle, rgba(251, 191, 36, 0.05) 1px, transparent 1px);
+  background-size: auto, auto, 24px 24px;
+}
+
+/* 非罗盘风格的背景光球也跟随模块氛围色丝滑过渡 */
+html:not([data-module-ambience="off"])[data-module] .ambient-glow {
+  background: var(--mod-glow-1) !important;
+  transition: background 420ms var(--ease-apple), opacity 420ms var(--ease-apple);
+}
+html:not([data-module-ambience="off"])[data-module] .ambient-glow-soft {
+  background: var(--mod-glow-2) !important;
+  transition: background 420ms var(--ease-apple), opacity 420ms var(--ease-apple);
+}
+
+/* ---------- 3. PageHero v4.0 氛围微光 & ModuleTabs 轻量流光滑块 ---------- */
+.page-hero-v4-aura {
+  background:
+    radial-gradient(56% 140% at 0% 0%, var(--mod-hero-aura, transparent) 0%, transparent 68%),
+    radial-gradient(42% 120% at 100% 10%, var(--mod-hero-aura-2, transparent) 0%, transparent 65%);
+  transition: background 420ms var(--ease-apple);
+}
+
+.module-tabs-bar {
+  background: color-mix(in oklch, var(--foreground) 4.2%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 6%, transparent);
+  backdrop-filter: blur(12px);
+}
+.dark .module-tabs-bar {
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+.module-tab-active {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.08),
+    0 0 0 1px color-mix(in oklch, var(--mod-accent, var(--primary)) 18%, rgba(15, 23, 42, 0.05));
+}
+.dark .module-tab-active {
+  background: color-mix(in oklch, var(--mod-accent, var(--primary)) 16%, rgba(255, 255, 255, 0.09));
+  color: var(--foreground);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 0 0 1px color-mix(in oklch, var(--mod-accent, var(--primary)) 26%, rgba(255, 255, 255, 0.08));
+}
+
+/* ==========================================================================
+   4. Theme Store 2.0 — 5 套整机「手机主题皮肤包」（html[data-pack="..."]）
+   ========================================================================== */
+
+/* --- Pack 2: 纸感手账 · Editorial Paper --- */
+html[data-pack="editorial-paper"] {
+  --background: #f7f3eb;
+  --foreground: #292017;
+  --card: #fffdf8;
+  --card-foreground: #292017;
+  --popover: #fffdf8;
+  --popover-foreground: #292017;
+  --primary: #9c6334;
+  --primary-foreground: #fffdf9;
+  --secondary: #efe8dc;
+  --secondary-foreground: #3a2d21;
+  --muted: #f0e9dd;
+  --muted-foreground: #746454;
+  --accent: #ede2d0;
+  --accent-foreground: #7a4b23;
+  --border: rgba(68, 52, 36, 0.13);
+  --input: rgba(68, 52, 36, 0.18);
+  --ring: #9c6334;
+  --sidebar: #f2ece0;
+  --sidebar-surface: #f2ece0;
+  --sidebar-edge: rgba(68, 52, 36, 0.11);
+  --surface-card: #fffdf8;
+  --card-edge: rgba(68, 52, 36, 0.12);
+  --card-shadow: 0 1px 0 rgba(68, 52, 36, 0.05);
+  --card-shadow-hover: 0 4px 14px -8px rgba(68, 52, 36, 0.16);
+  --card-blur: 0px;
+  --radius: 0.75rem;
+  --btn-radius: 0.65rem;
+  --btn-primary-bg: #9c6334;
+  --btn-primary-shadow: 0 1px 2px rgba(68, 52, 36, 0.18);
+  --glow-opacity: 0;
+  --nav-active-bg: #fffdf8;
+  --nav-active-shadow: 0 0 0 1px rgba(68, 52, 36, 0.12), 0 1px 2px rgba(68, 52, 36, 0.06);
+  --nav-active-fg: #292017;
+  --nav-active-icon: #9c6334;
+}
+html.dark[data-pack="editorial-paper"] {
+  --background: #161412;
+  --foreground: #efe9df;
+  --card: #1f1c19;
+  --card-foreground: #efe9df;
+  --popover: #24201c;
+  --popover-foreground: #efe9df;
+  --primary: #d8a06e;
+  --primary-foreground: #1b140d;
+  --secondary: #2a2520;
+  --secondary-foreground: #efe9df;
+  --muted: #26221d;
+  --muted-foreground: #a59889;
+  --accent: #312922;
+  --accent-foreground: #efd0b1;
+  --border: rgba(235, 220, 200, 0.12);
+  --input: rgba(235, 220, 200, 0.16);
+  --ring: #d8a06e;
+  --sidebar: #1b1815;
+  --sidebar-surface: #1b1815;
+  --sidebar-edge: rgba(235, 220, 200, 0.1);
+  --surface-card: #1f1c19;
+  --card-edge: rgba(235, 220, 200, 0.12);
+  --card-shadow: none;
+  --card-shadow-hover: 0 6px 18px -10px rgba(0, 0, 0, 0.55);
+  --nav-active-bg: #2a2520;
+  --nav-active-shadow: 0 0 0 1px rgba(235, 220, 200, 0.14);
+  --nav-active-fg: #efe9df;
+  --nav-active-icon: #d8a06e;
+}
+html[data-pack="editorial-paper"] body {
+  background-color: var(--background);
+  background-image: radial-gradient(circle, rgba(120, 95, 65, 0.065) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+html.dark[data-pack="editorial-paper"] body {
+  background-color: var(--background);
+  background-image: radial-gradient(circle, rgba(235, 215, 190, 0.04) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+html[data-pack="editorial-paper"] .app-sidebar {
+  border-right: 1px solid var(--sidebar-edge);
+  background: var(--sidebar-surface);
+}
+html[data-pack="editorial-paper"] .page-hero {
+  border-radius: 0.9rem;
+  padding: 1.15rem 1.4rem;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--card-edge);
+}
+
+/* --- Pack 3: 极客暗夜 · Linear Obsidian --- */
+html.dark[data-pack="linear-obsidian"] {
+  --background: #0b0c10;
+  --foreground: #f0f2f7;
+  --card: #12141c;
+  --card-foreground: #f0f2f7;
+  --popover: #161923;
+  --popover-foreground: #f0f2f7;
+  --primary: #818cf8;
+  --primary-foreground: #0b0c10;
+  --secondary: #1b1e2a;
+  --secondary-foreground: #f0f2f7;
+  --muted: #171a24;
+  --muted-foreground: #8a93a7;
+  --accent: #1f2438;
+  --accent-foreground: #c7d2fe;
+  --border: rgba(255, 255, 255, 0.085);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: #818cf8;
+  --sidebar: #0e1017;
+  --sidebar-surface: #0e1017;
+  --sidebar-edge: rgba(255, 255, 255, 0.075);
+  --surface-card: #12141c;
+  --card-edge: rgba(255, 255, 255, 0.09);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 12px 32px -18px rgba(0, 0, 0, 0.85);
+  --card-shadow-hover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    0 0 0 1px color-mix(in oklch, var(--mod-accent, #818cf8) 28%, rgba(255, 255, 255, 0.12)),
+    0 18px 40px -18px rgba(0, 0, 0, 0.9);
+  --radius: 0.75rem;
+  --btn-radius: 0.6rem;
+  --btn-primary-bg: linear-gradient(180deg, #8b95ff 0%, #6d75f0 100%);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 20px -6px rgba(129, 140, 248, 0.55);
+  --glow-opacity: 0.45;
+  --nav-active-bg: color-mix(in oklch, var(--mod-accent, #818cf8) 14%, rgba(255, 255, 255, 0.04));
+  --nav-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 0 0 1px color-mix(in oklch, var(--mod-accent, #818cf8) 28%, rgba(255, 255, 255, 0.08));
+  --nav-active-fg: #ffffff;
+  --nav-active-icon: var(--mod-accent, #818cf8);
+}
+html.dark[data-pack="linear-obsidian"] body {
+  background-color: #0b0c10;
+  background-image:
+    radial-gradient(64rem 34rem at 50% -18%, color-mix(in oklch, var(--mod-accent, #818cf8) 16%, transparent), transparent 65%),
+    radial-gradient(48rem 32rem at 95% 20%, color-mix(in oklch, var(--mod-glow-2, #38bdf8) 10%, transparent), transparent 62%);
+  background-attachment: fixed;
+}
+html.dark[data-pack="linear-obsidian"] .app-sidebar {
+  border-right: 1px solid rgba(255, 255, 255, 0.075);
+  background:
+    radial-gradient(120% 35% at 50% 0%, color-mix(in oklch, var(--mod-accent, #818cf8) 12%, transparent), transparent 70%),
+    #0e1017;
+}
+html.dark[data-pack="linear-obsidian"] .page-hero {
+  border-radius: 0.9rem;
+  padding: 1.15rem 1.45rem;
+  background:
+    linear-gradient(180deg, color-mix(in oklch, var(--mod-accent, #818cf8) 10%, #12141c) 0%, #12141c 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* --- Pack 4: 液态极光 · Liquid Glass（流光动态壁纸 + 高通透折射） --- */
+@keyframes cp-aurora-drift {
+  0%, 100% {
+    background-position: 0% 0%, 100% 30%, 50% 100%;
+  }
+  50% {
+    background-position: 20% 12%, 82% 48%, 35% 86%;
+  }
+}
+html[data-pack="liquid-glass"] body {
+  background-image:
+    radial-gradient(1100px 640px at 92% -6%, color-mix(in oklch, var(--mod-glow-1, var(--glow-1)) 38%, transparent), transparent 62%),
+    radial-gradient(950px 600px at 0% 38%, color-mix(in oklch, var(--mod-glow-2, var(--glow-2)) 32%, transparent), transparent 60%),
+    radial-gradient(880px 520px at 72% 102%, color-mix(in oklch, var(--mod-accent, var(--primary)) 22%, transparent), transparent 65%);
+  background-size: 115% 115%;
+  animation: cp-aurora-drift 22s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-pack="liquid-glass"] body {
+    animation: none;
+  }
+}
+
+/* --- Pack 5: 清新物语 · Material Expressive --- */
+html[data-pack="material-expressive"] {
+  --radius: 1.5rem;
+  --btn-radius: 9999px;
+}
+html[data-pack="material-expressive"] .surface-card {
+  border-radius: 1.5rem;
+}
+html[data-pack="material-expressive"] .page-hero {
+  border-radius: 1.75rem;
+  background:
+    radial-gradient(65% 160% at 100% 0%, color-mix(in oklch, var(--mod-accent, var(--primary)) 16%, transparent) 0%, transparent 65%),
+    var(--m3-surface-container, var(--card));
+}

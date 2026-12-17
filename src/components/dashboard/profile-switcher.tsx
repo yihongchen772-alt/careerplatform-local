@@ -166,9 +166,12 @@ function avatarChar(profile: DesktopProfileItem, fallbackRealName: string | null
 export function ProfileSwitcher({
   userLabel,
   collapsed = false,
+  compactHeader = false,
 }: {
   userLabel: string;
   collapsed?: boolean;
+  /** v4.0: renders as a slim inline workspace header pill beside BrandMark. */
+  compactHeader?: boolean;
 }) {
   const pathname = usePathname();
   const hasDesktopProfiles = useSyncExternalStore(
@@ -426,49 +429,75 @@ export function ProfileSwitcher({
               : `当前正在「${activeProfile.displayName}」档案下操作（数据与浏览器登录态已完全隔离）`
           }
           className={cn(
-            "group/profile relative flex w-full items-center rounded-xl border text-left transition-all duration-200 outline-none",
-            collapsed ? "h-10 justify-center px-0" : "gap-2.5 px-2.5 py-2",
-            activeProfile.isDefault ? COLOR_STYLES.blue.cardActive : activeStyle.cardActive
+            "group/profile relative flex items-center text-left transition-all duration-200 outline-none",
+            compactHeader
+              ? cn(
+                  "min-w-0 flex-1 gap-1.5 rounded-lg px-1.5 py-1 hover:bg-foreground/[0.06]",
+                  !activeProfile.isDefault && activeStyle.cardActive
+                )
+              : cn(
+                  "w-full rounded-xl border",
+                  collapsed ? "h-10 justify-center px-0" : "gap-2.5 px-2.5 py-2",
+                  activeProfile.isDefault ? COLOR_STYLES.blue.cardActive : activeStyle.cardActive
+                )
           )}
         >
-          <span
-            className={cn(
-              "relative grid shrink-0 place-items-center rounded-lg text-xs font-bold transition-transform group-hover/profile:scale-105",
-              collapsed ? "size-7" : "size-7",
-              activeStyle.avatar
-            )}
-          >
-            {avatarChar(activeProfile, fallbackReal)}
-            <span
-              className={cn(
-                "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-card",
-                activeStyle.dot,
-                !activeProfile.isDefault && "animate-pulse"
-              )}
-            />
-          </span>
-
-          {!collapsed && (
+          {compactHeader ? (
             <>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[12.5px] font-semibold leading-tight text-foreground">
-                    {activeProfile.displayName}
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate text-[13.5px] font-semibold tracking-tight leading-tight text-foreground">
+                    {activeProfile.isDefault ? "求职罗盘" : activeProfile.name}
                   </span>
-                </div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] leading-tight">
-                  {activeProfile.isDefault ? (
-                    <span className="truncate text-muted-foreground">
-                      👥 主档案 · 点此帮对象代投
-                    </span>
-                  ) : (
-                    <span className={cn("inline-flex items-center gap-1 rounded-full px-1.5 py-0.2 font-semibold", activeStyle.pill)}>
-                      当前代投中 · 独立登录态
-                    </span>
+                  {!activeProfile.isDefault && (
+                    <span className={cn("size-1.5 shrink-0 animate-pulse rounded-full", activeStyle.dot)} />
                   )}
-                </div>
-              </div>
-              <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground/75 transition-colors group-hover/profile:text-foreground" />
+                </span>
+              </span>
+              <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground/70 transition-colors group-hover/profile:text-foreground" />
+            </>
+          ) : (
+            <>
+              <span
+                className={cn(
+                  "relative grid shrink-0 place-items-center rounded-lg text-xs font-bold transition-transform group-hover/profile:scale-105",
+                  collapsed ? "size-7" : "size-7",
+                  activeStyle.avatar
+                )}
+              >
+                {avatarChar(activeProfile, fallbackReal)}
+                <span
+                  className={cn(
+                    "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-card",
+                    activeStyle.dot,
+                    !activeProfile.isDefault && "animate-pulse"
+                  )}
+                />
+              </span>
+
+              {!collapsed && (
+                <>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[12.5px] font-semibold leading-tight text-foreground">
+                        {activeProfile.displayName}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] leading-tight">
+                      {activeProfile.isDefault ? (
+                        <span className="truncate text-muted-foreground">
+                          👥 主档案 · 点此帮对象代投
+                        </span>
+                      ) : (
+                        <span className={cn("inline-flex items-center gap-1 rounded-full px-1.5 py-0.2 font-semibold", activeStyle.pill)}>
+                          当前代投中 · 独立登录态
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground/75 transition-colors group-hover/profile:text-foreground" />
+                </>
+              )}
             </>
           )}
         </DropdownMenuTrigger>

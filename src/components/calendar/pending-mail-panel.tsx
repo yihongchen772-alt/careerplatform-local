@@ -123,10 +123,28 @@ export function PendingMailPanel({ items }: { items: PendingMail[] }) {
   }
 
   return (
-    <section aria-label="邮件里读到、还没进日历的事" className="surface-card rounded-xl p-4 sm:p-5">
+    <section
+      aria-label="邮件里读到、还没进日历的事"
+      className={cn(
+        "rounded-2xl border p-4 sm:p-5 transition-colors",
+        shown.length > 0
+          ? "border-dashed border-rose-400/50 bg-rose-50/45 dark:border-rose-400/30 dark:bg-rose-950/15"
+          : "surface-card border-border/65"
+      )}
+    >
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="flex items-center gap-2.5 text-base font-semibold tracking-tight"><span className="section-chip flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Mail className="size-4" /></span>邮件里的安排，还没进日历{shown.length > 0 && <span className="text-sm font-normal text-muted-foreground">· {shown.length}</span>}</h2>
+          <h2 className="flex items-center gap-2.5 text-base font-semibold tracking-tight">
+            <span className="section-chip flex size-8 shrink-0 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400">
+              <Mail className="size-4" />
+            </span>
+            邮件里的安排，还没进日历
+            {shown.length > 0 && (
+              <span className="rounded-full border border-dashed border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-rose-700 dark:text-rose-300">
+                {shown.length} 条待确认草稿
+              </span>
+            )}
+          </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">读到了面试 / 笔试邮件，但时间要你确认或补上。处理完就会从这里消失。</p>
         </div>
         <span className="flex flex-wrap gap-1.5">
@@ -141,11 +159,14 @@ export function PendingMailPanel({ items }: { items: PendingMail[] }) {
       {shown.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border/70 px-3 py-4 text-xs text-muted-foreground">没有待处理的邮件安排。新邮件里的面试、笔试时间会自动写进日历；漏了的，点右上「重新读一遍邮件」。</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="space-y-2.5">
           {shown.map((item) => {
             const kind = SCHEDULE_KIND_LABELS[item.time?.booking ? "deadline" : kindFromText(`${item.type} ${item.summary}`)];
             return (
-              <li key={item.id} className="flex flex-col gap-2 rounded-xl border border-border/60 bg-background/35 p-3 sm:flex-row sm:items-center sm:justify-between">
+              <li
+                key={item.id}
+                className="flex flex-col gap-2 rounded-xl border border-dashed border-rose-400/45 bg-background/85 p-3.5 shadow-[0_1px_3px_rgba(244,63,94,0.06)] transition-colors hover:border-rose-500/60 sm:flex-row sm:items-center sm:justify-between dark:border-rose-400/30 dark:bg-card/80"
+              >
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                     <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{kind}</span>

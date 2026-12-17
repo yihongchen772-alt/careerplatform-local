@@ -48,60 +48,90 @@ export function ProgressBand({
   const shown = segments.filter((segment) => segment.count > 0);
 
   return (
-    <section aria-label={title} className="surface-card overflow-hidden rounded-xl">
-      <div className="flex flex-wrap">
-        {metrics.map((metric) => (
+    <section
+      aria-label={title}
+      className="surface-card relative overflow-hidden rounded-2xl border border-[var(--mod-card-rim,var(--border))]"
+    >
+      {/* Morning sunlight aura (warm blue + subtle amber) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-r from-blue-500/[0.08] via-sky-400/[0.04] to-amber-400/[0.09] dark:from-blue-500/[0.14] dark:via-transparent dark:to-amber-500/[0.1]"
+      />
+
+      <div className="relative flex items-center justify-between gap-2 border-b border-border/50 px-5 py-3">
+        <div className="flex items-center gap-2">
+          <span aria-hidden="true" className="size-2 rounded-full bg-gradient-to-br from-blue-500 to-amber-400 shadow-[0_0_8px_rgba(42,102,245,0.45)]" />
+          <h2 className="text-[13px] font-semibold tracking-tight text-foreground">{title}</h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <Link
+            href={insightsHref}
+            className="inline-flex h-7 items-center gap-1 rounded-full border border-border/70 bg-background/60 px-2.5 font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+          >
+            转化分析 <ArrowUpRight className="size-3.5" />
+          </Link>
+          {share}
+        </div>
+      </div>
+
+      <div className="relative grid grid-cols-2 sm:grid-cols-5">
+        {metrics.map((metric, idx) => (
           <Link
             key={metric.filter}
             href={href(metric.filter)}
-            className="cx-metric group min-w-[8.5rem] flex-1 px-5 py-4 transition-colors hover:bg-muted/40"
+            className={cn(
+              "group relative flex flex-col justify-between px-5 py-4 transition-colors hover:bg-primary/[0.04]",
+              idx > 0 && "sm:border-l sm:border-border/50",
+              idx >= 2 && "border-t border-border/50 sm:border-t-0",
+              idx % 2 === 1 && "border-l border-border/50 sm:border-l"
+            )}
           >
-            <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
+            <span className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
               {metric.dot && <span aria-hidden="true" className={cn("size-1.5 rounded-full", metric.dot)} />}
               {metric.label}
-              <ArrowUpRight className="ml-auto size-3.5 opacity-0 transition-all duration-200 group-hover:opacity-60" />
+              <ArrowUpRight className="ml-auto size-3.5 opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-70" />
             </span>
-            <span className={cn("mt-1.5 block text-[1.85rem] leading-none font-semibold tracking-tight tabular-nums", metric.valueClass)}>{metric.value}</span>
+            <span className={cn("mt-2 block text-[2.1rem] leading-none font-bold tracking-tight tabular-nums", metric.valueClass)}>
+              {metric.value}
+            </span>
           </Link>
         ))}
       </div>
 
-      <div className="border-t border-border/60 px-5 pt-3.5 pb-3">
+      <div className="relative border-t border-border/60 bg-background/25 px-5 pt-3.5 pb-3.5">
         {total > 0 ? (
-          <div className="cx-stagebar" role="img" aria-label={`现在的分布：${shown.map((segment) => `${segment.label} ${segment.count}`).join("，")}`}>
+          <div className="cx-stagebar h-2.5" role="img" aria-label={`现在的分布：${shown.map((segment) => `${segment.label} ${segment.count}`).join("，")}`}>
             {shown.map((segment) => (
               <span key={segment.label} className={segment.className} style={{ width: `${(segment.count / total) * 100}%` }} title={`${segment.label} ${segment.count}`} />
             ))}
           </div>
         ) : (
-          <div className="cx-stagebar" aria-hidden="true" />
+          <div className="cx-stagebar h-2.5" aria-hidden="true" />
         )}
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-2 text-xs text-muted-foreground">
           {shown.map((segment) => (
-            <Link key={segment.label} href={href(segment.filter)} className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground">
+            <Link key={segment.label} href={href(segment.filter)} className="inline-flex items-center gap-1.5 rounded-full px-1.5 py-0.5 transition-colors hover:bg-muted/60 hover:text-foreground">
               <span aria-hidden="true" className={cn("size-2 rounded-[3px]", segment.className)} />
               {segment.label}
-              <span className="font-medium tabular-nums text-foreground/80">{segment.count}</span>
+              <span className="font-semibold tabular-nums text-foreground/85">{segment.count}</span>
             </Link>
           ))}
           {total === 0 && <span>还没有投递记录，投出第一家后这里会画出每一家走到了哪一步。</span>}
-          <span className="ml-auto flex flex-wrap items-center gap-2">
-            {tracks.map((track) => (
-              <Link
-                key={track.key}
-                href={track.href}
-                title={`只看${track.label}`}
-                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/70 px-2.5 tabular-nums transition-colors hover:border-primary/40 hover:text-foreground"
-              >
-                <span aria-hidden="true" className={cn("size-1.5 rounded-full", track.dotClass)} />
-                {track.label} {track.total} 投 · {track.inProgress} 进行中{track.offers > 0 ? ` · ${track.offers} Offer` : ""}
-              </Link>
-            ))}
-            <Link href={insightsHref} className="inline-flex h-7 items-center gap-1 rounded-full border border-border/70 px-2.5 font-medium transition-colors hover:border-primary/40 hover:text-foreground">
-              转化分析 <ArrowUpRight className="size-3.5" />
-            </Link>
-            {share}
-          </span>
+          {tracks.length > 0 && (
+            <span className="ml-auto flex flex-wrap items-center gap-1.5">
+              {tracks.map((track) => (
+                <Link
+                  key={track.key}
+                  href={track.href}
+                  title={`只看${track.label}`}
+                  className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border/70 bg-background/60 px-2.5 text-[11.5px] tabular-nums transition-colors hover:border-primary/40 hover:text-foreground"
+                >
+                  <span aria-hidden="true" className={cn("size-1.5 rounded-full", track.dotClass)} />
+                  {track.label} {track.total} 投 · {track.inProgress} 进行中{track.offers > 0 ? ` · ${track.offers} Offer` : ""}
+                </Link>
+              ))}
+            </span>
+          )}
         </div>
       </div>
     </section>

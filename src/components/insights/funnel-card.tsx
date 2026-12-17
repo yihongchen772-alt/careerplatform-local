@@ -22,10 +22,17 @@ export function FunnelCard({
   outcomes?: FunnelOutcomes;
 }) {
   return (
-    <Card className="surface-card rounded-xl">
-      <CardHeader>
-        <CardTitle>阶段覆盖</CardTitle>
-        <p className="text-sm text-muted-foreground">
+    <Card className="surface-card rounded-2xl">
+      <CardHeader className="pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-base tracking-tight">阶段覆盖漏斗</CardTitle>
+          {total > 0 && (
+            <span className="rounded-full bg-foreground/[0.055] px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+              基数 {total} 条投递
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground">
           每一行是有多少条投递走到过这一关（只算实际记录过的，跳过的环节不虚算）。
         </p>
       </CardHeader>
@@ -34,35 +41,53 @@ export function FunnelCard({
           <p className="text-sm text-muted-foreground">还没有投递记录</p>
         ) : (
           <>
-            {levels.map((level) => (
-              <div key={level.stage} className="flex items-center gap-3 text-sm">
-                <span className="w-16 shrink-0 truncate text-xs text-muted-foreground sm:w-20 sm:text-sm">
-                  {STAGE_LABELS[level.stage]}
-                </span>
-                <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-primary"
-                    style={{ width: `${Math.max(level.shareOfTotal * 100, level.count > 0 ? 2 : 0)}%` }}
-                  />
-                </div>
-                <span className="min-w-9 shrink-0 whitespace-nowrap text-right font-medium tabular-nums">
-                  {level.count}
-                </span>
-                {level.smallSample && (
-                  <Badge variant="outline" className="shrink-0 text-xs">
-                    少
-                  </Badge>
-                )}
-              </div>
-            ))}
+            <div className="space-y-2.5">
+              {levels.map((level) => {
+                const pctText = `${Math.round(level.shareOfTotal * 100)}%`;
+                return (
+                  <div key={level.stage} className="flex items-center gap-3 text-sm">
+                    <span className="w-18 shrink-0 truncate text-xs font-medium text-foreground/80 sm:w-22 sm:text-[13px]">
+                      {STAGE_LABELS[level.stage]}
+                    </span>
+                    <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-foreground/[0.07]">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{
+                          width: `${Math.max(level.shareOfTotal * 100, level.count > 0 ? 3 : 0)}%`,
+                          background:
+                            "linear-gradient(90deg, var(--mod-accent, var(--primary)) 0%, var(--mod-glow-2, #22d3ee) 100%)",
+                        }}
+                      />
+                    </div>
+                    <span className="min-w-18 shrink-0 whitespace-nowrap text-right text-xs font-semibold text-foreground tabular-nums">
+                      {level.count}
+                      <span className="ml-1 font-normal text-muted-foreground">({pctText})</span>
+                    </span>
+                    {level.smallSample && (
+                      <Badge variant="outline" className="shrink-0 rounded-full px-1.5 text-[10px]">
+                        少
+                      </Badge>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
             {outcomes && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1 border-t pt-3 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 border-t border-foreground/[0.07] pt-3.5 text-xs">
                 {/* Where 投递 stand now — the bars above count what they ever reached. */}
-                <span className="text-foreground/80">现在停在：</span>
-                <span>Offer 待决定 {outcomes.offers}</span>
-                <span>已接受 {outcomes.accepted}</span>
-                <span>企业未通过 {outcomes.rejected}</span>
-                <span>本人放弃 {outcomes.declined}</span>
+                <span className="font-medium text-muted-foreground">当前停在：</span>
+                <span className="rounded-full bg-emerald-500/12 px-2.5 py-0.5 font-medium text-emerald-700 tabular-nums dark:text-emerald-300">
+                  Offer 待决定 {outcomes.offers}
+                </span>
+                <span className="rounded-full bg-cyan-500/12 px-2.5 py-0.5 font-medium text-cyan-700 tabular-nums dark:text-cyan-300">
+                  已接受 {outcomes.accepted}
+                </span>
+                <span className="rounded-full bg-rose-500/10 px-2.5 py-0.5 font-medium text-rose-700 tabular-nums dark:text-rose-300">
+                  企业未通过 {outcomes.rejected}
+                </span>
+                <span className="rounded-full bg-foreground/[0.055] px-2.5 py-0.5 font-medium text-muted-foreground tabular-nums">
+                  本人放弃 {outcomes.declined}
+                </span>
               </div>
             )}
             {levels.some((l) => l.smallSample) && (

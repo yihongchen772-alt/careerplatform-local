@@ -8,16 +8,18 @@ const bodySchema = z.object({
   contextKey: z.string().max(16384).optional(),
   positionId: z.string().max(100).optional(),
   resumeVersionId: z.string().min(1).optional(),
+  rememberGlobally: z.boolean().optional(),
   items: z
     .array(
       z.object({
         label: z.string().trim().min(1).max(500),
         value: z.string().trim().min(1).max(10000),
         section: z.string().trim().max(120).optional(),
+        rememberGlobally: z.boolean().optional(),
       })
     )
     .min(1)
-    .max(40),
+    .max(60),
 });
 
 const SENSITIVE_LABEL = /密码|验证码|身份证|银行卡|护照|户口|家庭住址|紧急联系人|password|captcha|passport|social security|bank account/i;
@@ -59,52 +61,100 @@ export async function POST(request: Request) {
   const contextKey = input.positionId
     ? `job:v1:${input.positionId}`
     : input.contextKey?.trim() || fallbackContextKey(input.url);
-  if (!contextKey) {
-    return NextResponse.json({ saved: 0 });
+  const anyGlobal = input.items.some((item) => item.rememberGlobally ?? input.rememberGlobally);
+  if (!contextKey && !anyGlobal) {
+    return NextResponse.json({ saved: 0, savedGlobal: 0 });
   }
 
-  const existing = await db.autofillAnswer.findMany({
-    where: { userId: user.id, contextKey },
-    orderBy: { updatedAt: "desc" },
-  });
+  const existing = contextKey
+    ? await db.autofillAnswer.findMany({
+        where: { userId: user.id, contextKey },
+        orderBy: { updatedAt: "desc" },
+      })
+    : [];
   const byKey = new Map<string, (typeof existing)[number]>();
   for (const row of existing) {
     const key = normalizeLabelKey(row.questionLabel);
     if (!byKey.has(key)) byKey.set(key, row);
   }
 
+  const existingGlobal = anyGlobal
+    ? await db.autofillAnswer.findMany({
+        where: { userId: user.id, contextKey: null },
+        orderBy: { updatedAt: "desc" },
+      })
+    : [];
+  const byGlobalKey = new Map<string, (typeof existingGlobal)[number]>();
+  for (const row of existingGlobal) {
+    const key = normalizeLabelKey(row.questionLabel);
+    if (!byGlobalKey.has(key)) byGlobalKey.set(key, row);
+  }
+
   let saved = 0;
+  let savedGlobal = 0;
   for (const item of input.items) {
     if (SENSITIVE_LABEL.test(item.label) || /\d{17}[\dXx]/.test(item.value)) continue;
     const questionLabel = item.section ? `${item.section} · ${item.label}`.slice(0, 500) : item.label;
     const key = normalizeLabelKey(questionLabel);
-    const hit = byKey.get(key) || byKey.get(normalizeLabelKey(item.label));
     const kind = item.value.length > 60 ? "essay" : "short";
-    if (hit) {
-      await db.autofillAnswer.update({
-        where: { id: hit.id },
-        data: {
-          answer: item.value,
-          confirmed: true,
-          kind,
-          ...(input.resumeVersionId ? { resumeVersionId: input.resumeVersionId } : {}),
-        },
-      });
-    } else {
-      await db.autofillAnswer.create({
-        data: {
-          userId: user.id,
-          resumeVersionId: input.resumeVersionId ?? null,
-          questionLabel,
-          answer: item.value,
-          kind,
-          confirmed: true,
-          contextKey,
-        },
-      });
+    if (contextKey) {
+      const hit = byKey.get(key) || byKey.get(normalizeLabelKey(item.label));
+      if (hit) {
+        await db.autofillAnswer.update({
+          where: { id: hit.id },
+          data: {
+            answer: item.value,
+            confirmed: true,
+            kind,
+            ...(input.resumeVersionId ? { resumeVersionId: input.resumeVersionId } : {}),
+          },
+        });
+      } else {
+        const created = await db.autofillAnswer.create({
+          data: {
+            userId: user.id,
+            resumeVersionId: input.resumeVersionId ?? null,
+            questionLabel,
+            answer: item.value,
+            kind,
+            confirmed: true,
+            contextKey,
+          },
+        });
+        byKey.set(key, created);
+      }
+      saved++;
     }
-    saved++;
+    if (item.rememberGlobally ?? input.rememberGlobally) {
+      const globalLabel = item.label.slice(0, 500);
+      const globalKey = normalizeLabelKey(globalLabel);
+      const globalHit = byGlobalKey.get(globalKey);
+      if (globalHit) {
+        await db.autofillAnswer.update({
+          where: { id: globalHit.id },
+          data: {
+            answer: item.value,
+            confirmed: true,
+            kind,
+          },
+        });
+      } else {
+        const createdGlobal = await db.autofillAnswer.create({
+          data: {
+            userId: user.id,
+            resumeVersionId: null,
+            questionLabel: globalLabel,
+            answer: item.value,
+            kind,
+            confirmed: true,
+            contextKey: null,
+          },
+        });
+        byGlobalKey.set(globalKey, createdGlobal);
+      }
+      savedGlobal++;
+    }
   }
 
-  return NextResponse.json({ saved });
+  return NextResponse.json({ saved, savedGlobal });
 }

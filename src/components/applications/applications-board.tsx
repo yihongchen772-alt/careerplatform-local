@@ -46,12 +46,36 @@ export type BoardApplication = {
 
 // These are broad buckets, not a prescribed order. A company may skip or
 // repeat a step; the detailed timeline is maintained per application.
-const LANES: { title: string; description: string; stages: ApplicationStage[] }[] = [
-  { title: "投递与筛选", description: "等待申请与简历反馈", stages: ["APPLIED", "SCREENING"] },
-  { title: "测评与笔试", description: "含 AI 面试，可跳过，也可能在面试后", stages: ["ASSESSMENT", "OA", "AI_INTERVIEW"] },
-  { title: "面试", description: "轮次和顺序由企业决定", stages: ["INTERVIEW_1", "INTERVIEW_2", "INTERVIEW_3", "HR_INTERVIEW"] },
-  { title: "Offer", description: "录用意向或待签约", stages: ["OFFER"] },
+const LANES: { title: string; description: string; dotClass: string; headerTint: string; stages: ApplicationStage[] }[] = [
+  { title: "投递与筛选", description: "等待申请与简历反馈", dotClass: "bg-indigo-500", headerTint: "from-indigo-500/[0.06]", stages: ["APPLIED", "SCREENING"] },
+  { title: "测评与笔试", description: "含 AI 面试，可跳过，也可能在面试后", dotClass: "bg-sky-500", headerTint: "from-sky-500/[0.06]", stages: ["ASSESSMENT", "OA", "AI_INTERVIEW"] },
+  { title: "面试", description: "轮次和顺序由企业决定", dotClass: "bg-violet-500", headerTint: "from-violet-500/[0.06]", stages: ["INTERVIEW_1", "INTERVIEW_2", "INTERVIEW_3", "HR_INTERVIEW"] },
+  { title: "Offer", description: "录用意向或待签约", dotClass: "bg-emerald-500", headerTint: "from-emerald-500/[0.07]", stages: ["OFFER"] },
 ];
+
+function stageLeftAccent(stage: ApplicationStage): string {
+  switch (stage) {
+    case "APPLIED":
+    case "SCREENING":
+      return "border-l-indigo-500/75";
+    case "ASSESSMENT":
+    case "OA":
+    case "AI_INTERVIEW":
+      return "border-l-sky-500/80";
+    case "INTERVIEW_1":
+    case "INTERVIEW_2":
+    case "INTERVIEW_3":
+    case "HR_INTERVIEW":
+      return "border-l-violet-500/85";
+    case "OFFER":
+    case "ACCEPTED":
+      return "border-l-emerald-500/85";
+    case "REJECTED":
+      return "border-l-rose-500/70";
+    default:
+      return "border-l-slate-400/60";
+  }
+}
 
 const OUTCOMES: { title: string; stage: ApplicationStage; className: string }[] = [
   { title: "流程已终止 / 主动撤回", stage: "WITHDRAWN", className: "text-muted-foreground" },
@@ -100,9 +124,10 @@ function ApplicationCard({
       }}
       onDragEnd={() => onDragEndApp?.()}
       className={cn(
-        "kanban-card group relative rounded-xl border bg-card/90 px-3 py-2.5 shadow-[0_2px_8px_-6px_rgba(0,0,0,0.25)] transition-all duration-200 hover:-translate-y-px hover:shadow-[0_8px_20px_-14px_rgba(0,0,0,0.35)]",
+        "kanban-card group relative rounded-xl border border-l-[3px] bg-card/90 px-3 py-2.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all duration-150 hover:-translate-y-px hover:shadow-[0_8px_20px_-14px_rgba(30,41,59,0.28)]",
+        stageLeftAccent(app.currentStage),
         !closed && "cursor-grab active:cursor-grabbing",
-        closed && app.currentStage === "REJECTED" ? "border-rose-500/30" : "border-border/65 hover:border-primary/25"
+        closed && app.currentStage === "REJECTED" ? "border-rose-500/25" : "border-border/65 hover:border-indigo-500/35"
       )}
     >
       <div className="flex items-start gap-2">
@@ -223,11 +248,20 @@ function BoardBody({ applications, hits, narrowed, now }: { applications: BoardA
             if (appId) void handleLaneDrop(lane, appId);
           }}
           className={cn(
-            "kanban-lane min-w-0 rounded-xl border bg-card/35 p-2 backdrop-blur-md transition-colors",
-            dropLane === lane.title ? "border-primary/70 bg-primary/5 ring-2 ring-primary/25" : "border-border/65"
+            "kanban-lane min-w-0 rounded-2xl border bg-gradient-to-b to-transparent p-2.5 backdrop-blur-md transition-colors",
+            lane.headerTint,
+            dropLane === lane.title ? "border-indigo-500/70 bg-indigo-500/5 ring-2 ring-indigo-500/25" : "border-border/60"
           )}
         >
-          <div className="flex items-baseline justify-between gap-2 px-1.5 pb-2 pt-1" title={lane.description}><span className="text-sm font-semibold">{lane.title}</span><span className="rounded-full bg-background/80 px-2 py-0.5 text-xs tabular-nums text-muted-foreground">{lane.items.length}</span></div>
+          <div className="flex items-center justify-between gap-2 px-1.5 pb-2.5 pt-0.5" title={lane.description}>
+            <span className="flex items-center gap-2 text-[13.5px] font-semibold tracking-tight text-foreground">
+              <span aria-hidden className={cn("size-2 rounded-full", lane.dotClass)} />
+              {lane.title}
+            </span>
+            <span className="rounded-full border border-border/60 bg-background/80 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted-foreground">
+              {lane.items.length}
+            </span>
+          </div>
           {/* A long column (130+ 投递 waiting on 筛选) scrolls on its own instead of stretching the page. */}
           <div className="max-h-[68vh] space-y-2 overflow-y-auto overscroll-contain pr-0.5 [scrollbar-width:thin]">{lane.items.length ? lane.items.map((app) => <ApplicationCard key={app.id} app={app} hit={hits?.get(app.id)} now={now} onOptimisticStage={setOptimisticStage} onDragStartApp={setDraggingId} onDragEndApp={() => { setDraggingId(null); setDropLane(null); }} />) : <p className="rounded-xl border border-dashed border-border/80 bg-background/35 px-3 py-6 text-center text-xs text-muted-foreground">{draggingId ? `拖到这里移入「${lane.title}」` : "暂无记录"}</p>}</div>
         </section>

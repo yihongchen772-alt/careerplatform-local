@@ -114,23 +114,31 @@ export function AgentBriefCard({ daily, weekly, dailyDue, weeklyDue, nudges = []
   const tabs = (["daily", "weekly"] as const).filter((kind) => briefs[kind] || writing === kind);
 
   return (
-    <Card className="overflow-hidden">
-      <CardContent className="space-y-3">
+    <Card className="relative overflow-hidden rounded-2xl border-[var(--mod-card-rim,var(--border))]">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-br from-blue-500/[0.09] via-sky-400/[0.03] to-amber-400/[0.08] dark:from-blue-500/[0.15] dark:via-transparent dark:to-amber-400/[0.1]"
+      />
+      <CardContent className="relative space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="flex size-8 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Sparkles className="size-4" /></span>
-          <p className="font-semibold">小欧 · {brief || writing || dailyDue || weeklyDue ? TITLES[tab] : "主动雷达"}</p>
+          <span className="flex size-8 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-sm shadow-blue-500/25">
+            <Sparkles className="size-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[14px] font-semibold tracking-tight">小欧 · {brief || writing || dailyDue || weeklyDue ? TITLES[tab] : "主动雷达"}</p>
+          </div>
           {tabs.length > 1 && (
-            <div className="ml-1 flex gap-1 text-xs">
+            <div className="ml-1 flex gap-1 rounded-full bg-muted/60 p-0.5 text-[11.5px]">
               {tabs.map((kind) => (
-                <button key={kind} type="button" onClick={() => setTab(kind)} className={cn("rounded-full px-2 py-0.5", tab === kind ? "bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>{TITLES[kind]}</button>
+                <button key={kind} type="button" onClick={() => setTab(kind)} className={cn("rounded-full px-2.5 py-0.5 transition-colors", tab === kind ? "bg-background font-medium text-primary shadow-xs" : "text-muted-foreground hover:text-foreground")}>{TITLES[kind]}</button>
               ))}
             </div>
           )}
           <div className="ml-auto flex gap-1">
             {(brief || dailyDue || weeklyDue) && (
-              <Button size="sm" variant="ghost" disabled={!!writing} onClick={() => write(tab, true)} title="让小欧按最新情况重写"><RefreshCw className="size-3.5" />重新写</Button>
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={!!writing} onClick={() => write(tab, true)} title="让小欧按最新情况重写"><RefreshCw className="size-3.5" />重写</Button>
             )}
-            <Button size="sm" variant="ghost" onClick={() => askXiaoOu(brief ? (tab === "daily" ? "接着今日简报说：" : "接着周复盘说：") : "帮我看看今天最要紧的事是什么？")}><MessageCircle className="size-3.5" />接着问小欧</Button>
+            <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => askXiaoOu(brief ? (tab === "daily" ? "接着今日简报说：" : "接着周复盘说：") : "帮我看看今天最要紧的事是什么？")}><MessageCircle className="size-3.5" />问小欧</Button>
           </div>
         </div>
         {!!activeNudges.length && (

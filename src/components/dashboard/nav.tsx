@@ -6,8 +6,8 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   CalendarDays,
   CalendarPlus,
-  Check,
   ChevronRight,
+  ClipboardList,
   Database,
   FileText,
   Globe,
@@ -17,6 +17,7 @@ import {
   ListTodo,
   Menu,
   MessageSquare,
+  Moon,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,25 +26,37 @@ import {
   Send,
   Settings,
   Sparkles,
+  Sun,
   TrendingUp,
   Wrench,
-  Moon,
-  Sun,
   type LucideIcon,
 } from "lucide-react";
 import { useThemeSettings } from "@/components/theme-provider";
-import { DENSITIES, PALETTES, STYLES, THEME_PRESETS, type ThemeMode } from "@/lib/theme";
-import { TOOL_LINKS } from "@/lib/nav-tools";
+import { type ThemeMode } from "@/lib/theme";
+import {
+  getPinnedToolsServerSnapshot,
+  getPinnedToolsSnapshot,
+  subscribePinnedTools,
+  TOOL_LINKS,
+} from "@/lib/nav-tools";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { newThingHref, type NewThing } from "@/lib/use-open-from-query";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { BrandMark } from "@/components/brand-mark";
-import { toneForPath, type Tone } from "@/lib/nav-tone";
+import { moduleForPath, toneForPath, type Tone } from "@/lib/nav-tone";
 import { ProfileSwitcher } from "@/components/dashboard/profile-switcher";
-import { SidebarTrackSwitcher } from "@/components/layout/track-switcher";
+import { CompactTrackPill, SidebarTrackSwitcher } from "@/components/layout/track-switcher";
+import { ModuleAmbienceToggle, ThemePackGrid } from "@/components/theme/theme-gallery";
 import type { TrackFilter } from "@/lib/recruitment-track";
 
 type NavLink = { href: string; label: string; icon: LucideIcon; chipClass: string };
@@ -52,8 +65,8 @@ type TodayItem = { key: string; when: string; who: string; relative: string; kin
 type Today = { count: number; labels: string[]; items: TodayItem[]; dateLabel: string };
 
 /**
- * How many 面试 / 笔试 are today, for the badge beside 投递记录. Polled: the
- * sidebar stays mounted across pages, so it would otherwise never change.
+ * How many 面试 / 笔试 are today, for the badge beside 日程 and the persistent
+ * single-line 今日焦点 bar. Polled: the sidebar stays mounted across pages.
  */
 function useTodaySchedule(): Today {
   const [today, setToday] = useState<Today>({ count: 0, labels: [], items: [], dateLabel: "" });
@@ -65,9 +78,15 @@ function useTodaySchedule(): Today {
         if (!res.ok) return;
         const data = (await res.json()) as { today: number; items: (TodayItem & { label: string; source: string })[] };
         const booked = data.items.filter((item) => item.source !== "mail");
-        // Read on the client only: the server and the first render show no date.
-        const dateLabel = new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "short" });
-        if (alive) setToday({ count: data.today, labels: booked.slice(0, 4).map((item) => `${item.label}（${item.relative}）`), items: booked.slice(0, 2), dateLabel });
+        const dateLabel = new Date().toLocaleDateString("zh-CN", { month: "numeric", day: "numeric", weekday: "short" });
+        if (alive) {
+          setToday({
+            count: data.today,
+            labels: booked.slice(0, 4).map((item) => `${item.label}（${item.relative}）`),
+            items: booked.slice(0, 2),
+            dateLabel,
+          });
+        }
       } catch {
         // Offline or starting up: keep what is shown.
       }
@@ -75,43 +94,58 @@ function useTodaySchedule(): Today {
     const first = setTimeout(load, 0);
     const timer = setInterval(load, 60_000);
     window.addEventListener("focus", load);
-    return () => { alive = false; clearTimeout(first); clearInterval(timer); window.removeEventListener("focus", load); };
+    return () => {
+      alive = false;
+      clearTimeout(first);
+      clearInterval(timer);
+      window.removeEventListener("focus", load);
+    };
   }, []);
   return today;
 }
 
-// Grouped by what the applicant is doing, with iOS/macOS System Settings
-// squircle icon tints so each module has an immediate visual anchor.
+// v4.0 Navigation architecture: 工作台 · 网申战线 (with 我的清单 promoted) · 备考与成长
 const groups: { label: string | null; links: NavLink[] }[] = [
   {
-    label: "今日与日程",
+    label: "工作台",
     links: [
-      { href: "/dashboard", label: "总览", icon: LayoutDashboard, chipClass: "bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300" },
+      { href: "/dashboard", label: "总览", icon: LayoutDashboard, chipClass: "bg-blue-500/12 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300" },
       { href: "/calendar", label: "日程", icon: CalendarDays, chipClass: "bg-rose-500/12 text-rose-600 dark:bg-rose-400/15 dark:text-rose-300" },
     ],
   },
   {
-    label: "找岗与网申",
+    label: "网申战线",
     links: [
-      { href: "/leads", label: "秋招信息库", icon: Database, chipClass: "bg-amber-500/12 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300" },
+      { href: "/leads", label: "秋招信息库", icon: Database, chipClass: "bg-orange-500/12 text-orange-600 dark:bg-orange-400/15 dark:text-orange-300" },
       { href: "/pool", label: "候选岗位池", icon: ListChecks, chipClass: "bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300" },
+      { href: "/lists", label: "我的清单", icon: ClipboardList, chipClass: "bg-amber-500/12 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300" },
       { href: "/browser", label: "网申浏览器", icon: Globe, chipClass: "bg-cyan-500/12 text-cyan-600 dark:bg-cyan-400/15 dark:text-cyan-300" },
-      { href: "/applications", label: "投递记录", icon: Send, chipClass: "bg-sky-500/12 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300" },
+      { href: "/applications", label: "投递记录", icon: Send, chipClass: "bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300" },
     ],
   },
   {
-    label: "材料与备考",
+    label: "备考与成长",
     links: [
       { href: "/resumes", label: "简历与资料", icon: FileText, chipClass: "bg-teal-500/12 text-teal-600 dark:bg-teal-400/15 dark:text-teal-300" },
       { href: "/mock-interview", label: "AI 模拟面试", icon: MessageSquare, chipClass: "bg-violet-500/12 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300" },
-      { href: "/insights", label: "转化率", icon: TrendingUp, chipClass: "bg-fuchsia-500/12 text-fuchsia-600 dark:bg-fuchsia-400/15 dark:text-fuchsia-300" },
+      { href: "/insights", label: "转化率洞察", icon: TrendingUp, chipClass: "bg-fuchsia-500/12 text-fuchsia-600 dark:bg-fuchsia-400/15 dark:text-fuchsia-300" },
     ],
   },
 ];
 
-const toolsLink: NavLink = { href: "/tools", label: "工具箱", icon: Wrench, chipClass: "bg-slate-500/12 text-slate-600 dark:bg-slate-400/15 dark:text-slate-300" };
+const toolsLink: NavLink = {
+  href: "/tools",
+  label: "工具箱",
+  icon: Wrench,
+  chipClass: "bg-slate-500/12 text-slate-600 dark:bg-slate-400/15 dark:text-slate-300",
+};
 
-const settingsLink: NavLink = { href: "/settings", label: "设置", icon: Settings, chipClass: "bg-zinc-500/12 text-zinc-600 dark:bg-zinc-400/15 dark:text-zinc-300" };
+const settingsLink: NavLink = {
+  href: "/settings",
+  label: "设置",
+  icon: Settings,
+  chipClass: "bg-zinc-500/12 text-zinc-600 dark:bg-zinc-400/15 dark:text-zinc-300",
+};
 
 const allLinks = [...groups.flatMap((g) => g.links), toolsLink, ...TOOL_LINKS, settingsLink];
 
@@ -144,8 +178,8 @@ function NavItem({
       aria-label={collapsed ? link.label : undefined}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group/nav relative flex h-[2.125rem] items-center rounded-xl text-[13px] transition-all duration-200 ease-(--ease-apple)",
-        collapsed ? "justify-center px-0" : "gap-2.5 px-2.5",
+        "group/nav relative flex h-8 items-center rounded-xl text-[13px] transition-all duration-200 ease-(--ease-apple)",
+        collapsed ? "justify-center px-0" : "gap-2.5 px-2",
         active
           ? "nav-active font-semibold"
           : "text-muted-foreground hover:bg-foreground/[0.045] hover:text-foreground"
@@ -154,9 +188,9 @@ function NavItem({
       <span
         data-tone={toneForPath(link.href)}
         className={cn(
-          "nav-item-chip cx-icon grid size-6 shrink-0 place-items-center rounded-[7px] transition-all duration-200 ease-(--ease-apple)",
+          "nav-item-chip cx-icon grid size-[22px] shrink-0 place-items-center rounded-[7px] transition-all duration-200 ease-(--ease-apple)",
           active
-            ? "bg-primary text-primary-foreground shadow-[0_2px_8px_-2px_var(--primary)]"
+            ? "bg-primary text-primary-foreground shadow-[0_2px_8px_-2px_var(--mod-accent,var(--primary))]"
             : cn(link.chipClass, "group-hover/nav:scale-105")
         )}
       >
@@ -164,14 +198,17 @@ function NavItem({
       </span>
       {!collapsed && <span className="truncate">{link.label}</span>}
       {collapsed && badge && (
-        <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-card" />
+        <span className="absolute top-1 right-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-card" />
       )}
       {!collapsed && badge ? (
-        <span className="ml-auto rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-amber-700 dark:text-amber-300">
+        <span className="ml-auto rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-amber-700 tabular-nums dark:text-amber-300">
           {badge.text}
         </span>
       ) : !collapsed && active ? (
-        <span className="nav-active-dot ml-auto size-1.5 rounded-full bg-primary opacity-75" />
+        <span
+          className="nav-active-dot ml-auto size-1.5 rounded-full opacity-80"
+          style={{ backgroundColor: "var(--mod-accent, var(--primary))" }}
+        />
       ) : null}
     </Link>
   );
@@ -194,66 +231,103 @@ function NavContent({
 }) {
   const pathname = usePathname();
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+  const pinnedToolHrefs = useSyncExternalStore(
+    subscribePinnedTools,
+    getPinnedToolsSnapshot,
+    getPinnedToolsServerSnapshot
+  );
+  const pinnedToolSet = new Set(pinnedToolHrefs);
+  const pinnedTools: NavLink[] = pinnedToolHrefs
+    .map((href) => TOOL_LINKS.find((item) => item.href === href))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .map((item) => ({
+      href: item.href,
+      label: item.label,
+      icon: item.icon,
+      chipClass: item.chipClass,
+    }));
   const today = useTodaySchedule();
-  const todayBadge = today.count > 0 ? { text: `今天 ${today.count}`, title: `今天的安排：\n${today.labels.join("\n")}` } : null;
+  const todayBadge =
+    today.count > 0
+      ? { text: `今天 ${today.count}`, title: `今天的安排：\n${today.labels.join("\n")}` }
+      : null;
 
   return (
-    <div className={cn("flex h-full flex-col py-4", collapsed ? "px-2" : "px-3")}>
-      <div className={cn("flex items-center", collapsed ? "flex-col gap-2" : "gap-2.5 px-2")}>
-        <BrandMark className="size-7 shrink-0 rounded-[9px] shadow-xs" />
-        {!collapsed && (
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[15px] font-semibold tracking-tight leading-tight">求职罗盘</div>
-            <div className="truncate text-[10px] font-medium text-muted-foreground/75">JobCompass · 智能求职工作台</div>
+    <div className={cn("flex h-full flex-col py-3", collapsed ? "px-1.5" : "px-2.5")}>
+      {/* Layer 1: Compact 1-Row Workspace Header (Brand + Profile + Track + Collapse) */}
+      {collapsed ? (
+        <div className="flex flex-col items-center gap-1.5">
+          <div className="flex flex-col items-center gap-1.5">
+            <BrandMark className="size-7 shrink-0 rounded-[9px] shadow-xs" />
+            {onToggleCollapse && (
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                aria-label="展开侧边栏"
+                title="展开侧边栏"
+                className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+              >
+                <PanelLeftOpen className="size-4" />
+              </button>
+            )}
           </div>
-        )}
-        {onToggleCollapse && (
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
-            title={collapsed ? "展开侧边栏" : "收起侧边栏（为网申浏览器留出更多宽度）"}
-            className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-          >
-            {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-          </button>
-        )}
-      </div>
+          <ProfileSwitcher userLabel={userLabel} collapsed />
+          <Suspense fallback={null}>
+            <SidebarTrackSwitcher initialTrack={initialTrack} collapsed />
+          </Suspense>
+        </div>
+      ) : (
+        <div className="flex h-9 items-center gap-1 px-1">
+          <BrandMark className="size-6 shrink-0 rounded-[8px] shadow-xs" />
+          <ProfileSwitcher userLabel={userLabel} compactHeader />
+          <Suspense fallback={null}>
+            <CompactTrackPill initialTrack={initialTrack} />
+          </Suspense>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label="收起侧边栏"
+              title="收起侧边栏（为网申浏览器留出更多宽度）"
+              className="grid size-6 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+            >
+              <PanelLeftClose className="size-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
-      <div className="mt-3">
-        <ProfileSwitcher userLabel={userLabel} collapsed={collapsed} />
-        <Suspense fallback={null}>
-          <SidebarTrackSwitcher initialTrack={initialTrack} collapsed={collapsed} />
-        </Suspense>
-      </div>
-
-      <div className={cn("mt-2.5 flex gap-1.5", collapsed && "flex-col")}>
+      {/* Layer 2: Command Bar (Frosted Search Capsule + Primary Quick Create) */}
+      <div className={cn("mt-2 flex gap-1.5", collapsed && "flex-col")}>
         <button
           type="button"
           onClick={onSearchClick}
           title="搜索投递 / 岗位 / 页面，或输入 > 闪记 (⌘K)"
           aria-label={collapsed ? "搜索投递 / 岗位" : undefined}
           className={cn(
-            "cx-search flex h-9 min-w-0 items-center rounded-xl border border-foreground/[0.07] bg-foreground/[0.035] text-[13px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] transition-all duration-200 hover:border-primary/30 hover:bg-foreground/[0.06] hover:text-foreground dark:shadow-none",
-            collapsed ? "w-full justify-center px-0" : "flex-1 gap-2 px-3"
+            "cx-search flex h-8 min-w-0 items-center rounded-xl border border-foreground/[0.07] bg-foreground/[0.035] text-[12.5px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] transition-all duration-200 hover:border-primary/30 hover:bg-foreground/[0.06] hover:text-foreground dark:shadow-none",
+            collapsed ? "w-full justify-center px-0" : "flex-1 gap-2 px-2.5"
           )}
         >
           <Search className="size-3.5 shrink-0 text-primary/80" />
           {!collapsed && (
             <>
               <span className="truncate">搜索或闪记</span>
-              <kbd className="ml-auto hidden rounded-md border border-foreground/10 bg-card/80 px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground/80 shadow-2xs md:inline">⌘K</kbd>
+              <kbd className="ml-auto hidden rounded-md border border-foreground/10 bg-card/80 px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground/80 shadow-2xs md:inline">
+                ⌘K
+              </kbd>
             </>
           )}
         </button>
         <QuickCreateMenu collapsed={collapsed} onNavigate={onNavigate} />
       </div>
 
-      <nav aria-label="主导航" className="mt-4 min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-0.5">
+      {/* Main Navigation Groups */}
+      <nav aria-label="主导航" className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
         {groups.map((group) => (
           <div key={group.label ?? "main"} className="space-y-0.5">
             {group.label && !collapsed && (
-              <p className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground/55 uppercase">
+              <p className="px-2 pb-0.5 text-[10.5px] font-semibold tracking-wider text-muted-foreground/55 uppercase">
                 {group.label}
               </p>
             )}
@@ -264,29 +338,54 @@ function NavContent({
                 collapsed={collapsed}
                 active={isActive(link.href)}
                 onNavigate={onNavigate}
-                badge={link.href === "/applications" ? todayBadge : null}
+                badge={link.href === "/calendar" ? todayBadge : null}
               />
             ))}
           </div>
         ))}
+
         <div className="space-y-0.5 pt-0.5">
           {!collapsed && (
-            <p className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground/55 uppercase">
-              更多能力
+            <p className="px-2 pb-0.5 text-[10.5px] font-semibold tracking-wider text-muted-foreground/55 uppercase">
+              扩展工具
             </p>
           )}
-          <NavItem link={toolsLink} collapsed={collapsed} active={isActive(toolsLink.href) || TOOL_LINKS.some((link) => isActive(link.href))} onNavigate={onNavigate} />
+          <NavItem
+            link={toolsLink}
+            collapsed={collapsed}
+            active={
+              isActive(toolsLink.href) ||
+              TOOL_LINKS.some((link) => !pinnedToolSet.has(link.href) && isActive(link.href))
+            }
+            onNavigate={onNavigate}
+          />
+          {pinnedTools.map((tool) => (
+            <NavItem
+              key={tool.href}
+              link={tool}
+              collapsed={collapsed}
+              active={isActive(tool.href)}
+              onNavigate={onNavigate}
+            />
+          ))}
         </div>
       </nav>
 
-      {!collapsed && <TodayCard today={today} onNavigate={onNavigate} />}
+      {/* Bottom Persistent Single-Line Today Focus Bar */}
+      {!collapsed && <TodayFocusBar today={today} onNavigate={onNavigate} />}
 
-      <div className="mt-2 space-y-1.5 border-t border-(--sidebar-edge) pt-2.5">
+      {/* Bottom Utility Toolbar: Settings + Theme Gallery + Dark/Light Toggle */}
+      <div className="mt-2 border-t border-(--sidebar-edge) pt-2">
         <div className={cn("flex items-center", collapsed ? "flex-col gap-1" : "gap-1")}>
           <div className={collapsed ? "w-full" : "min-w-0 flex-1"}>
-            <NavItem link={settingsLink} collapsed={collapsed} active={isActive(settingsLink.href)} onNavigate={onNavigate} />
+            <NavItem
+              link={settingsLink}
+              collapsed={collapsed}
+              active={isActive(settingsLink.href)}
+              onNavigate={onNavigate}
+            />
           </div>
-          <QuickThemeSwitcher />
+          <QuickThemeGallery />
           <ThemeToggle />
         </div>
       </div>
@@ -310,106 +409,117 @@ function QuickCreateMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavi
         aria-label="新建"
         title="新建投递记录、日程、待办或候选岗位"
         className={cn(
-          "cx-create btn-primary grid h-9 shrink-0 place-items-center rounded-xl text-primary-foreground transition-all duration-200 ease-(--ease-apple) outline-none hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/40",
-          collapsed ? "w-full" : "w-9"
+          "cx-create btn-primary grid h-8 shrink-0 place-items-center rounded-xl text-primary-foreground transition-all duration-200 ease-(--ease-apple) outline-none hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/40",
+          collapsed ? "w-full" : "w-8"
         )}
       >
         <Plus className="size-4" strokeWidth={2.4} />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="right" align="start" sideOffset={10} className="w-64 p-1.5">
-        {/* A menu label must sit in a group (base-ui throws otherwise). */}
         <DropdownMenuGroup>
-        <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">新建</DropdownMenuLabel>
-        {CREATE_ITEMS.map((item) => {
-          const Icon = item.icon;
-          return (
-            <DropdownMenuItem
-              key={item.thing}
-              className="gap-2.5 px-2 py-1.5"
-              onClick={() => {
-                onNavigate?.();
-                router.push(newThingHref(item.path, item.thing));
-              }}
-            >
-              <span data-tone={item.tone} className="cx-icon grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                <Icon className="size-3.5" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[13px] font-medium leading-tight">{item.label}</span>
-                <span className="block truncate text-[11.5px] leading-tight text-muted-foreground">{item.hint}</span>
-              </span>
-            </DropdownMenuItem>
-          );
-        })}
+          <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">新建</DropdownMenuLabel>
+          {CREATE_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <DropdownMenuItem
+                key={item.thing}
+                className="gap-2.5 px-2 py-1.5"
+                onClick={() => {
+                  onNavigate?.();
+                  router.push(newThingHref(item.path, item.thing));
+                }}
+              >
+                <span data-tone={item.tone} className="cx-icon grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                  <Icon className="size-3.5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-medium leading-tight">{item.label}</span>
+                  <span className="block truncate text-[11.5px] leading-tight text-muted-foreground">{item.hint}</span>
+                </span>
+              </DropdownMenuItem>
+            );
+          })}
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** Today at a glance, under the menu: the next few booked things, one click from 日程. */
-function TodayCard({ today, onNavigate }: { today: Today; onNavigate?: () => void }) {
-  if (!today.dateLabel) return null;
+/** v4.0 Persistent single-line Today Focus pill (never disappears on compact laptop screens). */
+function TodayFocusBar({ today, onNavigate }: { today: Today; onNavigate?: () => void }) {
+  const first = today.items[0];
+  const extraCount = Math.max(0, today.count - 1);
+
   return (
     <Link
       href="/calendar"
       onClick={onNavigate}
-      className="cx-today group/today mt-3 block rounded-xl border border-foreground/[0.07] bg-foreground/[0.03] px-3 py-2 transition-colors hover:bg-foreground/[0.055]"
+      title={
+        today.labels.length > 0
+          ? `今日日程：\n${today.labels.join("\n")}`
+          : "查看日程与面试倒计时"
+      }
+      className="group/today mt-2 flex h-8 items-center gap-2 rounded-xl border border-foreground/[0.07] bg-foreground/[0.03] px-2.5 text-[11.5px] transition-all duration-200 ease-(--ease-apple) hover:border-foreground/[0.12] hover:bg-foreground/[0.055]"
     >
-      <span className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
-        <span className="truncate">今天 · {today.dateLabel}</span>
-        <span className="flex shrink-0 items-center gap-1">
-          {today.items.length > 0 && <span className="cx-today-count rounded-full bg-amber-400/20 px-1.5 text-[10.5px] font-semibold text-amber-600 tabular-nums dark:text-amber-300">{today.items.length} 项</span>}
-          <ChevronRight className="size-3.5 opacity-60 transition-transform group-hover/today:translate-x-0.5" />
-        </span>
-      </span>
-      {today.items.length > 0 ? (
-        <span className="cx-today-list mt-1.5 block space-y-1">
-          {today.items.map((item) => (
-            <span key={item.key} className="flex min-w-0 items-center gap-2 text-[12px] leading-snug">
-              <span className="size-1.5 shrink-0 rounded-full bg-amber-400" />
-              <span className="shrink-0 tabular-nums text-muted-foreground">{item.when}</span>
-              <span className="truncate text-foreground/90">{item.who}</span>
+      <span
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          first ? "animate-pulse bg-amber-500" : "bg-emerald-500/80"
+        )}
+      />
+      {first ? (
+        <>
+          <span className="shrink-0 font-medium tabular-nums text-muted-foreground">{first.when}</span>
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground/90">{first.who}</span>
+          {extraCount > 0 && (
+            <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-amber-700 tabular-nums dark:text-amber-300">
+              +{extraCount}
             </span>
-          ))}
-        </span>
+          )}
+        </>
       ) : (
-        <span className="cx-today-list mt-1 block text-[12px] leading-snug text-muted-foreground">今天没有面试和笔试，适合多投几家。</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+          {today.dateLabel ? `${today.dateLabel} · 无面试，适合冲网申` : "今日焦点 · 查看日程"}
+        </span>
       )}
+      <ChevronRight className="size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/today:translate-x-0.5" />
     </Link>
   );
 }
 
 /**
- * iOS Control Center style quick appearance popover right in the sidebar,
- * so the user can switch style / palette / mode on any page and watch the
- * current module transform immediately.
+ * v4.0 Theme Gallery popover: 5 curated full-device Theme Packs with real
+ * miniature UI previews + Module Ambience toggle + Light/Dark/Auto switch.
  */
-function QuickThemeSwitcher() {
-  const { mode, palette, style, density, seedColor, setMode, setPalette, setStyle, setDensity, setSeedColor } = useThemeSettings();
+function QuickThemeGallery() {
+  const { mode, pack, moduleAmbience, setMode, applyPack, setModuleAmbience } = useThemeSettings();
   const modes: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
     { id: "light", label: "浅色", icon: Sun },
     { id: "dark", label: "深色", icon: Moon },
     { id: "system", label: "自动", icon: Laptop },
   ];
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label="切换主题与界面风格"
-        title="切换主题与界面风格"
+        aria-label="打开主题画廊"
+        title="主题画廊 · 5 套整机皮肤与模块氛围"
         className="grid size-8 shrink-0 place-items-center rounded-xl text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground outline-none"
       >
         <Palette className="size-4" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" sideOffset={8} className="max-h-[82vh] w-80 overflow-y-auto p-3">
+      <DropdownMenuContent side="top" align="start" sideOffset={8} className="max-h-[84vh] w-[336px] overflow-y-auto p-3">
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <Sparkles className="size-3.5 text-primary" />
-              外观与双生态主题
+              主题画廊 · 整机皮肤
             </span>
-            <Link href="/settings?tab=appearance" className="text-[11px] font-medium text-primary hover:underline">
-              完整设置
+            <Link
+              href="/settings?tab=appearance"
+              className="text-[11px] font-medium text-primary hover:underline"
+            >
+              进阶混搭 →
             </Link>
           </div>
 
@@ -434,131 +544,13 @@ function QuickThemeSwitcher() {
             })}
           </div>
 
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-muted-foreground">一键预设（Apple / Google）</p>
-            <div className="flex flex-wrap gap-1.5">
-              {THEME_PRESETS.map((preset) => {
-                const active = style === preset.style && palette === preset.palette;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      setStyle(preset.style);
-                      setPalette(preset.palette);
-                    }}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all",
-                      active
-                        ? "border-primary/60 bg-primary/12 text-foreground ring-1 ring-primary/20"
-                        : "border-border/70 bg-card/60 text-muted-foreground hover:border-foreground/20 hover:text-foreground"
-                    )}
-                  >
-                    <span
-                      className="size-2.5 shrink-0 rounded-full"
-                      style={{ background: `linear-gradient(135deg, ${preset.swatch}, ${preset.swatch2})` }}
-                    />
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <ThemePackGrid activePack={pack} onSelect={applyPack} compact />
 
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-muted-foreground">界面风格（6 套 · 立即生效）</p>
-            <div className="grid grid-cols-2 gap-1.5">
-              {STYLES.map((item) => {
-                const active = style === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setStyle(item.id)}
-                    className={cn(
-                      "flex flex-col rounded-xl border px-2.5 py-1.5 text-left transition-all",
-                      active
-                        ? "border-primary/60 bg-primary/10 text-foreground ring-1 ring-primary/25"
-                        : "border-border/70 bg-card/60 text-muted-foreground hover:border-foreground/20 hover:text-foreground"
-                    )}
-                  >
-                    <span className="flex items-center justify-between gap-1 text-xs font-semibold text-foreground">
-                      <span className="truncate">{item.label}</span>
-                      {active ? (
-                        <Check className="size-3 shrink-0 text-primary" />
-                      ) : (
-                        <span className="shrink-0 text-[9px] font-normal text-muted-foreground">{item.badge}</span>
-                      )}
-                    </span>
-                    <span className="mt-0.5 line-clamp-1 text-[10px] text-muted-foreground">{item.description}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <p className="text-[11px] font-medium text-muted-foreground">主题配色（12 套 + 动态取色）</p>
-              <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/70 bg-card/80 px-2 py-0.5 text-[10px] font-medium text-foreground hover:border-primary/50">
-                <span className="size-2.5 rounded-full ring-1 ring-black/15" style={{ backgroundColor: seedColor }} />
-                自定义
-                <input
-                  type="color"
-                  aria-label="自定义主色"
-                  value={seedColor}
-                  onChange={(e) => {
-                    setSeedColor(e.target.value);
-                    setPalette("custom");
-                  }}
-                  className="sr-only"
-                />
-              </label>
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {PALETTES.map((p) => {
-                const active = palette === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setPalette(p.id)}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left text-xs transition-all",
-                      active
-                        ? "border-primary/60 bg-primary/10 font-semibold text-foreground ring-1 ring-primary/25"
-                        : "border-border/60 bg-card/60 text-muted-foreground hover:border-foreground/20 hover:text-foreground"
-                    )}
-                  >
-                    <span
-                      className="size-3.5 shrink-0 rounded-full ring-1 ring-black/10"
-                      style={{ background: `linear-gradient(135deg, ${p.swatch}, ${p.swatch2})` }}
-                    />
-                    <span className="truncate text-[11px]">{p.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-muted-foreground">界面密度</p>
-            <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted/70 p-1">
-              {DENSITIES.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => setDensity(d.id)}
-                  className={cn(
-                    "flex h-6 items-center justify-center rounded-lg text-[11px] font-medium transition-all",
-                    density === d.id ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {d.label.slice(0, 2)}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ModuleAmbienceToggle
+            enabled={moduleAmbience}
+            onChange={setModuleAmbience}
+            compact
+          />
         </div>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -568,11 +560,14 @@ function QuickThemeSwitcher() {
 /** Light / dark in one click; 跟随系统 and the rest are in 设置 → 外观. */
 function ThemeToggle() {
   const { mode, setMode } = useThemeSettings();
-  // The system setting, read in the browser; the server renders it as light.
   const systemDark = useSyncExternalStore(
-    (change) => { const query = window.matchMedia("(prefers-color-scheme: dark)"); query.addEventListener("change", change); return () => query.removeEventListener("change", change); },
+    (change) => {
+      const query = window.matchMedia("(prefers-color-scheme: dark)");
+      query.addEventListener("change", change);
+      return () => query.removeEventListener("change", change);
+    },
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
-    () => false,
+    () => false
   );
   const dark = mode === "dark" || (mode === "system" && systemDark);
   return (
@@ -610,6 +605,7 @@ function subscribeSidebar(onStoreChange: () => void) {
 
 export function DashboardNav({ userLabel, initialTrack = "all" }: { userLabel: string; initialTrack?: TrackFilter }) {
   const pathname = usePathname();
+  const moduleId = moduleForPath(pathname);
   const [searchOpen, setSearchOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const collapsed = useSyncExternalStore(subscribeSidebar, readSidebarCollapsed, () => false);
@@ -627,12 +623,13 @@ export function DashboardNav({ userLabel, initialTrack = "all" }: { userLabel: s
     <>
       <CommandPalette open={searchOpen} onOpenChange={setSearchOpen} />
 
-      {/* Desktop sidebar — sticky & collapsible so full-bleed tools like 网申浏览器 get extra width. */}
+      {/* Desktop sidebar — Arc + macOS floating island (232px expanded, 64px Icon Rail collapsed). */}
       <aside
+        data-module={moduleId}
         data-collapsed={collapsed ? "true" : "false"}
         className={cn(
           "app-sidebar cx-side hidden shrink-0 border-r border-(--sidebar-edge) bg-(--sidebar-surface) backdrop-blur-xl transition-[width] duration-200 ease-(--ease-apple) md:block print:hidden",
-          collapsed ? "w-[4.5rem]" : "w-60"
+          collapsed ? "w-16" : "w-[232px]"
         )}
       >
         <div className="sticky top-0 h-screen overflow-y-auto">
@@ -647,8 +644,6 @@ export function DashboardNav({ userLabel, initialTrack = "all" }: { userLabel: s
       </aside>
 
       {/* Mobile top bar */}
-      {/* h-14 is the bar itself; the notch inset is added as padding on top, so
-          the real height is 3.5rem + inset — layout's pt must match. */}
       <header className="fixed inset-x-0 top-0 z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-card/80 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl md:hidden print:hidden">
         <Button
           variant="ghost"

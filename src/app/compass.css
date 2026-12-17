@@ -168,14 +168,15 @@ html.dark[data-style="compass"][data-glass="clear"] {
   --wall-3: color-mix(in oklch, var(--glow-3) 30%, transparent);
 }
 
-/* ---------- 壁纸 ---------- */
+/* ---------- 壁纸（支持 v4.0 模块氛围微光联动） ---------- */
 html[data-style="compass"] body {
   background-color: var(--background);
   background-image:
-    radial-gradient(70rem 46rem at 106% -14%, var(--wall-1), transparent 62%),
-    radial-gradient(58rem 42rem at -16% 36%, var(--wall-2), transparent 60%),
+    radial-gradient(70rem 46rem at 106% -14%, var(--mod-wall-1, var(--wall-1)), transparent 62%),
+    radial-gradient(58rem 42rem at -16% 36%, var(--mod-wall-2, var(--wall-2)), transparent 60%),
     radial-gradient(60rem 40rem at 62% 120%, var(--wall-3), transparent 62%);
   background-attachment: fixed;
+  transition: background-color 420ms var(--ease-apple);
 }
 
 /* ---------- 彩色图标块（2.5D：渐变底、左上高光、上沿亮边、带色的投影） ---------- */
@@ -218,7 +219,7 @@ html.dark[data-style="compass"] main[data-tone] .page-hero-chip {
     0 4px 12px -4px color-mix(in oklch, var(--tone-b) 45%, transparent);
 }
 
-/* ---------- 侧栏：浮起来的一块玻璃 ---------- */
+/* ---------- 侧栏：浮起来的一块玻璃（罗盘 4.0 Arc + macOS 悬浮岛） ---------- */
 html[data-style="compass"] .app-sidebar {
   border-right: 0;
   background: transparent;
@@ -229,26 +230,34 @@ html[data-style="compass"] .app-sidebar > div {
   height: calc(100vh - 1.25rem);
   margin: 0.625rem 0 0.625rem 0.625rem;
   border-radius: 1.5rem;
-  background: var(--sidebar-surface);
+  background:
+    radial-gradient(120% 42% at 50% 0%, var(--mod-sidebar-tint, transparent), transparent 72%),
+    var(--sidebar-surface);
   box-shadow:
     inset 0 1px 0 var(--rim),
     0 0 0 1px var(--sidebar-edge),
-    0 22px 50px -26px rgba(28, 50, 120, 0.3);
+    0 22px 50px -26px rgba(28, 50, 120, 0.28);
+  transition: background 420ms var(--ease-apple), box-shadow 320ms var(--ease-apple);
 }
 html.dark[data-style="compass"] .app-sidebar > div {
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 0 0 1px var(--sidebar-edge),
     0 24px 56px -24px rgba(0, 0, 0, 0.75);
 }
 html[data-style="compass"] .cx-side {
-  --nav-active-bg: rgba(255, 255, 255, 0.92);
-  --nav-active-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(16, 24, 40, 0.06), 0 6px 14px -8px rgba(28, 50, 120, 0.3);
+  --nav-active-bg: color-mix(in oklch, var(--mod-accent, var(--primary)) 10%, rgba(255, 255, 255, 0.92));
+  --nav-active-shadow:
+    inset 0 1px 0 #ffffff,
+    0 0 0 1px color-mix(in oklch, var(--mod-accent, var(--primary)) 14%, rgba(16, 24, 40, 0.05)),
+    0 6px 14px -8px color-mix(in oklch, var(--mod-accent, var(--primary)) 34%, rgba(28, 50, 120, 0.2));
   --nav-active-fg: var(--foreground);
 }
 html.dark[data-style="compass"] .cx-side {
-  --nav-active-bg: rgba(255, 255, 255, 0.1);
-  --nav-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --nav-active-bg: color-mix(in oklch, var(--mod-accent, var(--primary)) 16%, rgba(255, 255, 255, 0.08));
+  --nav-active-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 0 0 1px color-mix(in oklch, var(--mod-accent, var(--primary)) 22%, rgba(255, 255, 255, 0.06));
 }
 html[data-style="compass"] .cx-side nav a:not(.nav-active) {
   color: color-mix(in oklch, var(--foreground) 80%, transparent);
@@ -502,39 +511,7 @@ html:not([data-style="compass"]) .page-eyebrow {
   display: none;
 }
 
-/* A short window: the menu comes first. The 今天 card shrinks to its one
-   line (with how many things), then gives way. The older styles' menu items
-   are taller, so theirs gives way sooner. (罗盘's floating sidebar is 20px
-   shorter than the window.) */
-.cx-today-count {
-  display: none;
-}
-@media (max-height: 900px) {
-  .cx-today-list {
-    display: none;
-  }
-  .cx-today-count {
-    display: inline-block;
-  }
-}
-@media (max-height: 810px) {
-  .cx-today {
-    display: none;
-  }
-}
-@media (max-height: 960px) {
-  html:not([data-style="compass"]) .cx-today-list {
-    display: none;
-  }
-  html:not([data-style="compass"]) .cx-today-count {
-    display: inline-block;
-  }
-}
-@media (max-height: 900px) {
-  html:not([data-style="compass"]) .cx-today {
-    display: none;
-  }
-}
+/* v4.0 single-line Today Focus pill stays persistently visible across laptop heights. */
 
 /* Older pages give a card's first block its own top padding (pt-4 … pt-6) on
    top of the card's: a blank band above the content. The card's padding is

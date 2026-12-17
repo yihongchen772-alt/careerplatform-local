@@ -2937,8 +2937,11 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     // 实习、项目、获奖 all have a 「描述」: the box under the named section wins.
     const inSection = wantSection ? matchesLabel.filter((item) => { const own = norm(item.section); return own && (own.includes(wantSection) || wantSection.includes(own)); }) : [];
     const matchesFuzzy = inSection.length ? inSection : matchesLabel;
-    // Prefer an unfilled matching field first so multi-entry sections don't collide blindly.
-    const field = matchesFuzzy.find((item) => !item.hasValue) || matchesFuzzy[0];
+    // Prefer an unfilled matching field first so multi-entry sections don't collide blindly;
+    // when explicitly overwriting (e.g. fixing a validation error or editing a filled box), prefer the filled one.
+    const field = overwrite
+      ? (matchesFuzzy.find((item) => item.hasValue) || matchesFuzzy[0])
+      : (matchesFuzzy.find((item) => !item.hasValue) || matchesFuzzy[0]);
     if (!field) return { ok: false, reason: allowed && fields.some((item) => norm(item.label) === want) ? "这一栏不在你勾选的填写范围里，已跳过" : "没在页面上找到这一栏，可能换页了；可以复制后自己粘贴" };
     if (field.hasValue && !overwrite) return { ok: false, needsConfirm: true };
     const frame = frameById.get(field.id);
@@ -2997,18 +3000,19 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     let scan = await scanAllFrames(wc);
     const filled = [];
     const skipped = [];
-    for (const raw of items.slice(0, 30)) {
+    for (const raw of items.slice(0, 50)) {
       const label = typeof raw?.label === "string" ? raw.label.trim() : "";
       const value = typeof raw?.value === "string" ? raw.value.trim() : "";
       if (!label || !value || value.length > 20000) continue;
       const modules = Array.isArray(options?.modules) ? options.modules.filter((id) => typeof id === "string").slice(0, 20) : null;
       const where = { section: typeof raw?.section === "string" ? raw.section.slice(0, 80) : "", modules };
-      let res = await fillSingleFieldByLabel(tab, label, value, !!raw?.overwrite, scan, where);
+      const itemOverwrite = !!(raw?.overwrite ?? options?.overwrite);
+      let res = await fillSingleFieldByLabel(tab, label, value, itemOverwrite, scan, where);
       // Another scan (自动填每一页 right after 领航 stopped) renumbers the boxes: look again once.
       if (!res.ok && !res.needsConfirm) {
         await new Promise((resolve) => setTimeout(resolve, 300));
         scan = await scanAllFrames(wc);
-        res = await fillSingleFieldByLabel(tab, label, value, !!raw?.overwrite, scan, where);
+        res = await fillSingleFieldByLabel(tab, label, value, itemOverwrite, scan, where);
       }
       if (res.ok) {
         filled.push({ label: res.label || label, value, section: res.section });
@@ -4881,7 +4885,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
             }));
       formFields = scanned.fields
         .filter((f) => f.type !== "file" && f.type !== "password")
-        .slice(0, 80)
+        .slice(0, 160)
         .map((f) => ({
           id: f.id,
           label: String(f.label || f.placeholder || f.name || "").slice(0, 200),

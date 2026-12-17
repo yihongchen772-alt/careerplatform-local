@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>智联招聘 - 在线简历（脱敏回归样本）</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+    body { margin: 0; padding: 24px; background: #f5f7fa; color: #222; }
+    .layout { display: flex; gap: 24px; max-width: 1080px; margin: 0 auto; }
+    .main { flex: 1; background: #fff; border-radius: 10px; padding: 24px; box-shadow: 0 2px 8px rgba(0,0,0,.05); }
+    .zp-right-container { width: 220px; background: #fff; border-radius: 10px; padding: 16px; align-self: flex-start; box-shadow: 0 2px 8px rgba(0,0,0,.05); }
+    section { margin-bottom: 28px; padding-bottom: 18px; border-bottom: 1px solid #eef0f5; }
+    h2 { margin: 0 0 14px; font-size: 18px; }
+    .edu-edit-tip, .wanna-title__list { font-size: 12px; color: #888; margin-bottom: 10px; }
+    .profileLib__item, .profile-edit-item, .job-target-edit__item, .project-exp-edit { margin-bottom: 14px; }
+    .profileLib__item-label, .profile-edit-item-label, .job-target-edit__lab, .edu-edit-title {
+      display: block; font-size: 13px; color: #555; margin-bottom: 6px; font-weight: 500;
+    }
+    input[type="text"], textarea {
+      width: 100%; max-width: 420px; padding: 8px 10px; border: 1px solid #d9dce3; border-radius: 6px; font-size: 14px;
+    }
+    .zp-radio { display: inline-flex; gap: 10px; }
+    .zp-radio__item {
+      padding: 6px 18px; border: 1px solid #d9dce3; border-radius: 18px; cursor: pointer; font-size: 13px; background: #fff;
+    }
+    .zp-radio__item.zp-radio__item-bg { background: #266eff; color: #fff; border-color: #266eff; }
+    .select-input {
+      width: 420px; min-height: 36px; padding: 7px 10px; border: 1px solid #d9dce3; border-radius: 6px; cursor: pointer; background: #fff;
+      display: flex; align-items: center;
+    }
+    .select-input__placeholder { color: #9aa0ad; font-size: 14px; }
+    .select-input__item { color: #222; font-size: 14px; }
+    .ivu-select { position: relative; width: 420px; }
+    .ivu-select-selection {
+      border: 1px solid #d9dce3; border-radius: 6px; padding: 7px 10px; cursor: pointer; min-height: 36px; background: #fff;
+    }
+    .ivu-select-placeholder { color: #9aa0ad; font-size: 14px; }
+    .ivu-select-selected-value { color: #222; font-size: 14px; }
+    .ivu-select-dropdown {
+      display: none; position: absolute; left: 0; top: 40px; width: 100%; background: #fff; border: 1px solid #d9dce3; border-radius: 6px; z-index: 20; box-shadow: 0 4px 12px rgba(0,0,0,.08);
+    }
+    .ivu-select-dropdown.open { display: block; }
+    .ivu-select-item { padding: 8px 12px; cursor: pointer; font-size: 14px; list-style: none; }
+    .ivu-select-item:hover { background: #f0f5ff; }
+    .edu-edit-ul { list-style: none; padding: 0; margin: 0; }
+    .edu-edit-ul > li { margin-bottom: 14px; }
+    .date-row { display: flex; align-items: center; gap: 10px; }
+    .ivu-date-picker { position: relative; width: 195px; }
+    .ivu-date-picker .ivu-input { width: 100%; cursor: pointer; background: #fff; }
+    .ivu-picker-panel-body {
+      display: none; position: absolute; left: 0; top: 40px; width: 240px; background: #fff; border: 1px solid #d9dce3; border-radius: 8px; padding: 10px; z-index: 30; box-shadow: 0 6px 18px rgba(0,0,0,.12);
+    }
+    .ivu-picker-panel-body.open { display: block; }
+    .ivu-date-picker-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .ivu-date-picker-header button { border: 1px solid #e0e3eb; background: #fff; border-radius: 4px; cursor: pointer; padding: 2px 8px; }
+    .ivu-date-picker-cells-month { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .ivu-date-picker-cells-cell { padding: 6px; text-align: center; border-radius: 4px; cursor: pointer; }
+    .ivu-date-picker-cells-cell:hover { background: #eef4ff; }
+    .ivu-date-picker-cells-cell em { font-style: normal; font-size: 13px; }
+    .s-dialog__overlay {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,.35); align-items: center; justify-content: center; z-index: 50;
+    }
+    .s-dialog__overlay.open { display: flex; }
+    .s-dialog { width: 420px; background: #fff; border-radius: 10px; padding: 18px; }
+    .s-dialog__head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .s-dialog__icon.s-icon-guanbi { cursor: pointer; font-weight: bold; padding: 2px 8px; border: 1px solid #ddd; border-radius: 4px; }
+    .s-options { margin-top: 10px; max-height: 200px; overflow: auto; border: 1px solid #eee; border-radius: 6px; }
+    .s-option { padding: 8px 12px; cursor: pointer; font-size: 14px; }
+    .s-option:hover { background: #f0f5ff; }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <main class="main">
+      <section>
+        <h2>基本信息</h2>
+        <div class="profileLib__item">
+          <span class="profileLib__item-label">姓名</span>
+          <input type="text" id="zp-name" placeholder="请输入姓名" />
+        </div>
+        <div class="profileLib__item">
+          <span class="profileLib__item-label">性别</span>
+          <div class="zp-radio" id="zp-gender">
+            <span class="zp-radio__item" data-val="男">男</span>
+            <span class="zp-radio__item" data-val="女">女</span>
+          </div>
+        </div>
+        <div class="profile-edit-item">
+          <span class="profile-edit-item-label">手机号</span>
+          <input type="text" id="zp-phone" placeholder="请输入手机号" />
+        </div>
+        <div class="profile-edit-item">
+          <span class="profile-edit-item-label">邮箱</span>
+          <input type="text" id="zp-email" placeholder="请输入邮箱" />
+        </div>
+      </section>
+
+      <section>
+        <h2>求职意向</h2>
+        <div class="wanna-title__list">完善求职意向可获得更精准推荐</div>
+        <div class="job-target-edit__item">
+          <span class="job-target-edit__lab">期望工作城市</span>
+          <div class="select-input" id="zp-city" data-dialog="city">
+            <span class="select-input__placeholder">请选择期望城市</span>
+          </div>
+        </div>
+        <div class="job-target-edit__item">
+          <span class="job-target-edit__lab">期望职位</span>
+          <div class="select-input" id="zp-role" data-dialog="role">
+            <span class="select-input__placeholder">请选择期望职位</span>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>教育经历</h2>
+        <div class="edu-edit-tip">请从最高学历开始填写</div>
+        <ul class="edu-edit-ul">
+          <li>
+            <span class="edu-edit-title">学校名称</span>
+            <input type="text" id="zp-school" placeholder="请输入学校名称" />
+          </li>
+          <li>
+            <span class="edu-edit-title">专业名称</span>
+            <input type="text" id="zp-major" placeholder="请输入专业名称" />
+          </li>
+          <li>
+            <span class="edu-edit-title">学历</span>
+            <div class="ivu-select" id="zp-degree">
+              <div class="ivu-select-selection">
+                <span class="ivu-select-placeholder">请选择学历</span>
+              </div>
+              <div class="ivu-select-dropdown">
+                <ul style="margin:0;padding:4px 0;">
+                  <li class="ivu-select-item">本科</li>
+                  <li class="ivu-select-item">硕士</li>
+                  <li class="ivu-select-item">博士</li>
+                </ul>
+              </div>
+            </div>
+          </li>
+          <li>
+            <span class="edu-edit-title">在校时间</span>
+            <div class="date-row">
+              <div class="ivu-date-picker" id="zp-edu-start-wrap">
+                <input type="text" class="ivu-input" id="zp-edu-start" readonly placeholder="入学时间" />
+                <div class="ivu-picker-panel-body">
+                  <div class="ivu-date-picker-header">
+                    <button type="button" class="ivu-date-picker-prev-btn-arrow-double">&laquo;</button>
+                    <span class="ivu-date-picker-header-label">2026年</span>
+                    <button type="button" class="ivu-date-picker-next-btn-arrow-double">&raquo;</button>
+                  </div>
+                  <div class="ivu-date-picker-cells-month"></div>
+                </div>
+              </div>
+              <span>至</span>
+              <div class="ivu-date-picker" id="zp-edu-end-wrap">
+                <input type="text" class="ivu-input" id="zp-edu-end" readonly placeholder="毕业时间" />
+                <div class="ivu-picker-panel-body">
+                  <div class="ivu-date-picker-header">
+                    <button type="button" class="ivu-date-picker-prev-btn-arrow-double">&laquo;</button>
+                    <span class="ivu-date-picker-header-label">2026年</span>
+                    <button type="button" class="ivu-date-picker-next-btn-arrow-double">&raquo;</button>
+                  </div>
+                  <div class="ivu-date-picker-cells-month"></div>
+                </div>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>项目经历</h2>
+        <div class="project-exp-edit">
+          <span class="profile-edit-item-label">项目名称</span>
+          <input type="text" id="zp-proj-name" placeholder="请输入项目名称" />
+        </div>
+        <div class="project-exp-edit">
+          <span class="profile-edit-item-label">项目描述</span>
+          <textarea id="zp-proj-desc" rows="3" placeholder="请输入项目描述"></textarea>
+        </div>
+      </section>
+    </main>
+
+    <!-- 侧边栏中英文简历切换：应被 .zp-right-container 排除，不可被扫描或修改 -->
+    <aside class="zp-right-container">
+      <div class="profileLib__item">
+        <span class="profileLib__item-label">简历语言</span>
+        <div class="zp-radio" id="zp-lang-switch">
+          <span class="zp-radio__item zp-radio__item-bg">中文简历</span>
+          <span class="zp-radio__item">英文简历</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 智联 .s-dialog 弹层选择器 -->
+  <div class="s-dialog__overlay" id="s-dialog-overlay">
+    <div class="s-dialog">
+      <div class="s-dialog__head">
+        <strong id="s-dialog-title">请选择</strong>
+        <span class="s-dialog__icon s-icon-guanbi" id="s-dialog-close">×</span>
+      </div>
+      <div class="s-search-select">
+        <input type="text" class="s-input__inner" id="s-dialog-search" placeholder="搜索关键词" />
+      </div>
+      <div class="s-options" id="s-dialog-options"></div>
+    </div>
+  </div>
+
+  <script>
+    // 1. .zp-radio 胶囊单选
+    document.querySelectorAll(".zp-radio").forEach((group) => {
+      group.querySelectorAll(".zp-radio__item").forEach((item) => {
+        item.addEventListener("click", () => {
+          group.querySelectorAll(".zp-radio__item").forEach((i) => i.classList.remove("zp-radio__item-bg"));
+          item.classList.add("zp-radio__item-bg");
+        });
+      });
+    });
+
+    // 2. .select-input + .s-dialog 弹层选择器
+    const DIALOG_DATA = {
+      city: ["北京", "上海", "广州", "深圳", "杭州", "南京", "成都", "武汉"],
+      role: ["数据分析师", "算法工程师", "后端开发工程师", "前端开发工程师", "产品经理"],
+    };
+    const overlay = document.getElementById("s-dialog-overlay");
+    const searchInput = document.getElementById("s-dialog-search");
+    const optionsBox = document.getElementById("s-dialog-options");
+    const titleEl = document.getElementById("s-dialog-title");
+    let activeSelectInput = null;
+    let activeDataset = [];
+
+    function renderDialogOptions(keyword = "") {
+      const kw = keyword.trim();
+      const list = kw ? activeDataset.filter((v) => v.includes(kw)) : activeDataset;
+      optionsBox.innerHTML = "";
+      for (const item of list) {
+        const div = document.createElement("div");
+        div.className = "s-option";
+        div.textContent = item;
+        div.addEventListener("click", () => {
+          if (activeSelectInput) {
+            activeSelectInput.innerHTML = `<span class="select-input__item">${item}</span>`;
+          }
+          overlay.classList.remove("open");
+          activeSelectInput = null;
+        });
+        optionsBox.appendChild(div);
+      }
+    }
+
+    document.querySelectorAll(".select-input").forEach((box) => {
+      box.addEventListener("click", () => {
+        activeSelectInput = box;
+        const kind = box.getAttribute("data-dialog");
+        activeDataset = DIALOG_DATA[kind] || [];
+        titleEl.textContent = kind === "city" ? "选择期望城市" : "选择期望职位";
+        searchInput.value = "";
+        renderDialogOptions("");
+        overlay.classList.add("open");
+      });
+    });
+    searchInput.addEventListener("input", () => renderDialogOptions(searchInput.value));
+    document.getElementById("s-dialog-close").addEventListener("click", () => {
+      overlay.classList.remove("open");
+      activeSelectInput = null;
+    });
+
+    // 3. .ivu-select 学历下拉
+    document.querySelectorAll(".ivu-select").forEach((sel) => {
+      const trigger = sel.querySelector(".ivu-select-selection");
+      const dropdown = sel.querySelector(".ivu-select-dropdown");
+      trigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        dropdown.classList.toggle("open");
+      });
+      sel.querySelectorAll(".ivu-select-item").forEach((opt) => {
+        opt.addEventListener("click", (e) => {
+          e.stopPropagation();
+          trigger.innerHTML = `<span class="ivu-select-selected-value">${opt.textContent}</span>`;
+          dropdown.classList.remove("open");
+        });
+      });
+    });
+
+    // 4. .ivu-date-picker（只读 + em 月份格）
+    document.querySelectorAll(".ivu-date-picker").forEach((picker) => {
+      const input = picker.querySelector("input.ivu-input");
+      const panel = picker.querySelector(".ivu-picker-panel-body");
+      const yearLabel = picker.querySelector(".ivu-date-picker-header-label");
+      const prevBtn = picker.querySelector(".ivu-date-picker-prev-btn-arrow-double");
+      const nextBtn = picker.querySelector(".ivu-date-picker-next-btn-arrow-double");
+      const grid = picker.querySelector(".ivu-date-picker-cells-month");
+      let year = 2026;
+      const syncYear = () => { yearLabel.textContent = `${year}年`; };
+      for (let m = 1; m <= 12; m++) {
+        const cell = document.createElement("span");
+        cell.className = "ivu-date-picker-cells-cell";
+        const em = document.createElement("em");
+        em.textContent = `${m}月`;
+        cell.appendChild(em);
+        cell.addEventListener("click", (e) => {
+          e.stopPropagation();
+          input.value = `${year}-${String(m).padStart(2, "0")}`;
+          panel.classList.remove("open");
+        });
+        grid.appendChild(cell);
+      }
+      prevBtn.addEventListener("click", (e) => { e.stopPropagation(); year--; syncYear(); });
+      nextBtn.addEventListener("click", (e) => { e.stopPropagation(); year++; syncYear(); });
+      input.addEventListener("click", (e) => {
+        e.stopPropagation();
+        document.querySelectorAll(".ivu-picker-panel-body.open").forEach((p) => { if (p !== panel) p.classList.remove("open"); });
+        panel.classList.add("open");
+      });
+    });
+    document.body.addEventListener("click", () => {
+      document.querySelectorAll(".ivu-select-dropdown.open, .ivu-picker-panel-body.open").forEach((p) => p.classList.remove("open"));
+    });
+  </script>
+</body>
+</html>

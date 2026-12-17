@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Mail, NotebookPen } from "lucide-react";
+import { ArrowUpRight, CalendarDays, Compass, Globe, ListTodo, Mail, Mic, NotebookPen } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { readActiveTrack } from "@/lib/recruitment-track-server";
@@ -356,53 +356,127 @@ export default async function DashboardPage({
       {scanHealth.failing && <ScanHealthBanner error={scanHealth.error} since={scanHealth.since?.toISOString() ?? null} lastOkAt={scanHealth.lastOkAt?.toISOString() ?? null} />}
       <AutoProgressBanner items={scopedAutoUpdates} schedules={scopedAutoSchedules} conflicts={scopedMailConflicts} />
 
-      {total > 0 && (
-        <ProgressBand
-          counts={counts}
-          total={total}
-          trackQuery={trackQuerySuffix}
-          title={`${trackPrefix}求职进展`}
-          tracks={trackSummaries}
-          insightsHref={`/insights${trackQueryOnly}`}
-          share={<ShareCardDialog stats={shareStats} />}
-        />
-      )}
+      {/* v4.0 Asymmetric Bento Cockpit — Row 1: 2fr Core Control + 1fr AI Brief & Quick Launch */}
+      <div className="grid gap-5 xl:grid-cols-12 xl:items-start">
+        <div className="min-w-0 space-y-5 xl:col-span-8">
+          {total > 0 && (
+            <ProgressBand
+              counts={counts}
+              total={total}
+              trackQuery={trackQuerySuffix}
+              title={`${trackPrefix}求职进展`}
+              tracks={trackSummaries}
+              insightsHref={`/insights${trackQueryOnly}`}
+              share={<ShareCardDialog stats={shareStats} />}
+            />
+          )}
 
-      <JustFinishedStrip items={scopedJustFinished} now={now} />
+          <JustFinishedStrip items={scopedJustFinished} now={now} />
 
-      {/* Today's interviews, one click from their meeting links — what to act on first. */}
-      {scopedApplications.length > 0 && (
-        <div id="upcoming" className="scroll-mt-4">
-          <UpcomingSchedule
-            items={scopedUpcoming}
-            now={now}
-            applications={scopedApplications.filter((a) => !isTerminalStage(a.currentStage)).map((a) => ({ id: a.id, companyName: a.company.name, title: a.title, currentStage: a.currentStage, aliases: a.company.aliases.map((entry) => entry.alias) }))}
-          />
+          {/* Today's interviews, one click from their meeting links — what to act on first. */}
+          {scopedApplications.length > 0 && (
+            <div id="upcoming" className="scroll-mt-4">
+              <UpcomingSchedule
+                items={scopedUpcoming}
+                now={now}
+                applications={scopedApplications.filter((a) => !isTerminalStage(a.currentStage)).map((a) => ({ id: a.id, companyName: a.company.name, title: a.title, currentStage: a.currentStage, aliases: a.company.aliases.map((entry) => entry.alias) }))}
+              />
+            </div>
+          )}
+
+          {mailNeedingTime.length > 0 && (
+            <Link href="/calendar" className="flex items-center gap-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3 text-sm transition-colors hover:bg-amber-500/[0.11]">
+              <Mail className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="min-w-0 flex-1 font-medium">邮件里有 {mailNeedingTime.length} 条面试 / 笔试没读到时间，点这里补上</span>
+              <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
+            </Link>
+          )}
         </div>
-      )}
 
-      {mailNeedingTime.length > 0 && (
-        <Link href="/calendar" className="flex items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm transition-colors hover:bg-primary/10">
-          <Mail className="size-4 shrink-0 text-primary" />
-          <span className="min-w-0 flex-1">邮件里有 {mailNeedingTime.length} 条面试 / 笔试没读到时间，点这里补上</span>
+        {/* Right 1fr: 小欧 AI Brief / Daily Digest + Quick-Launch Bento Micro-Widget */}
+        <aside className="min-w-0 space-y-5 xl:col-span-4">
+          <AgentBriefCard {...briefs} />
+          {!agentBriefOn && <DailyDigestCard initial={dailyDigest} />}
+
+          <section aria-label="快捷直达" className="surface-card rounded-2xl border border-[var(--mod-card-rim,var(--border))] p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-foreground">
+                <Compass className="size-3.5 text-primary" />
+                快捷直达
+              </h2>
+              <span className="text-[11px] text-muted-foreground">常用高频入口</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Link
+                href="/browser"
+                className="group flex items-center gap-2.5 rounded-xl border border-border/60 bg-background/50 p-2.5 transition-all hover:border-sky-500/40 hover:bg-sky-500/[0.06]"
+              >
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-400">
+                  <Globe className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-foreground">网申浏览器</p>
+                  <p className="truncate text-[11px] text-muted-foreground">一键填表</p>
+                </div>
+              </Link>
+              <Link
+                href="/lists"
+                className="group flex items-center gap-2.5 rounded-xl border border-border/60 bg-background/50 p-2.5 transition-all hover:border-amber-500/40 hover:bg-amber-500/[0.06]"
+              >
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400">
+                  <ListTodo className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-foreground">我的清单</p>
+                  <p className="truncate text-[11px] text-muted-foreground">网申打卡</p>
+                </div>
+              </Link>
+              <Link
+                href="/calendar"
+                className="group flex items-center gap-2.5 rounded-xl border border-border/60 bg-background/50 p-2.5 transition-all hover:border-rose-500/40 hover:bg-rose-500/[0.06]"
+              >
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400">
+                  <CalendarDays className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-foreground">面试日程</p>
+                  <p className="truncate text-[11px] text-muted-foreground">时间轴</p>
+                </div>
+              </Link>
+              <Link
+                href="/mock-interview"
+                className="group flex items-center gap-2.5 rounded-xl border border-border/60 bg-background/50 p-2.5 transition-all hover:border-violet-500/40 hover:bg-violet-500/[0.06]"
+              >
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-violet-500/12 text-violet-600 dark:text-violet-400">
+                  <Mic className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-foreground">模拟面试</p>
+                  <p className="truncate text-[11px] text-muted-foreground">AI 演练</p>
+                </div>
+              </Link>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      {journeyNudge && (
+        <Link href={`/journey?about=${encodeURIComponent(journeyNudge.about)}`} className="flex items-center gap-2.5 rounded-2xl border border-border/60 bg-card/60 px-4 py-3 text-sm transition-colors hover:bg-muted/60">
+          <NotebookPen className="size-4 shrink-0 text-primary" />
+          <span className="min-w-0 flex-1">{journeyNudge.about.split(" · ")[0]} 有结果了，要不要写两句心情？</span>
           <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
         </Link>
       )}
 
-      {/* Left: what needs you (the app's watch list, 小欧). Right: your own list and the week. */}
-      <div id="today-work" className="grid scroll-mt-4 gap-5 lg:grid-cols-2 lg:items-start">
-        <div className="min-w-0 space-y-5">
+      {/* v4.0 Bento Row 2: 2~3 compact micro-widget columns */}
+      <div
+        id="today-work"
+        className={`grid scroll-mt-4 gap-5 lg:items-start ${!agentReviewOn ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2"}`}
+      >
+        <div className="min-w-0">
           <TodoCard todos={watchTodos} />
-          <AgentBriefCard {...briefs} />
         </div>
-        <div className="min-w-0 space-y-5">
-          {journeyNudge && (
-            <Link href={`/journey?about=${encodeURIComponent(journeyNudge.about)}`} className="flex items-center gap-2 rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-sm transition-colors hover:bg-muted/60">
-              <NotebookPen className="size-4 shrink-0 text-primary" />
-              <span className="min-w-0 flex-1">{journeyNudge.about.split(" · ")[0]} 有结果了，要不要写两句心情？</span>
-              <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
-            </Link>
-          )}
+        <div className="min-w-0">
           <PersonalTaskCard
             duplicateMailTaskCount={duplicateImportedTaskIds(ownTasks).length}
             tasks={ownTasks.map((t) => ({
@@ -420,10 +494,12 @@ export default async function DashboardPage({
             positions={positionOptions}
             applications={applicationOptions}
           />
-          {/* 小欧's 今日简报 / 周复盘 say the same once they are on; the older cards only without them. */}
-          {!agentBriefOn && <DailyDigestCard initial={dailyDigest} />}
-          {!agentReviewOn && <WeeklyReviewCard initial={weeklyReview} />}
         </div>
+        {!agentReviewOn && (
+          <div className="min-w-0 lg:col-span-2 xl:col-span-1">
+            <WeeklyReviewCard initial={weeklyReview} />
+          </div>
+        )}
       </div>
 
       {allTotal > 0 && <OnboardingCard steps={onboardingSteps} />}

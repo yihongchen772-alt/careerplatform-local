@@ -82,8 +82,8 @@ const bodySchema = z.object({
   profileChoices: z
     .array(
       z.object({
-        ref: z.string().max(120),
-        label: z.string().max(120),
+        ref: z.string().max(500),
+        label: z.string().max(200),
       })
     )
     .max(80)

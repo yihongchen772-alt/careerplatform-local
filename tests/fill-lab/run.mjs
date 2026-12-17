@@ -1139,6 +1139,23 @@ Object.assign(suites, {
     p.papers = [];
     p.fieldMemories = [{ questionLabel: "所在国家", answer: "中国大陆", contextKey: null }, { questionLabel: "学习形式", answer: "统招全日制", contextKey: null }];
   } }],
+  // 智联招聘主站（zhaopin.com）脱敏回归样本：.zp-radio、.select-input + .s-dialog、.ivu-select、.ivu-date-picker、.zp-right-container 排除。
+  "zhaopin-resume": [[
+    { label: "姓名", read: val("#zp-name"), expect: "林晓舟" },
+    { label: "性别(.zp-radio)", read: `(document.querySelector('#zp-gender .zp-radio__item-bg')?.textContent || '').trim()`, expect: "女" },
+    { label: "手机号", read: val("#zp-phone"), expect: "13812345678" },
+    { label: "邮箱", read: val("#zp-email"), expect: "linxz@example.invalid" },
+    { label: "期望工作城市(.select-input+.s-dialog)", read: `(document.querySelector('#zp-city .select-input__item')?.textContent || '').trim()`, expect: "上海" },
+    { label: "期望职位(.select-input+.s-dialog)", read: `(document.querySelector('#zp-role .select-input__item')?.textContent || '').trim()`, expect: "数据分析师" },
+    { label: "学校名称", read: val("#zp-school"), expect: "复旦大学" },
+    { label: "专业名称", read: val("#zp-major"), expect: "统计学" },
+    { label: "学历(.ivu-select)", read: `(document.querySelector('#zp-degree .ivu-select-selected-value')?.textContent || '').trim()`, expect: "硕士" },
+    { label: "入学时间(.ivu-date-picker)", read: val("#zp-edu-start"), expect: "2024-09" },
+    { label: "毕业时间(.ivu-date-picker)", read: val("#zp-edu-end"), expect: "2026-06" },
+    { label: "项目名称", read: val("#zp-proj-name"), expect: "校园二手交易推荐系统" },
+    { label: "项目描述", read: val("#zp-proj-desc"), expect: /协同过滤/ },
+    { label: "侧栏中英文切换(.zp-right-container)不受干扰", read: `(document.querySelector('#zp-lang-switch .zp-radio__item-bg')?.textContent || '').trim()`, expect: "中文简历" },
+  ], {}],
 });
 
 const browser = await chromium.launch({ headless: true });

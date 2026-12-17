@@ -59,7 +59,7 @@ import { AutopilotBar } from "@/components/browser/autopilot-bar";
 import type { AutopilotMode, AutopilotTabState, AutopilotValidationReport } from "@/lib/autopilot-engine";
 import { BATCH_APPLY_STORAGE_KEY } from "@/lib/batch-apply";
 import { RECRUITMENT_TYPES, RECRUITMENT_TYPE_META, resolveRecruitmentType, type RecruitmentType } from "@/lib/recruitment-track";
-import { AgentChat, OUT_OF_SCOPE, type AgentFillReport, type AgentPageContext, type PageDraft } from "@/components/assistant/agent-chat";
+import { AgentChat, type AgentCheckIssue, type AgentFillReport, type AgentPageContext, type PageDraft } from "@/components/assistant/agent-chat";
 import type {
   DesktopBridgeAutofillModule,
   DesktopBridgeAutofillOptions,
@@ -201,6 +201,11 @@ export function EmbeddedBrowser({
   const [status, setStatus] = useState<DesktopBridgeAutofillStatus | null>(null);
   const [autofilling, setAutofilling] = useState(false);
   const [autopilotStates, setAutopilotStates] = useState<Record<number, AutopilotTabState>>({});
+  const autopilotStatesRef = useRef<Record<number, AutopilotTabState>>({});
+  // tabId -> original list href (survives redirects to /apply/form so 清单 highlights accurately).
+  const [listTabMap, setListTabMap] = useState<Record<number, string>>({});
+  // Incremented when an application is recorded (auto or manual) so MdListsPanel refreshes immediately.
+  const [appliedVersion, setAppliedVersion] = useState(0);
   const [validationReports, setValidationReports] = useState<Record<number, AutopilotValidationReport>>({});
   const [autopilotOpen, setAutopilotOpen] = useState(false);
   const [autopilotMode, setAutopilotMode] = useState<AutopilotMode>("copilot");
@@ -317,9 +322,8 @@ export function EmbeddedBrowser({
   const [markRecognition, setMarkRecognition] = useState<Recognition | null>(null);
   // The last fill's options, for 继续填写 after a 暂停.
   const lastFill = useRef<DesktopBridgeAutofillOptions>({});
-  const autoFillPreference = usePreference("careerplatform.browser.autofillEveryPage", "1") !== "0";
-  const [autoFillOverride, setAutoFillOverride] = useState<boolean | null>(null);
-  const autoFill = autoFillOverride ?? autoFillPreference;
+  // Auto-fill on page load is disabled by default so opening a job page never fills/navigates without user action.
+  const autoFill = false;
   const autoRecordPreference = usePreference("careerplatform.browser.autoRecordSubmitted", "1") !== "0";
   const [autoRecordOverride, setAutoRecordOverride] = useState<boolean | null>(null);
   const autoRecord = autoRecordOverride ?? autoRecordPreference;
@@ -360,6 +364,7 @@ export function EmbeddedBrowser({
   const [agentMounted, setAgentMounted] = useState(false);
   const setAgentOpen = (next: boolean) => { if (next) setAgentMounted(true); setAgentOpenState(next); };
   const [agentAsk, setAgentAsk] = useState<string | null>(null);
+  const [agentAskSend, setAgentAskSend] = useState(false);
   // Latest values for the long-lived IPC listener below, updated in an
   // effect (the lint rule forbids touching refs during render).
   const positionId = tabsState.activeId === null ? "" : jobBindings[tabsState.activeId] || "";
@@ -444,7 +449,7 @@ export function EmbeddedBrowser({
   // until it stops; without 领航 the one-click fill of this page. Either way it reports what's left.
   const fillWaitersRef = useRef(new Map<number, (status: DesktopBridgeAutofillStatus) => void>());
   const autopilotWaitersRef = useRef(new Map<number, (state: AutopilotTabState) => void>());
-  const fillPageForAgent = useCallback(async (): Promise<AgentFillReport | null> => {
+  const fillPageForAgent = useCallback(async (options?: { resume?: boolean }): Promise<AgentFillReport | null> => {
     const tabId = activeIdRef.current;
     if (!bridge || tabId === null || !fillModules.length) return null;
     // A fill already running on this tab (自动填每一页 right after the page opened): wait for it, then go on.
@@ -463,17 +468,21 @@ export function EmbeddedBrowser({
         setTimeout(() => { if (autopilotWaitersRef.current.get(tabId) === resolve) { autopilotWaitersRef.current.delete(tabId); resolve(null); } }, 10 * 60_000);
       });
       setAutopilotOpen(true);
-      const started = await bridge.autopilotStart({
-        tabId,
-        mode: "autorun",
-        resumeVersionId: resumeVersionId || undefined,
-        variantId: variantChoice && variantChoice !== "default" ? variantChoice : undefined,
-        positionId: positionId || undefined,
-        modules: fillModules,
-        expandBlocks,
-        saveBlocks: expandBlocks && saveBlocks,
-        agreeTerms,
-      }).catch(() => null);
+      const currentAp = autopilotStatesRef.current[tabId];
+      const canResume = !!options?.resume && !!bridge.autopilotResume && !!currentAp && !currentAp.running && /^(?:paused_|awaiting_confirm|error)/.test(currentAp.phase);
+      const started = canResume
+        ? await bridge.autopilotResume!(tabId).catch(() => null)
+        : await bridge.autopilotStart({
+            tabId,
+            mode: "autorun",
+            resumeVersionId: resumeVersionId || undefined,
+            variantId: variantChoice && variantChoice !== "default" ? variantChoice : undefined,
+            positionId: positionId || undefined,
+            modules: fillModules,
+            expandBlocks,
+            saveBlocks: expandBlocks && saveBlocks,
+            agreeTerms,
+          }).catch(() => null);
       if (!started) { autopilotWaitersRef.current.delete(tabId); return null; }
       const ap = started.running ? await stopped : started;
       if (!ap) return null;
@@ -496,7 +505,7 @@ export function EmbeddedBrowser({
     return { message: result.message || "", missed: leftEmpty(result), skippedModules };
   }, [bridge, fillModules, resumeVersionId, variantChoice, positionId, expandBlocks, saveBlocks, agreeTerms]);
 
-  const checkPageForAgent = useCallback(async (): Promise<string[] | null> => {
+  const checkPageForAgent = useCallback(async (): Promise<AgentCheckIssue[] | null> => {
     const tabId = activeIdRef.current;
     if (!bridge?.autopilotValidate || tabId === null) return null;
     const report = await bridge.autopilotValidate(tabId).catch(() => null);
@@ -504,10 +513,25 @@ export function EmbeddedBrowser({
     setValidationReports((prev) => ({ ...prev, [tabId]: report }));
     // Boxes of a module left out of 填写范围 are the applicant's: listed for them, never fixed by 小欧.
     const excluded = new Set((tabStatusRef.current.get(tabId)?.details || []).filter((d) => d.source === "excluded" && d.id).map((d) => d.id));
-    return [...new Set(report.items.map((item) => `${item.label}：${item.message}${excluded.has(item.id) ? OUT_OF_SCOPE : ""}`))];
+    const seen = new Set<string>();
+    const items: AgentCheckIssue[] = [];
+    for (const item of report.items) {
+      const key = `${item.id}:${item.label}:${item.message}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        id: item.id,
+        label: item.label,
+        message: item.message,
+        kind: item.kind,
+        repairable: !!item.repairable,
+        outOfScope: excluded.has(item.id),
+      });
+    }
+    return items;
   }, [bridge]);
 
-  const persistApprovedDrafts = useCallback((items: { label: string; value: string; section?: string }[], contextKey?: string) => {
+  const persistApprovedDrafts = useCallback((items: { label: string; value: string; section?: string; rememberGlobally?: boolean }[], contextKey?: string) => {
     const url = currentUrlRef.current;
     if (!url || !items.length) return;
     void fetch("/api/desktop-browser/save-ai-draft", {
@@ -523,18 +547,18 @@ export function EmbeddedBrowser({
     }).catch(() => {});
   }, []);
 
-  // 小欧's 「填进这一栏」: text already in that box is replaced only after asking.
+  // 小欧's 「填进这一栏」: text already in that box is replaced only after asking (unless draft explicitly requests overwrite).
   const fillDraft = useCallback(async (draft: PageDraft) => {
     if (!bridge?.fillField) return false;
     try {
-      let res = await bridge.fillField(draft.question, draft.answer, false, draft.section);
+      let res = await bridge.fillField(draft.question, draft.answer, !!draft.overwrite, draft.section);
       if (res.needsConfirm) {
         if (!window.confirm("这一栏已经有内容了，用小欧写的替换掉吗？")) return false;
         res = await bridge.fillField(draft.question, draft.answer, true, draft.section);
       }
       if (!res.ok) { toast.error(res.reason || "没填进去，可以复制后自己粘贴"); return false; }
-      persistApprovedDrafts([{ label: res.label || draft.question, value: draft.answer, section: res.section || draft.section }], res.contextKey);
-      toast.success("已填进去（紫框标出），提交前再看一眼");
+      persistApprovedDrafts([{ label: res.label || draft.question, value: draft.answer, section: res.section || draft.section, rememberGlobally: draft.rememberGlobally }], res.contextKey);
+      toast.success(draft.rememberGlobally ? "已填入本页并记入全局记忆库（紫框标出）" : "已填进去（紫框标出），提交前再看一眼");
       return true;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "没填进去");
@@ -550,16 +574,28 @@ export function EmbeddedBrowser({
       for (let waited = 0; tabId !== null && busyTabsRef.current.has(tabId) && waited < 30_000; waited += 300) await new Promise((resolve) => setTimeout(resolve, 300));
       try {
         // 填写范围 holds for 小欧 too: a module left unticked is never written into.
-        const res = await bridge.fillFields(drafts.map((d) => ({ label: d.question, value: d.answer, ...(d.section ? { section: d.section } : {}) })), fillModules.length < ALL_FILL_MODULES.length ? { modules: fillModules } : undefined);
+        const res = await bridge.fillFields(
+          drafts.map((d) => ({
+            label: d.question,
+            value: d.answer,
+            ...(d.section ? { section: d.section } : {}),
+            ...(d.overwrite ? { overwrite: true } : {}),
+          })),
+          fillModules.length < ALL_FILL_MODULES.length ? { modules: fillModules } : undefined
+        );
         const filledIndices: number[] = [];
-        const savedItems: { label: string; value: string; section?: string }[] = [];
+        const savedItems: { label: string; value: string; section?: string; rememberGlobally?: boolean }[] = [];
         for (const item of res.filled) {
           const idx = drafts.findIndex((d, i) => !filledIndices.includes(i) && (d.question === item.label || d.answer === item.value));
           if (idx >= 0) filledIndices.push(idx);
-          savedItems.push(item);
+          const matchedDraft = idx >= 0 ? drafts[idx] : undefined;
+          savedItems.push({ ...item, rememberGlobally: matchedDraft?.rememberGlobally });
         }
         if (savedItems.length) persistApprovedDrafts(savedItems, res.contextKey);
-        if (filledIndices.length) toast.success(`已填入 ${filledIndices.length} 栏（紫框标出）`);
+        const rememberedCount = savedItems.filter((s) => s.rememberGlobally).length;
+        if (filledIndices.length) {
+          toast.success(rememberedCount ? `已填入 ${filledIndices.length} 栏并记住 ${rememberedCount} 条通用回答（紫框标出）` : `已填入 ${filledIndices.length} 栏（紫框标出）`);
+        }
         if (res.skipped.length) toast.info(`${res.skipped.length} 栏跳过（已有内容或未找到），可点单条卡片单独处理`);
         return filledIndices;
       } catch (error) {
@@ -689,7 +725,8 @@ export function EmbeddedBrowser({
     setListsOverride(next);
     writePreference("careerplatform.browser.listsPanel", next ? "1" : "0");
   }
-  // One side panel at a time, like Chrome's.
+  // One side panel at a time, like Chrome's — switching to 助手 or 小欧 does NOT overwrite
+  // the user's 清单 preference so batch applying stays seamless.
   function openLists() {
     setAgentOpen(false);
     setPanelOverride(false);
@@ -699,7 +736,6 @@ export function EmbeddedBrowser({
   function openPanel(tab?: AssistantTab) {
     if (tab) setAssistantTab(tab);
     setAgentOpen(false);
-    if (listsOverride ?? listsPreference) setListsPanel(false);
     setPanelOverride(true);
     writePreference("careerplatform.browser.sidePanel", "1");
   }
@@ -707,15 +743,42 @@ export function EmbeddedBrowser({
     setPanelOverride(false);
     writePreference("careerplatform.browser.sidePanel", "0");
   }
+  function closeAllSidePanels() {
+    setAgentOpen(false);
+    setPanelOverride(false);
+    writePreference("careerplatform.browser.sidePanel", "0");
+    setListsOverride(false);
+  }
   const unfilledCursorRef = useRef(0);
   // 小欧 in the side panel (like Gemini in Chrome): one panel at a time.
-  function openAgent(text?: string) {
+  function openAgent(text?: string, sendNow = false) {
     setPanelOverride(false);
-    if (listsOverride ?? listsPreference) setListsPanel(false);
     setAgentOpen(true);
-    if (text) setAgentAsk(text);
+    if (text) {
+      setAgentAsk(text);
+      setAgentAskSend(sendNow || text === ONE_CLICK_ASK);
+    }
   }
   const activeAutopilotState = tabsState.activeId != null ? autopilotStates[tabsState.activeId] ?? null : null;
+  const activeAutopilotProgress = (() => {
+    const ap = activeAutopilotState;
+    if (!ap || !ap.running) return null;
+    const phaseLabels: Record<string, string> = {
+      inspecting: "正在分析页面结构",
+      navigating: "正在进入网申表单",
+      filling: "正在智能填表",
+      healing: "正在自愈校验问题",
+      advancing: "正在前往下一步",
+    };
+    const stepPart = ap.stepInfo
+      ? `步骤 ${ap.stepInfo.current}/${ap.stepInfo.total}`
+      : ap.stepCount > 0
+        ? `第 ${ap.stepCount + 1} 步`
+        : "";
+    const lastLog = ap.logs?.[ap.logs.length - 1]?.message;
+    const phasePart = phaseLabels[ap.phase] || "领航运行中";
+    return [stepPart, lastLog || phasePart].filter(Boolean).join(" · ");
+  })();
   const activeValidationReport = tabsState.activeId != null
     ? (validationReports[tabsState.activeId] ?? activeAutopilotState?.validationReport ?? null)
     : null;
@@ -823,10 +886,6 @@ export function EmbeddedBrowser({
       : "请查看当前网申页剩余的未填项和校验报错，严格基于我的真实简历与网申资料生成「填进这一栏」卡片，帮我一键补齐剩余内容（没有依据的字段直接说明留给我手填，不要编造）。";
     openAgent(prompt);
   }
-  function setAutoFillEveryPage(next: boolean) {
-    setAutoFillOverride(next);
-    writePreference("careerplatform.browser.autofillEveryPage", next ? "1" : "0");
-  }
   function setAutoRecordSubmitted(next: boolean) {
     setAutoRecordOverride(next);
     writePreference("careerplatform.browser.autoRecordSubmitted", next ? "1" : "0");
@@ -891,6 +950,18 @@ export function EmbeddedBrowser({
     };
     const offTabs = bridge.onTabs((state) => {
       syncBindings(state.tabs);
+      // Prune closed tabs from listTabMap.
+      const aliveIds = new Set(state.tabs.map((t) => t.id));
+      setListTabMap((prev) => {
+        const keys = Object.keys(prev);
+        if (keys.every((k) => aliveIds.has(Number(k)))) return prev;
+        const next: Record<number, string> = {};
+        for (const k of keys) {
+          const id = Number(k);
+          if (aliveIds.has(id)) next[id] = prev[id];
+        }
+        return next;
+      });
       if (state.activeId !== activeIdRef.current) {
         activeIdRef.current = state.activeId;
         setStatus(restoreTabStatus(state));
@@ -987,6 +1058,7 @@ export function EmbeddedBrowser({
       setOtpPrompt((current) => (state?.visible ? { tabId, emailLikely: state.emailLikely, otpKind: state.otpKind } : current?.tabId === tabId ? null : current));
     });
     const offAutopilot = bridge.onAutopilotState?.((ap) => {
+      autopilotStatesRef.current = { ...autopilotStatesRef.current, [ap.tabId]: ap };
       setAutopilotStates((prev) => ({ ...prev, [ap.tabId]: ap }));
       if (!ap.running) {
         const waiter = autopilotWaitersRef.current.get(ap.tabId);
@@ -1075,11 +1147,8 @@ export function EmbeddedBrowser({
     const offForm = bridge.onFormDetected((payload) => {
       const live = liveRef.current;
       if (live.autofilling || payload.tabId !== activeIdRef.current) return;
-      if (!payload.typing && live.autoFill && live.fillModules.length > 0) {
-        shortcutActionsRef.current.triggerAutofill();
-      } else {
-        setDetected(payload);
-      }
+      // Never auto-fill on page load: show a lightweight prompt and wait for user click.
+      setDetected(payload);
     });
     const offSubmitted = bridge.onApplicationSubmitted((payload) => {
       if (recordingTabs.current.has(payload.tabId)) return;
@@ -1116,8 +1185,13 @@ export function EmbeddedBrowser({
             resumeVersionId: initialResumeVersionId || undefined,
             variantId: initialVariantId || undefined,
           });
-          if (opened?.tabId && initialPositionId) {
-            setJobBindings((bindings) => ({ ...bindings, [opened.tabId]: initialPositionId }));
+          if (opened?.tabId) {
+            if (initialListsOpen) {
+              setListTabMap((prev) => ({ ...prev, [opened.tabId]: initialUrl }));
+            }
+            if (initialPositionId) {
+              setJobBindings((bindings) => ({ ...bindings, [opened.tabId]: initialPositionId }));
+            }
           }
           return;
         }
@@ -1126,6 +1200,9 @@ export function EmbeddedBrowser({
         const existing = state.tabs.find((t) => norm(t.url) === target || norm(t.initialUrl) === target);
         if (existing) {
           if (existing.id !== state.activeId) await bridge.switchTab(existing.id);
+          if (initialListsOpen) {
+            setListTabMap((prev) => ({ ...prev, [existing.id]: initialUrl }));
+          }
           if (initialPositionId) {
             setJobBindings((bindings) => ({ ...bindings, [existing.id]: initialPositionId }));
             void bridge.bindPosition?.(initialPositionId, existing.id);
@@ -1135,15 +1212,25 @@ export function EmbeddedBrowser({
         const active = state.tabs.find((t) => t.id === state.activeId);
         if (!active || !active.url || active.url === "about:blank") {
           await bridge.navigate(initialUrl);
-          if (state.activeId !== null && initialPositionId) {
-            setJobBindings((bindings) => ({ ...bindings, [state.activeId!]: initialPositionId }));
-            void bridge.bindPosition?.(initialPositionId, state.activeId);
+          if (state.activeId !== null) {
+            if (initialListsOpen) {
+              setListTabMap((prev) => ({ ...prev, [state.activeId!]: initialUrl }));
+            }
+            if (initialPositionId) {
+              setJobBindings((bindings) => ({ ...bindings, [state.activeId!]: initialPositionId }));
+              void bridge.bindPosition?.(initialPositionId, state.activeId);
+            }
           }
         } else {
           const newId = await bridge.newTab(initialUrl);
-          if (newId && initialPositionId) {
-            setJobBindings((bindings) => ({ ...bindings, [newId]: initialPositionId }));
-            void bridge.bindPosition?.(initialPositionId, newId);
+          if (newId) {
+            if (initialListsOpen) {
+              setListTabMap((prev) => ({ ...prev, [newId]: initialUrl }));
+            }
+            if (initialPositionId) {
+              setJobBindings((bindings) => ({ ...bindings, [newId]: initialPositionId }));
+              void bridge.bindPosition?.(initialPositionId, newId);
+            }
           }
         }
         return;
@@ -1208,12 +1295,17 @@ export function EmbeddedBrowser({
         resumeVersionId: initialResumeVersionId || undefined,
         variantId: initialVariantId || undefined,
       }).then((opened) => {
-        if (opened?.tabId && initialPositionId) {
-          setJobBindings((bindings) => ({ ...bindings, [opened.tabId]: initialPositionId }));
+        if (opened?.tabId) {
+          if (initialListsOpen) {
+            setListTabMap((prev) => ({ ...prev, [opened.tabId]: initialUrl }));
+          }
+          if (initialPositionId) {
+            setJobBindings((bindings) => ({ ...bindings, [opened.tabId]: initialPositionId }));
+          }
         }
       }).catch(() => {});
     }
-  }, [bridge, initialUrl, initialPositionId, initialResumeVersionId, initialVariantId]);
+  }, [bridge, initialUrl, initialPositionId, initialResumeVersionId, initialVariantId, initialListsOpen]);
 
   useEffect(() => {
     let frame = 0;
@@ -1556,28 +1648,18 @@ export function EmbeddedBrowser({
     else void bridge.navigate(url);
   }
 
-  // 我的清单 → a job link. With 自动领航 on, a newly opened job page goes on to 投递 and the form by
-  // itself (on 网申 systems it knows) and stops before the site's own submit button, as always.
-  async function openFromLists(url: string, opts?: { autopilot?: boolean }) {
+  // 我的清单 → a job link: only opens/reuses the tab and records tabId -> listHref mapping.
+  // Never auto-starts autopilot or autofill; the user explicitly clicks 「一键填写」 when ready.
+  async function openFromLists(url: string) {
     if (!bridge) return;
     if (!bridge.openUrl) {
       void bridge.newTab(url);
       return;
     }
     const opened = await bridge.openUrl(url).catch(() => null);
-    if (!opened || opened.reused || !opts?.autopilot || !bridge.autopilotStart) return;
-    void bridge.autopilotStart({
-      tabId: opened.tabId,
-      mode: "autorun",
-      background: true,
-      autoStarted: true,
-      resumeVersionId: resumeVersionId || undefined,
-      variantId: variantChoice && variantChoice !== "default" ? variantChoice : undefined,
-      modules: fillModules,
-      expandBlocks,
-      saveBlocks: expandBlocks && saveBlocks,
-      agreeTerms,
-    });
+    if (opened?.tabId) {
+      setListTabMap((prev) => ({ ...prev, [opened.tabId]: url }));
+    }
   }
 
   function selectResumeVersion(next: string) {
@@ -1917,6 +1999,7 @@ export function EmbeddedBrowser({
       // That job is done in this tab; the next 网申 here is another one.
       setJobBindings((bindings) => { const next = { ...bindings }; delete next[announced.tabId]; return next; });
       setRecordedPages((list) => [...list, snapshot.url]);
+      setAppliedVersion((v) => v + 1);
       const resumeName = resumeVersions.find((r) => r.id === resumeId)?.name;
       const kept = [body.jdSaved ? "JD" : "", snapshot.fields.length ? `${snapshot.fields.length} 项填写内容` : ""].filter(Boolean).join(" 和 ");
       const savedTrack: RecruitmentType = RECRUITMENT_TYPES.includes(body.recruitmentType) ? body.recruitmentType : recruitmentType;
@@ -2039,6 +2122,66 @@ export function EmbeddedBrowser({
   const confirmCandidates = tabsState.tabs.filter(isConfirmCandidate);
   const readyConfirmCount = confirmCandidates.filter((t) => t.fillState?.status === "ready").length;
 
+  // Unified single entry for 一键填写 + 领航 + 校验自愈 + 小欧自查 (never auto-submits).
+  function triggerUnifiedOneClickFill() {
+    if (!currentUrl || !fillModules.length) return;
+    if (agentFills) {
+      if (activeRunning) {
+        setAutopilotOpen((open) => !open);
+      } else {
+        openAgent(ONE_CLICK_ASK, true);
+      }
+      return;
+    }
+    handleAutofill();
+  }
+
+  // Unified top tab switcher for the right side panel: 清单 / 助手 / 小欧.
+  function renderSidePanelTabs(active: "lists" | "assistant" | "agent") {
+    const items: { id: "lists" | "assistant" | "agent"; label: string; icon: React.ReactNode; badge?: number; onClick: () => void }[] = [
+      { id: "lists", label: "清单", icon: <ClipboardList className="size-3.5" />, onClick: openLists },
+      { id: "assistant", label: "助手", icon: <PanelRight className="size-3.5" />, badge: pendingChangeCount > 0 ? pendingChangeCount : undefined, onClick: () => openPanel() },
+      { id: "agent", label: "小欧", icon: <Sparkles className="size-3.5" />, onClick: () => openAgent() },
+    ];
+    return (
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b bg-muted/25 px-2" role="tablist" aria-label="侧边栏切换">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg bg-muted/60 p-0.5">
+          {items.map((tab) => {
+            const isActive = active === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={tab.onClick}
+                className={cn(
+                  "flex h-6 min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium transition-colors",
+                  isActive
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span className={cn(isActive && tab.id === "lists" && "text-amber-600 dark:text-amber-400", isActive && tab.id === "agent" && "text-primary")}>{tab.icon}</span>
+                <span className="truncate">{tab.label}</span>
+                {tab.badge ? <span className="rounded-full bg-amber-500/20 px-1 text-[10px] leading-4 text-amber-800 dark:text-amber-200">{tab.badge}</span> : null}
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          aria-label="关闭侧边栏"
+          title="关闭侧边栏"
+          onClick={closeAllSidePanels}
+          className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+    );
+  }
+
   const settingsPanel = (
     <div className="space-y-5 text-xs">
       <section className="space-y-2">
@@ -2087,7 +2230,6 @@ export function EmbeddedBrowser({
       <section className="space-y-2">
         <h3 className="font-medium text-foreground">自动化</h3>
         {[
-          { checked: autoFill, set: setAutoFillEveryPage, title: "每页自动填", hint: "网申分好几页时，每翻到一页有空表单就自动填，不用每页点一次。" },
           { checked: autoRecord, set: setAutoRecordSubmitted, title: "投递成功后自动记录", hint: "刚点了提交、页面显示投递成功，并且认得出公司和岗位，就直接记进投递记录（带上用的简历、填写内容和 JD），可以撤销。关掉后改为提示你点一下。" },
           { checked: agreeTerms, set: setAgreeTerms, title: "协议也帮我勾", hint: "「我已阅读并同意隐私政策 / 声明」这类勾选框也替你勾上（填写结果里会标出来，提交前请自己看一眼协议）。默认关闭。" },
           { checked: expandBlocks, set: setExpandBlocks, title: "自动补齐栏目", hint: "资料里的教育 / 实习 / 项目比页面栏目多时，自动点页面上的「添加」再接着填；只点文字明确的添加按钮，不会点提交。" },
@@ -2262,10 +2404,10 @@ export function EmbeddedBrowser({
                 size="sm"
                 className={cn("rounded-r-none", toolbarDensity === "tight" ? "px-2" : "pr-2.5")}
                 disabled={!currentUrl || !fillModules.length}
-                onClick={() => (agentFills ? (activeRunning ? setAutopilotOpen((open) => !open) : openAgent(ONE_CLICK_ASK)) : handleAutofill())}
+                onClick={triggerUnifiedOneClickFill}
                 aria-label={agentFills ? (activeRunning ? "填写中" : "一键填写") : fillLabel}
                 title={agentFills
-                  ? `一键填写：交给小欧——读你的网申资料、简历和记忆，从岗位页点投递开始，每页填好、点下一步，空栏按资料补上，停在提交前等你核对（提交永远你自己点）\n简历：${resumeName} · 范围：${scopeLabel}`
+                  ? `一键填写：领航多步推进 + 全量填表 + 校验自愈 + 小欧自查（空栏与报错汇总到侧栏核对，绝不自动提交）\n简历：${resumeName} · 范围：${scopeLabel}`
                   : `${fillLabel}：仅补空白字段，已填内容保留\n简历：${resumeName} · 范围：${scopeLabel}`}
               >
                 <Sparkles className={cn(activeRunning && "animate-pulse")} />
@@ -2276,12 +2418,6 @@ export function EmbeddedBrowser({
                   <ChevronDown />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64">
-                  {agentFills && (
-                    <>
-                      <DropdownMenuItem disabled={!currentUrl || !fillModules.length} onClick={() => { setFillMenuOpen(false); handleAutofill(); }}><Sparkles />只填这一页（不用小欧）</DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                    </>
-                  )}
                   <DropdownMenuGroup>
                     <DropdownMenuLabel>使用简历</DropdownMenuLabel>
                     {resumeVersions.length > 0 ? (
@@ -2321,7 +2457,6 @@ export function EmbeddedBrowser({
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
                   <DropdownMenuSeparator />
-                  <DropdownMenuCheckboxItem closeOnClick={false} checked={autoFill} onCheckedChange={(checked) => setAutoFillEveryPage(!!checked)}>每页自动填</DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem closeOnClick={false} checked={expandBlocks} onCheckedChange={(checked) => setExpandBlocks(!!checked)}>自动补齐栏目</DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem closeOnClick={false} disabled={!expandBlocks} checked={expandBlocks && saveBlocks} onCheckedChange={(checked) => setSaveBlocks(!!checked)}>逐段自动保存</DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem closeOnClick={false} checked={agreeTerms} onCheckedChange={(checked) => setAgreeTerms(!!checked)}>协议也帮我勾</DropdownMenuCheckboxItem>
@@ -2500,18 +2635,7 @@ export function EmbeddedBrowser({
               locateCursor={locateCursor && locateCursor.tabId === tabsState.activeId ? { index: locateCursor.index, total: locateCursor.total } : null}
               maxDrawerHeight={maxDrawerHeight}
               onStart={() => {
-                setAutopilotOpen(true);
-                void bridge.autopilotStart?.({
-                  tabId: tabsState.activeId ?? undefined,
-                  mode: autopilotMode,
-                  resumeVersionId: resumeVersionId || undefined,
-                  variantId: variantChoice && variantChoice !== "default" ? variantChoice : undefined,
-                  positionId: positionId || undefined,
-                  modules: fillModules,
-                  expandBlocks,
-                  saveBlocks: expandBlocks && saveBlocks,
-                  agreeTerms,
-                });
+                triggerUnifiedOneClickFill();
               }}
               onConfirm={() => void bridge.autopilotConfirm?.(tabsState.activeId ?? undefined)}
               onResume={() => void bridge.autopilotResume?.(tabsState.activeId ?? undefined)}
@@ -2522,6 +2646,12 @@ export function EmbeddedBrowser({
               onValidate={bridge.autopilotValidate ? () => void handleValidatePage() : undefined}
               onRepair={bridge.autopilotRepair ? () => void handleRepairValidation() : undefined}
               onLocateIssue={(issueId) => void handleLocateIssue(issueId)}
+              onAskAssistant={(item) => {
+                openAgent(
+                  `请帮我补齐或修复页面上的「${item.label}」栏目，当前页面提示：${item.message}。请调用 draft_page_answers 生成修正后的内容并设置 overwrite: true（如果资料里确实没有且非高敏必填项，请用 kind: "missing_input" 让我行内输入）。`,
+                  true
+                );
+              }}
               onLayoutChange={requestBoundsSync}
               onClose={() => setAutopilotOpen(false)}
             />
@@ -2624,13 +2754,7 @@ export function EmbeddedBrowser({
               setDetected(null);
             }}
             closeLabel="这页不用填"
-            actions={<>
-              <label className="mr-1 flex items-center gap-1.5 text-muted-foreground">
-                <input type="checkbox" checked={autoFill} onChange={(e) => setAutoFillEveryPage(e.target.checked)} />
-                以后每一页自动填
-              </label>
-              <Button size="xs" onClick={() => handleAutofill()}><Sparkles />填这页</Button>
-            </>}
+            actions={<Button size="xs" onClick={triggerUnifiedOneClickFill}><Sparkles />一键填写</Button>}
           >
             {detected.typing ? <>你在手动填写，这页还有 {detected.count} 个空着的字段，可以一键填好（你已经填的不会动）。</> : <>这页有 {detected.count} 个可以自动填写的字段。</>}
           </Infobar>
@@ -2902,8 +3026,8 @@ export function EmbeddedBrowser({
           <div data-browser-side-panel="" className={cn("assistant-panel flex w-[min(400px,40vw)] min-w-[320px] shrink-0 flex-col border-l bg-card", !agentOpen && "hidden")} onPointerEnter={refreshFrame}>
             <AgentChat
               askText={agentAsk}
-              askSend={agentAsk === ONE_CLICK_ASK}
-              onAskConsumed={() => setAgentAsk(null)}
+              askSend={agentAskSend || agentAsk === ONE_CLICK_ASK}
+              onAskConsumed={() => { setAgentAsk(null); setAgentAskSend(false); }}
               pageContext={agentPageContext}
               captureBrowserScreenshot={bridge ? async () => {
                 const res = await bridge.screenshot();
@@ -2913,14 +3037,18 @@ export function EmbeddedBrowser({
               onFillFields={fillMultipleDrafts}
               onFillPage={fillPageForAgent}
               onCheckPage={checkPageForAgent}
+              onLocateIssue={(issueId) => void handleLocateIssue(issueId)}
+              autopilotProgress={activeAutopilotProgress}
               quickQuestions={AGENT_PAGE_QUESTIONS}
               suggestions={AGENT_PAGE_SUGGESTIONS}
               intro={<p className="text-sm text-muted-foreground">我能看到你正在看的这个页面。说「帮我把这份网申填完」，我会自己点投递、每页填好、点下一步，空栏按你的简历补上，停在提交前等你核对；也可以帮你判断岗位值不值得投、写开放题，或同步本页投递进度。</p>}
               header={(
-                <div className="assistant-head flex items-center gap-2 border-b px-3 py-2">
-                  <Sparkles className="size-4 text-primary" />
-                  <div className="min-w-0 flex-1"><p className="text-sm font-medium">小欧</p><p className="truncate text-xs text-muted-foreground">{currentUrl ? `看着：${activeTab?.title || currentUrl}` : "打开一个网页后，小欧能看着它回答"}</p></div>
-                  <ToolbarIcon label="关闭小欧" onClick={() => setAgentOpen(false)}><X /></ToolbarIcon>
+                <div className="shrink-0">
+                  {renderSidePanelTabs("agent")}
+                  <div className="assistant-head flex items-center gap-2 border-b px-3 py-1.5">
+                    <Sparkles className="size-3.5 shrink-0 text-primary" />
+                    <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{currentUrl ? `看着：${activeTab?.title || currentUrl}` : "打开一个网页后，小欧能看着它回答"}</p>
+                  </div>
                 </div>
               )}
             />
@@ -2931,15 +3059,24 @@ export function EmbeddedBrowser({
           <div data-browser-side-panel="" data-lists-panel="" className="assistant-panel flex w-[min(380px,38vw)] min-w-[300px] shrink-0 flex-col border-l bg-card" onPointerEnter={refreshFrame}>
             <MdListsPanel
               currentUrl={currentUrl}
-              onOpenUrl={(url, opts) => { void openFromLists(url, opts); }}
+              onOpenUrl={(url) => { void openFromLists(url); }}
               onClose={() => setListsPanel(false)}
+              onSwitchTab={(tabId) => { void bridge.switchTab(tabId); }}
+              listTabMap={listTabMap}
+              activeTabId={tabsState.activeId}
+              tabs={tabsState.tabs}
+              autopilotStates={autopilotStates}
+              appliedVersion={appliedVersion}
+              headerTabs={renderSidePanelTabs("lists")}
             />
           </div>
         )}
 
         {assistantOpen && (
-          <div data-browser-side-panel="" className="flex shrink-0" onPointerEnter={refreshFrame}>
-            <ApplicationAssistant
+          <div data-browser-side-panel="" className="flex shrink-0 flex-col border-l bg-card" onPointerEnter={refreshFrame}>
+            {renderSidePanelTabs("assistant")}
+            <div className="flex min-h-0 flex-1">
+              <ApplicationAssistant
               key={activeTab?.id ?? "none"}
               bridge={bridge}
               status={status}
@@ -2975,7 +3112,8 @@ export function EmbeddedBrowser({
               repairing={repairingTab}
               onRepairValidation={bridge.autopilotRepair ? () => void handleRepairValidation() : undefined}
               onLocateValidationIssue={(id) => void handleLocateIssue(id)}
-            />
+              />
+            </div>
           </div>
         )}
       </div>
@@ -3025,7 +3163,11 @@ export function EmbeddedBrowser({
           initialRecognition={markRecognition}
           initialResumeId={resumeVersionId || undefined}
           resumeVersions={resumeVersions}
-          onRecorded={() => { if (currentUrl) setRecordedPages((list) => [...list, currentUrl]); if (activeTab) setJobBindings((bindings) => { const next = { ...bindings }; delete next[activeTab.id]; return next; }); }}
+          onRecorded={() => {
+            if (currentUrl) setRecordedPages((list) => [...list, currentUrl]);
+            if (activeTab) setJobBindings((bindings) => { const next = { ...bindings }; delete next[activeTab.id]; return next; });
+            setAppliedVersion((v) => v + 1);
+          }}
         />
       )}
 

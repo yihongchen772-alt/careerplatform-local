@@ -59,25 +59,25 @@ export function ApplicationsOverview({ applications, now, filter, selectedRound 
   });
 
   return (
-    <section className="space-y-4" aria-label="投递情况总表">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold tracking-tight">投递情况总表</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {total} 条投递 · {companies} 家公司 · 近 7 天新投 {newThisWeek} 条 · 有回音 {Math.round((answered / total) * 100)}%
-          </p>
+    <section className="space-y-3" aria-label="投递情况总表">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+          <h2 className="text-sm font-semibold tracking-tight text-foreground">流水线总览</h2>
+          <span aria-hidden className="text-border">·</span>
+          <span className="tabular-nums">{total} 条投递 · {companies} 家公司 · 近 7 天 +{newThisWeek} · 回音率 {Math.round((answered / total) * 100)}%</span>
         </div>
-        <button type="button" onClick={() => setOpen(open === "open" ? "closed" : "open")} aria-expanded={open === "open"} className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
-          {open === "open" ? "收起明细" : "展开明细"}
+        <button type="button" onClick={() => setOpen(open === "open" ? "closed" : "open")} aria-expanded={open === "open"} className="inline-flex h-7 items-center gap-1 rounded-full border border-border/60 bg-background/60 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground">
+          {open === "open" ? "收起明细" : "展开分布明细"}
           <ChevronDown className={cn("size-3.5 transition-transform", open === "open" && "rotate-180")} />
         </button>
       </div>
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-          <Tile label="总投递" value={total} icon={Send} tone="brand" selected={filter === "all"} onClick={() => onFilter("all")} />
-          <Tile label="进行中" value={active.length} icon={Clock} tone="amber" selected={filter === "active"} onClick={() => onFilter("active")} />
-          <Tile label="进过面试" value={interviews.total} note={interviewing ? `在面 ${interviewing}` : undefined} icon={Video} tone="brand" selected={filter === "interviewed"} onClick={() => onFilter("interviewed")} />
-          <Tile label="Offer" value={offers} icon={Trophy} tone="emerald" selected={filter === "offer"} onClick={() => onFilter("offer")} />
-          <Tile label="已结束" value={closed} icon={XCircle} tone="slate" selected={filter === "closed"} onClick={() => onFilter("closed")} />
+      {/* Linear-style compact KPI status filter pill strip */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Tile label="总投递" value={total} icon={Send} tone="brand" selected={filter === "all"} onClick={() => onFilter("all")} />
+        <Tile label="进行中" value={active.length} icon={Clock} tone="amber" selected={filter === "active"} onClick={() => onFilter("active")} />
+        <Tile label="进过面试" value={interviews.total} note={interviewing ? `在面 ${interviewing}` : undefined} icon={Video} tone="violet" selected={filter === "interviewed"} onClick={() => onFilter("interviewed")} />
+        <Tile label="Offer" value={offers} icon={Trophy} tone="emerald" selected={filter === "offer"} onClick={() => onFilter("offer")} />
+        <Tile label="已结束" value={closed} icon={XCircle} tone="slate" selected={filter === "closed"} onClick={() => onFilter("closed")} />
       </div>
       {open === "open" && <>
         <div className={cn("grid gap-4", funnel && "xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]")}>
@@ -168,35 +168,43 @@ function InterviewTable({ breakdown, total, selected, selectedRound, onOpen }: {
   );
 }
 
-function Tile({ label, value, note, icon: Icon, tone, selected, onClick }: { label: string; value: number; note?: string; icon: LucideIcon; tone: "brand" | "amber" | "emerald" | "slate"; selected: boolean; onClick: () => void }) {
-  const chip = {
-    brand: "bg-primary/12 text-primary",
-    amber: "bg-amber-500/14 text-amber-600 dark:text-amber-400",
-    emerald: "bg-emerald-500/14 text-emerald-600 dark:text-emerald-400",
-    slate: "bg-slate-500/12 text-slate-500 dark:text-slate-400",
+function Tile({ label, value, note, icon: Icon, tone, selected, onClick }: { label: string; value: number; note?: string; icon: LucideIcon; tone: "brand" | "amber" | "violet" | "emerald" | "slate"; selected: boolean; onClick: () => void }) {
+  const dot = {
+    brand: "bg-indigo-500",
+    amber: "bg-amber-500",
+    violet: "bg-violet-500",
+    emerald: "bg-emerald-500",
+    slate: "bg-slate-400",
   }[tone];
+  const activeStyle = {
+    brand: "border-indigo-500/45 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/30",
+    amber: "border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-300 ring-1 ring-amber-500/30",
+    violet: "border-violet-500/45 bg-violet-500/10 text-violet-700 dark:text-violet-300 ring-1 ring-violet-500/30",
+    emerald: "border-emerald-500/45 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/30",
+    slate: "border-slate-500/45 bg-slate-500/10 text-slate-700 dark:text-slate-300 ring-1 ring-slate-500/30",
+  }[tone];
+
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={selected}
       className={cn(
-        "surface-card group flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition-all duration-200 ease-(--ease-apple) hover:-translate-y-0.5",
+        "group inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-left transition-all duration-150",
         selected
-          ? "ring-2 ring-primary/60 bg-primary/[0.06] dark:bg-primary/[0.12]"
-          : "hover:ring-1 hover:ring-primary/25"
+          ? activeStyle
+          : "border-border/70 bg-card/75 text-foreground hover:border-primary/35 hover:bg-card"
       )}
     >
-      <div className="min-w-0">
-        <div className="flex items-center gap-1.5">
-          <span className="truncate text-xs font-medium text-muted-foreground">{label}</span>
-          {note && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">{note}</span>}
-        </div>
-        <span className="mt-0.5 block text-2xl font-semibold tracking-tight tabular-nums">{value}</span>
-      </div>
-      <span className={cn("grid size-9 shrink-0 place-items-center rounded-[11px] transition-transform duration-200 group-hover:scale-105", selected ? "bg-primary text-primary-foreground shadow-xs" : chip)}>
-        <Icon className="size-4" strokeWidth={2} />
-      </span>
+      <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dot)} />
+      <Icon className="size-3.5 shrink-0 opacity-70" strokeWidth={2} />
+      <span className="text-xs font-medium">{label}</span>
+      <span className="text-sm font-bold tracking-tight tabular-nums">{value}</span>
+      {note && (
+        <span className="rounded-full bg-violet-500/12 px-1.5 py-px text-[10.5px] font-medium text-violet-700 dark:text-violet-300">
+          {note}
+        </span>
+      )}
     </button>
   );
 }

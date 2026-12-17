@@ -28,6 +28,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     : /(^|\.)greenhouse\.io$/.test(host) ? { name: "Greenhouse", wrapper: /field|application-field/i, label: "label, [class*='label']" }
     : /(^|\.)lever\.co$/.test(host) ? { name: "Lever", wrapper: /application-question|posting-field/i, label: ".application-label, label" }
     : /(^|\.)ashbyhq\.com$/.test(host) ? { name: "Ashby", wrapper: /fieldEntry|_field_/i, label: "label, [class*='label']" }
+    : /(^|\.)zhaopin\.com$/.test(host) ? { name: "智联", wrapper: /profileLib__item|profile-edit-item|job-target-edit__item|edu-edit-ul|project-exp-edit|form-item/i, label: ".profileLib__item-label, .profile-edit-item-label, .job-target-edit__lab, .edu-edit-title, [class*='label'], label" }
     : /(^|\.)(successfactors\.(?:com|eu|cn)|sapsf\.(?:com|eu|cn))$/.test(host) ? { name: "SuccessFactors", wrapper: /sapUiForm|sapMInputBase|field/i, label: ".sapMLabel, label" } : null;
   let counter = 0;
   const seenRadioGroups = new Map();
@@ -60,7 +61,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   const DATE_PART_WORD = { 年: "year", 年份: "year", 月: "month", 月份: "month", 日: "day", YYYY: "year", MM: "month", DD: "day" };
   const GENERIC_SELECT = /(?:^|[\s_-])(?:select|selector|combo-?box|drop-?down|drop-?list)(?:$|[\s_-])/i;
   const GENERIC_SELECT_NOT = /date|time|calendar|picker|upload|checkbox|radio|selection-|cascader|autocomplete|auto-complete|option|menu/i;
-  const SITE_CHROME = "header, nav, footer, [role='banner'], [role='navigation'], [role='contentinfo'], [role='menubar'], [role='toolbar']";
+  const SITE_CHROME = "header, nav, footer, [role='banner'], [role='navigation'], [role='contentinfo'], [role='menubar'], [role='toolbar'], .zp-right-container";
   const OPTION_HOLDER = "[role='radio'], [role='checkbox'], [role='option'], [role='listbox'], [role='radiogroup'], .el-radio-group, .ant-radio-group, .next-radio-group, .mtd-radio-group, .el-checkbox-group, .ant-checkbox-group, .arco-checkbox-group, .semi-checkbox-group, .next-checkbox-group, .t-checkbox-group, .mtd-checkbox-group, .el-select-dropdown, .ant-select-dropdown, .ant-select-dropdown-menu, .atsx-select-dropdown, .semi-select-option-list, .arco-select-popup, .next-menu, .mtd-dropdown-menu, .select__menu";
   // Wizard pages keep earlier steps in the DOM, hidden. Their ids from the
   // last scan would collide with this scan's and querySelector would hand
@@ -147,7 +148,16 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     // is never the question. 北森 zhiye puts that dropdown inside a
     // `form-item__control` that is the first "form item" wrapper met on the
     // way up, with the real title one level higher.
-    const ownWidget = el.closest?.(".phoenix-select, .ant-select, .atsx-select, .el-select, .el-cascader, .arco-cascader, .semi-cascader, .t-cascader, .n-cascader, .next-select, .next-cascader, .mtd-select, .mtd-cascader, .ud__select__selector, .semi-select, .arco-select, .n-select, .t-select, .ivu-select, .select__control, .sapMSelect, .sapMComboBox, [data-automation-id='selectWidget'], [data-automation-id='multiSelectContainer'], [class*='sd-Select-container'], [data-cp-generic-select]");
+    const ownWidget = el.closest?.(".phoenix-select, .ant-select, .atsx-select, .el-select, .el-cascader, .arco-cascader, .semi-cascader, .t-cascader, .n-cascader, .next-select, .next-cascader, .mtd-select, .mtd-cascader, .ud__select__selector, .semi-select, .arco-select, .n-select, .t-select, .ivu-select, .select-input, .select__control, .sapMSelect, .sapMComboBox, [data-automation-id='selectWidget'], [data-automation-id='multiSelectContainer'], [class*='sd-Select-container'], [data-cp-generic-select]");
+    // 智联教育经历 .edu-edit-ul > li：每个 li 自带 .edu-edit-title，优先读当前 li 的标题，避免爬到整个 ul 串行。
+    const eduLi = el.closest?.(".edu-edit-ul > li");
+    if (eduLi) {
+      const eduLabel = eduLi.querySelector(".edu-edit-title, .profileLib__item-label, .profile-edit-item-label, [class*='label'], label");
+      if (eduLabel && !eduLabel.contains(el) && !eduLabel.querySelector("input, select, textarea") && !ownWidget?.contains(eduLabel)) {
+        const text = clean(eduLabel.textContent).replace(/([*＊])\s*[?？]$/, "$1");
+        if (text && text.length < 90 && !NON_LABEL_TOKEN.test(text)) return text;
+      }
+    }
     // 10, not fewer: an AntD date picker with a "至今" checkbox beside it sits
     // seven wrappers below its .ant-form-item-label, 飞书招聘's date range nine.
     while (container && depth < 10) {
@@ -539,13 +549,17 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
       let scanned = 0;
       // Sibling field rows don't count toward the hop budget: a heading can
       // sit above eight form items in the same block.
+      // Moka section headers may carry an inline 「添加」 button inside the same header row.
+      const stripSectionTail = (s) => String(s || "").replace(/\s*[+＋]?\s*(?:添加|新增)$/, "").trim();
       while (sibling && textHops < 4 && scanned < 40) {
-        if (!sibling.matches("input, select, textarea, button, label") && !sibling.matches(FORM_ITEM_LABEL_WRAP) && !sibling.querySelector("input, select, textarea")) {
-          const text = clean(sibling.textContent);
-          if (isHeadingText(text)) return text;
-          const title = headerTitle(sibling, text);
+        if (!sibling.matches("input, select, textarea, button, label, .edu-edit-tip, .wanna-title__list") && !sibling.matches(FORM_ITEM_LABEL_WRAP) && !sibling.querySelector("input, select, textarea, .ivu-select, .ant-select, .el-select, .phoenix-select, .select-input, [class*='sd-Select-container']")) {
+          const rawText = clean(sibling.textContent);
+          if (isHeadingText(rawText)) return stripSectionTail(rawText);
+          const title = stripSectionTail(headerTitle(sibling, rawText));
           if (title) return title;
-          if (text) textHops++;
+          const stripped = stripSectionTail(rawText);
+          if (stripped && stripped !== rawText && stripped.length <= 16 && isHeadingText(stripped)) return stripped;
+          if (rawText) textHops++;
         }
         sibling = sibling.previousElementSibling;
         scanned++;
@@ -616,10 +630,10 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   function selectedText(container) {
     // Multi-select tag lists: join all selected tags cleanly.
     const multiTags = typeof container.querySelectorAll === "function"
-      ? Array.from(container.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .ud__select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t))
+      ? Array.from(container.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .phoenix-select__multiTag, .phoenix-select__content > li:not(.phoenix-select__inputWrapper), .ud__select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t))
       : [];
     if (multiTags.length) return [...new Set(multiTags)].join("、");
-    const primaryShown = container.querySelector(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, .sapMSelectListItemText, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .el-cascader__tags, .select2-selection__rendered, .chosen-single span");
+    const primaryShown = container.querySelector(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, .select-input__item, .sapMSelectListItemText, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .el-cascader__tags, .select2-selection__rendered, .chosen-single span");
     // Some portals print their prompt ("输入工作单位名称") where the choice goes.
     if (primaryShown) {
       const val = clean(primaryShown.textContent || primaryShown.getAttribute?.("title"));
@@ -664,12 +678,12 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   // here — the fill step opens each one and picks the closest match.
   // [class*='sd-Select-container']: Moka 自研组件（性别、学历、学校、以及年 / 月各一个的时间框），文字写进它的输入框只是在搜索，点选了才算数。
   // .ud__select__selector：飞书可搜索的下拉（所在地点、家乡），输入框是 type=search，不写这条就整个扫不到。
-  const customSelectors = ".ant-select, .atsx-select, .el-select, .el-cascader, .arco-cascader, .semi-cascader, .t-cascader, .n-cascader, .next-select, .next-cascader, .mtd-select, .mtd-cascader, .phoenix-select, .ud__select__selector, .semi-select, .arco-select, .n-select, .t-select, .ivu-select, .layui-form-select, .select2-container, .chosen-container, .mini-buttonedit, .mini-combobox, .select__control, .sapMSelect, .sapMComboBox, [data-uxi-widget-type='multiselect'], [data-automation-id='selectWidget'], [data-automation-id='multiSelectContainer'], [class*='sd-Select-container'], [role='combobox']:not(input):not(select), input[role='combobox'][readonly], input[aria-haspopup='listbox'], button[aria-haspopup='listbox'], [role='button'][aria-haspopup='listbox']";
+  const customSelectors = ".ant-select, .atsx-select, .el-select, .el-cascader, .arco-cascader, .semi-cascader, .t-cascader, .n-cascader, .next-select, .next-cascader, .mtd-select, .mtd-cascader, .phoenix-select, .ud__select__selector, .semi-select, .arco-select, .n-select, .t-select, .ivu-select, .select-input, .layui-form-select, .select2-container, .chosen-container, .mini-buttonedit, .mini-combobox, .select__control, .sapMSelect, .sapMComboBox, [data-uxi-widget-type='multiselect'], [data-automation-id='selectWidget'], [data-automation-id='multiSelectContainer'], [class*='sd-Select-container'], [role='combobox']:not(input):not(select), input[role='combobox'][readonly], input[aria-haspopup='listbox'], button[aria-haspopup='listbox'], [role='button'][aria-haspopup='listbox']";
   queryAll(customSelectors).forEach((el) => {
     // Element Plus date inputs are read-only comboboxes too; they're typed into.
     // A language switcher or site search in the page header is not the form.
     if (el.closest(PICKER) || el.closest(SITE_CHROME)) return;
-    const container = el.closest(".ant-select, .atsx-select, .el-select, .el-cascader, .arco-cascader, .semi-cascader, .t-cascader, .n-cascader, .next-select, .next-cascader, .mtd-select, .mtd-cascader, .ud__select__selector, .phoenix-select, .semi-select, .arco-select, .n-select, .t-select, .ivu-select, .layui-form-select, .select2-container, .chosen-container, .mini-buttonedit, .mini-combobox, .select__control, .sapMSelect, .sapMComboBox, [data-uxi-widget-type='multiselect'], [data-automation-id='selectWidget'], [data-automation-id='multiSelectContainer'], [class*='sd-Select-container']") || el;
+    const container = el.closest(".ant-select, .atsx-select, .el-select, .el-cascader, .arco-cascader, .semi-cascader, .t-cascader, .n-cascader, .next-select, .next-cascader, .mtd-select, .mtd-cascader, .ud__select__selector, .phoenix-select, .semi-select, .arco-select, .n-select, .t-select, .ivu-select, .select-input, .layui-form-select, .select2-container, .chosen-container, .mini-buttonedit, .mini-combobox, .select__control, .sapMSelect, .sapMComboBox, [data-uxi-widget-type='multiselect'], [data-automation-id='selectWidget'], [data-automation-id='multiSelectContainer'], [class*='sd-Select-container']") || el;
     // An AutoComplete accepts free text: its input is filled like any other.
     if (customContainers.has(container) || container.classList.contains("ant-select-auto-complete") || container.classList.contains("atsx-select-auto-complete")) return;
     if (!isVisible(container)) return;
@@ -701,7 +715,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
       label: labelFor(innerInput || container) || labelFor(container),
       // 北森 / 欣旺达 put the chosen option in the placeholder slot: 「全国普通高等院校全日制」 there
       // read as a 院校 box, so a placeholder that is the shown value is no placeholder.
-      placeholder: ((ph) => (ph && ph === clean(selectedText(container)) ? "" : ph))(clean((innerInput && innerInput.getAttribute("placeholder")) || (container.querySelector(".ant-select-selection-placeholder, .atsx-select-selection__placeholder, .el-select__placeholder, .phoenix-select__placeHolder, .semi-select-selection-placeholder, .arco-select-view-placeholder, .n-base-selection-placeholder, .next-select-placeholder, .mtd-select-placeholder, .select__placeholder") || {}).textContent || "")),
+      placeholder: ((ph) => (ph && ph === clean(selectedText(container)) ? "" : ph))(clean((innerInput && innerInput.getAttribute("placeholder")) || (container.querySelector(".ant-select-selection-placeholder, .atsx-select-selection__placeholder, .el-select__placeholder, .phoenix-select__placeHolder, .semi-select-selection-placeholder, .arco-select-view-placeholder, .n-base-selection-placeholder, .next-select-placeholder, .mtd-select-placeholder, .select__placeholder, .select-input__placeholder") || {}).textContent || "")),
       name: (innerInput && innerInput.getAttribute("name")) || container.id || "",
       section: sectionFor(container),
       hasValue: !!selectedText(container),
@@ -742,15 +756,18 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     results.push({ id, tag: "custom-select", type: "", label: labelFor(el) || labelFor(box), placeholder: clean(el.getAttribute("placeholder")), name: el.getAttribute("name") || box.id || "", section: sectionFor(box), hasValue: !!selectedText(box), generic: true, datePart: DATE_PART_WORD[clean(el.getAttribute("placeholder"))] });
   });
 
-  // ARIA radio groups & 北森 Phoenix radio groups drawn without native inputs.
-  queryAll("[role='radiogroup'], .phoenix-radio-group").forEach((group) => {
-    if (group.querySelector('input[type="radio"]') || !isVisible(group)) return;
+  // ARIA radio groups, 北森 Phoenix radio groups & 智联 .zp-radio pill groups drawn without native inputs.
+  queryAll("[role='radiogroup'], .phoenix-radio-group, .zp-radio").forEach((group) => {
+    if (group.querySelector('input[type="radio"]') || !isVisible(group) || group.closest(SITE_CHROME)) return;
     const isPhoenix = group.classList.contains("phoenix-radio-group");
-    const choices = Array.from(group.querySelectorAll(isPhoenix ? ".phoenix-radio" : "[role='radio']")).filter(isVisible);
+    const isZpRadio = group.classList.contains("zp-radio");
+    const choices = Array.from(group.querySelectorAll(isPhoenix ? ".phoenix-radio" : isZpRadio ? ".zp-radio__item" : "[role='radio']")).filter(isVisible);
     if (choices.length < 2) return;
     const isChecked = (choice) => isPhoenix
       ? (choice.classList.contains("phoenix-radio--checked") || !!choice.querySelector(".phoenix-radio__circle--checked, .phoenix-radio__dot--checked"))
-      : choice.getAttribute("aria-checked") === "true";
+      : isZpRadio
+        ? choice.classList.contains("zp-radio__item-bg")
+        : choice.getAttribute("aria-checked") === "true";
     const choiceText = (choice) => clean((isPhoenix ? choice.querySelector(".phoenix-radio__radio-text") || choice : choice).textContent);
     const id = assignId(group, "g");
     results.push({ id, tag: "radio", type: "radio", label: labelFor(group) || labelFromSiblingRow(group), placeholder: "", name: group.getAttribute("name") || group.id || "", section: sectionFor(group), options: choices.map(choiceText), hasValue: choices.some(isChecked) });
@@ -798,7 +815,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
         multiple: true,
       });
     };
-    queryAll(".ant-checkbox-group, .el-checkbox-group, .arco-checkbox-group, .semi-checkbox-group, .next-checkbox-group, .t-checkbox-group, .mtd-checkbox-group, [role='group'], fieldset").forEach((groupNode) => {
+    queryAll(".ant-checkbox-group, .el-checkbox-group, .arco-checkbox-group, .semi-checkbox-group, .next-checkbox-group, .t-checkbox-group, .mtd-checkbox-group, .ivu-checkbox-group, [role='group'], fieldset").forEach((groupNode) => {
       if (!isVisible(groupNode) || groupNode.closest(SITE_CHROME) || groupNode.closest(PICKER)) return;
       const boxes = Array.from(groupNode.querySelectorAll('input[type="checkbox"]'));
       if (boxes.length >= 2) registerCheckboxGroup(groupNode, boxes);
@@ -880,7 +897,10 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     };
     // Moka 的出生日期：只读框，点开是它自己的日历，engine 能点。
     const sdCalendar = el.readOnly && !!el.closest("[class*='sd-Dropdown-container']") && !el.closest("[class*='sd-Select-container']");
-    if (sdCalendar) entry.sdCalendar = true;
+    if (sdCalendar) {
+      entry.sdCalendar = true;
+      if (el.closest("[class*='day_info']") || /年月日/.test(entry.placeholder || "")) entry.pickerType = "date";
+    }
     // 老版 Ant Design（Vue 1.x / React 3.x / atsx）的日历：只读框，点开的日历 engine 会操作。
     const antCalendar = el.readOnly && !!el.closest(".ant-calendar-picker, .atsx-calendar-picker");
     if (antCalendar) entry.antCalendar = true;
@@ -944,9 +964,9 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     if (/校园经历|校内经历|在校经历|学生工作|学生干部|学生职务|社团|校内(?:任职|职务|实践)|在校(?:任职|职务|实践)|任职经历|组织经历|学生会|校园活动/.test(text)) return "campus";
     if (/论文|专著|专利|学术成果|科研成果|发表成果|出版物|著作|论文发表|发明成果|publications?|papers?|patents?/i.test(section)) return "paper";
     if ((/技能证书|资格证书|职业资格|职业证书|资质证书|获得证书|证书情况|专业证书|^(?:证书|资格|资质)(?:信息|情况|经历|列表|添加)?$|certifications?|certificates?|licenses?/i.test(section) || (!section && /资格证书|技能证书|证书名称|发证机构|证书编号|certificat/i.test(field.label || ""))) && !/语言|外语|英语|language/i.test(text)) return "certification";
-    if (/获奖|荣誉|奖项|奖励|award|honou?r/i.test(text)) return "award";
+    if (/获奖|荣誉|奖项|奖励|奖学金|评优|表彰|award|honou?r/i.test(text)) return "award";
     if (/(?<!语言|外语)技能(?!证书)|专业特长|(?:^|\W)skills?(?:\W|$)/i.test(text) && !/语言|外语|language/i.test(text)) return "skill";
-    if (/项目|课题|project/i.test(text) && !/教育背景|教育经历/.test(section)) return "project";
+    if (/项目|课题|科研|project/i.test(text) && !/教育背景|教育经历/.test(section)) return "project";
     if (/实习|校外实习|工作经历|工作经验|专业经验|实践经历|过往经历|从业经历|职业经历|工作履历|职业履历|任职履历|internship|employment|work experience/i.test(text)) return "experience";
     if (/教育|高等教育|学习经历|本科|硕士|研究生|博士|大专|学校|专业|学历|学位|院系|绩点|gpa|入学|毕业|education|academic/i.test(text)) return "education";
     if (/语言(?:能力|成绩|水平|证书|技能|考试)|外语(?:能力|水平|成绩|证书|技能|考试)|英语(?:能力|水平|成绩|考试)(?:情况)?$|^(?:外语|语言)$|language(?:s|\s*skills?|\s*proficiency|\s*tests?)?$/i.test(text)) return "language";
@@ -956,7 +976,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     const text = field.label || field.placeholder || "";
     return group === "project" ? /^(?:项目)?(?:名称|名)|project[ _-]*(?:name|title)|^name$/i.test(text)
       : group === "experience" ? /公司|单位|企业|机构|company|employer/i.test(text) && !/描述|介绍|职责|行业|性质|规模|类型|地址|城市|电话|部门/.test(text)
-      : group === "award" ? /(?:奖项|获奖|荣誉|奖励)名称|^(?:名称|奖项|荣誉|奖励|name)$|^(?:获奖项目?|所获奖项|获得奖项)$|award[ _-]*(?:name|title)/i.test(text)
+      : group === "award" ? /(?:奖项|获奖|荣誉|奖励|奖学金|竞赛)名称|荣誉称号|^(?:名称|奖项|荣誉|奖励|name)$|^(?:获奖项目?|所获奖项|获得奖项)$|award[ _-]*(?:name|title)/i.test(text)
       : group === "campus" ? (/组织|社团|团体|协会|学生会|^(?:名称|单位)$/.test(text) || /^实践(?:名称|项目|单位)$/.test(text)) && !/职务|级别|层级|描述/.test(text)
       : group === "skill" ? /技能(?:名称|名)|^技能$|^名称$|skill/i.test(text) && !/程度|类别|类型|等级|水平|描述|level|category/i.test(text)
       : group === "language" ? /考试|证书|exam|test|certificat/i.test(text) && !/分数|成绩|时间|日期|score|date/i.test(text)
@@ -1004,7 +1024,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     const el = nodes.get(field.id);
     if (el) {
       const members = radioMembers.get(field.id);
-      field.required = !!field.required || !!el.required || el.getAttribute("aria-required") === "true" || !!el.closest(".ant-form-item-required, .atsx-form-item-required, .is-required, .next-form-item-required") || !!el.closest(".form-item, .ant-form-item, .atsx-form-item, .el-form-item, .next-form-item, .arco-form-item, .semi-form-field, .mtd-form-item")?.querySelector(".ant-form-item-required, .atsx-form-item-required, .form-item__required, .icon-cus-bitian, .next-form-item-required, .arco-form-item-symbol, .semi-form-field-label-required");
+      field.required = !!field.required || !!el.required || el.getAttribute("aria-required") === "true" || !!el.closest(".ant-form-item-required, .atsx-form-item-required, .is-required, .next-form-item-required") || !!el.closest(".form-item, .ant-form-item, .atsx-form-item, .el-form-item, .next-form-item, .arco-form-item, .semi-form-field, .mtd-form-item, [class*='apply-field']")?.querySelector(".ant-form-item-required, .atsx-form-item-required, .form-item__required, .icon-cus-bitian, .next-form-item-required, .arco-form-item-symbol, .semi-form-field-label-required, [class*='required-asterisk']");
       field.maxLength = el.maxLength > 0 ? el.maxLength : null;
       field.pattern = el.getAttribute("pattern") || "";
       // 「时间 [日历] 至 [日历]」：两个老版 Ant Design / atsx 日历并排是一段时间；「至」后那个用这一行的标签。
@@ -1028,11 +1048,27 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
           if (boxes.length > 2) break;
         }
       }
+      // 智联教育经历等配对 .ivu-date-picker（同一父项下并排两个日期框）：自动标 start / end。
+      else if (el.matches("input") && el.closest(".ivu-date-picker")) {
+        const ivu = el.closest(".ivu-date-picker");
+        const holder = ivu.closest(".edu-edit-ul > li, .profileLib__item, .profile-edit-item, .project-exp-edit") || ivu.parentElement;
+        const ivuPair = holder ? Array.from(holder.querySelectorAll(".ivu-date-picker")).filter(isVisible) : [];
+        if (ivuPair.length === 2) {
+          field.rangePart = ivuPair[0] === ivu ? "start" : "end";
+          if (field.rangePart === "end" && (!field.label || /^(?:至|到|~|-|—|–)$/.test(field.label))) {
+            const firstInput = ivuPair[0].querySelector("input");
+            const startField = results.find((other) => nodes.get(other.id) === firstInput);
+            if (startField) field.label = startField.label;
+          }
+        }
+      }
       field.min = el.getAttribute("min"); field.max = el.getAttribute("max");
       const checkedAria = field.tag === "radio" && !members
         ? (el.classList?.contains("phoenix-radio-group")
           ? Array.from(el.querySelectorAll(".phoenix-radio")).find((choice) => choice.classList.contains("phoenix-radio--checked") || !!choice.querySelector(".phoenix-radio__circle--checked, .phoenix-radio__dot--checked"))
-          : Array.from(el.querySelectorAll("[role='radio']")).find((choice) => choice.getAttribute("aria-checked") === "true"))
+          : el.classList?.contains("zp-radio")
+            ? Array.from(el.querySelectorAll(".zp-radio__item")).find((choice) => choice.classList.contains("zp-radio__item-bg"))
+            : Array.from(el.querySelectorAll("[role='radio']")).find((choice) => choice.getAttribute("aria-checked") === "true"))
         : null;
       field.currentValue = field.hasValue ? (field.tag === "select" ? clean(el.options[el.selectedIndex]?.textContent)
         : field.tag === "custom-select" || field.tag === "multi-select" ? selectedText(el)
@@ -1400,6 +1436,16 @@ async function fillFields(pairs, taskId) {
   // 飞书's Universe Design box (ud__picker) only keeps a typed date once it is committed the same way.
   const PICKER = ".ant-picker, .ant-picker-range, .el-date-editor, .el-range-editor, .arco-picker, .semi-datepicker, .ivu-date-picker, .t-date-picker, .ud__picker, .atsx-date-picker, .atsx-date-picker-period-month, .next-date-picker, .next-month-picker, .next-range-picker, .mtd-datepicker, [class*='date-picker'], [class*='datepicker']";
   const LIBRARY_PICKER = ".ant-picker, .ant-picker-range, .el-date-editor, .el-range-editor, .arco-picker, .semi-datepicker, .ivu-date-picker, .t-date-picker, .ud__picker, .atsx-date-picker, .atsx-date-picker-period-month, .next-date-picker, .next-month-picker, .next-range-picker, .mtd-datepicker";
+  const MODERN_PANEL_SEL =
+    ".ant-picker-dropdown:not(.ant-picker-dropdown-hidden), " +
+    ".el-picker-panel.el-date-picker, .el-picker-panel.el-date-range-picker, .el-picker-panel, " +
+    ".arco-picker-container, .arco-trigger-popup .arco-panel-date, .arco-trigger-popup .arco-panel-month, " +
+    ".semi-datepicker-popover, .semi-datepicker-panel, " +
+    ".t-date-picker__panel, .t-popup .t-date-picker__panel-date, .t-popup .t-date-picker__panel-month, " +
+    ".next-date-picker-panel, .next-calendar, .next-calendar2, " +
+    ".ud__picker__panel, .atsx-date-picker-panel, " +
+    ".ivu-picker-panel-body, " +
+    ".mtd-date-picker-panel";
   const setControlValue = (node, value, setter) => {
     const prev = node.value;
     setter.call(node, value);
@@ -1434,12 +1480,19 @@ async function fillFields(pairs, taskId) {
     if (p.agreementTick) {
       const box = find('[data-cp-fill-id="' + p.id + '"]');
       if (!box) { failed.push(p.label || p.id); continue; }
-      const wrap = box.closest("label, .phoenix-checkbox, .ant-checkbox-wrapper, .el-checkbox, [class*='checkbox']");
-      const isOn = () => box.checked === true || box.getAttribute("aria-checked") === "true" || !!wrap?.querySelector(".phoenix-checkbox__realInput--checked, .ant-checkbox-checked, .is-checked");
+      const wrap = box.closest("label, .phoenix-checkbox, .ant-checkbox-wrapper, .el-checkbox, [class*='checkbox' i]");
+      const isOn = () => box.checked === true || box.getAttribute("aria-checked") === "true" || !!wrap?.matches?.("[class*='sd-Checkbox-active']") || !!wrap?.querySelector(".phoenix-checkbox__realInput--checked, .ant-checkbox-checked, .is-checked, [class*='sd-Checkbox-active']");
       if (isOn()) { skipped.push(p.id); continue; }
-      (wrap || box).click();
-      await sleep(60);
-      if (!isOn()) { box.click(); await sleep(60); }
+      box.setAttribute("data-cp-filling", "1");
+      wrap?.setAttribute("data-cp-filling", "1");
+      try {
+        (wrap || box).click();
+        await sleep(60);
+        if (!isOn()) { box.click(); await sleep(60); }
+      } finally {
+        box.removeAttribute("data-cp-filling");
+        wrap?.removeAttribute("data-cp-filling");
+      }
       if (!isOn()) { failed.push(p.label || p.id); continue; }
       mark(wrap || box, "profile");
       filled.push(p.id);
@@ -1529,15 +1582,18 @@ async function fillFields(pairs, taskId) {
       continue;
     }
     if (/-g\d+$/.test(p.id)) {
-      // ARIA radio group & 北森 Phoenix radio group: role=radio or .phoenix-radio options.
+      // ARIA radio group, 北森 Phoenix radio group & 智联 .zp-radio pill group.
       const group = find('[data-cp-fill-id="' + p.id + '"]');
       if (!group && p.mappingKey) { missing.push(p.id); continue; }
       if (!group) { failed.push(p.label || p.id); continue; }
       const isPhoenix = group.classList?.contains("phoenix-radio-group");
-      const choices = Array.from(group.querySelectorAll(isPhoenix ? ".phoenix-radio" : "[role='radio']"));
+      const isZpRadio = group.classList?.contains("zp-radio");
+      const choices = Array.from(group.querySelectorAll(isPhoenix ? ".phoenix-radio" : isZpRadio ? ".zp-radio__item" : "[role='radio']"));
       const isOn = (choice) => isPhoenix
         ? (choice.classList.contains("phoenix-radio--checked") || !!choice.querySelector(".phoenix-checkbox__realInput--checked, .phoenix-radio__circle--checked, .phoenix-radio__dot--checked"))
-        : choice.getAttribute("aria-checked") === "true";
+        : isZpRadio
+          ? choice.classList.contains("zp-radio__item-bg")
+          : choice.getAttribute("aria-checked") === "true";
       const labelOf = (choice) => clean((isPhoenix ? choice.querySelector(".phoenix-radio__radio-text") || choice : choice).textContent);
       if ((group.getAttribute("data-cp-user-edited") === "1" && !p.manualOverride) || (!p.forceOverwrite && choices.some(isOn))) { skipped.push(p.id); continue; }
       const wanted = [p.value, ...(p.alternatives || [])].filter(Boolean);
@@ -1557,7 +1613,7 @@ async function fillFields(pairs, taskId) {
     const el = find('[data-cp-fill-id="' + p.id + '"]');
     if (!el && p.mappingKey) { missing.push(p.id); continue; }
     const rich = !!el && el.isContentEditable && !/^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
-    const allowCalOverwrite = !!p.retry && el?.getAttribute("data-cp-filled") && el.getAttribute("data-cp-user-edited") !== "1";
+    const allowCalOverwrite = !!p.forceOverwrite || (!!p.retry && el?.getAttribute("data-cp-filled") && el.getAttribute("data-cp-user-edited") !== "1");
     if (el && el.readOnly && el.closest(".ant-calendar-picker, .atsx-calendar-picker")) {
       if (el.getAttribute("data-cp-user-edited") === "1" && !p.manualOverride) { skipped.push(p.id); continue; }
       if (el.value && String(el.value).trim() && !allowCalOverwrite) { skipped.push(p.id); continue; }
@@ -1679,6 +1735,19 @@ async function fillFields(pairs, taskId) {
         }
         return pair && !input.disabled && (!input.readOnly || input.closest(LIBRARY_PICKER)) ? { input, pair } : null;
       }).filter(Boolean);
+      if (group.length === 1 && group[0].input.readOnly && group[0].input.closest(".ivu-date-picker")) {
+        const { input, pair } = group[0];
+        pickerDone.add(pair.id);
+        const accepted = await pickModernCalendar(input, pair.value);
+        if (!accepted) { failed.push(pair.label || pair.id); continue; }
+        mark(picker, pair.source || "profile", pair.answerId);
+        input.setAttribute("data-cp-filled", pair.source || "profile");
+        if ((pair.source || "profile") === "profile") input.setAttribute("data-cp-profile-filled", "1");
+        if (pair.answerId) input.setAttribute("data-cp-answer-id", pair.answerId);
+        confirmManual(input, pair);
+        filled.push(pair.id);
+        continue;
+      }
       for (const { input, pair } of group) {
         pickerDone.add(pair.id);
         // A background tab may not take real focus; the synthetic focusin /
@@ -2039,8 +2108,13 @@ async function fillFields(pairs, taskId) {
     return String(el.value || "").includes(String(year));
   }
   async function pickSdCalendar(el, value) {
-    const m = /(\d{4})\D+(\d{1,2})(?:\D+(\d{1,2}))?/.exec(String(value));
+    const isDayPicker = !!(el.closest("[class*='day_info']") || /年月日|日期（年月日）|yyyy[-./]mm[-./]dd/i.test(el.getAttribute("placeholder") || ""));
+    const rawStr = String(value || "").trim();
+    const ymOnly = /^(\d{4})[-./年](\d{1,2})月?$/.exec(rawStr);
+    const normalizedVal = isDayPicker && ymOnly ? `${ymOnly[1]}-${String(Number(ymOnly[2])).padStart(2, "0")}-01` : rawStr;
+    const m = /(\d{4})\D+(\d{1,2})(?:\D+(\d{1,2}))?/.exec(normalizedVal);
     if (!m) return false;
+    const dayStr = m[3] || (isDayPicker ? "1" : "");
     const box = el.closest("[class*='sd-Dropdown-container']");
     const panel = () => box.querySelector("[class*='sd-panal-menu-wrapper']");
     el.focus();
@@ -2065,40 +2139,42 @@ async function fillFields(pairs, taskId) {
     });
     let month = findMonthItem();
     // Moka day_info pickers may open directly in day-grid mode (header shows year + month, no 12-month grid).
+    // Header month text may be Arabic ("12月"), Chinese ("十二月"), or English ("Dec").
+    const parseMokaMonthHeader = (txt) => {
+      const s = clean(txt);
+      if (!s) return NaN;
+      const num = /(\d{1,2})\s*月/.exec(s);
+      if (num) return Number(num[1]);
+      for (let i = MONTHS.length - 1; i >= 0; i--) {
+        if (s === MONTHS[i] || s.includes(MONTHS[i])) return i + 1;
+      }
+      const low = s.toLowerCase();
+      const enIdx = EN_MONTHS.findIndex((e) => low.startsWith(e));
+      return enIdx >= 0 ? enIdx + 1 : NaN;
+    };
     if (!month) {
-      const monthHeader = panel().querySelector("[class*='sd-basic-selector-month']");
-      if (monthHeader) {
-        for (let step = 0; step < 14; step++) {
-          const curMonth = Number(/(\d{1,2})\s*月/.exec(monthHeader.textContent || "")?.[1]);
-          if (!curMonth || curMonth === monthNum) break;
-          const arrow = panel().querySelector(curMonth < monthNum ? "[class*='iconright']:not([class*='double'])" : "[class*='iconleft']:not([class*='double'])");
-          if (!arrow) break;
-          arrow.click();
-          await sleep(40);
-        }
+      for (let step = 0; step < 14; step++) {
+        const monthHeader = panel()?.querySelector("[class*='sd-basic-selector-month']");
+        if (!monthHeader) break;
+        const curMonth = parseMokaMonthHeader(monthHeader.textContent || "");
+        if (!curMonth || curMonth === monthNum) break;
+        const arrow = panel().querySelector(curMonth < monthNum ? "[class*='iconright']:not([class*='double'])" : "[class*='iconleft']:not([class*='double'])");
+        if (!arrow) break;
+        arrow.click();
+        await sleep(45);
       }
     } else {
       month.click();
       await sleep(250);
     }
-    if (panel() && m[3]) {
-      const day = Array.from(panel().querySelectorAll("[class*='sd-panal-table-container'] *")).find((node) => !node.children.length && clean(node.textContent) === String(Number(m[3])) && !/disabled|other|prev|next/i.test(node.className || ""));
+    if (panel() && dayStr) {
+      const day = Array.from(panel().querySelectorAll("[class*='sd-panal-table-container'] *")).find((node) => !node.children.length && clean(node.textContent) === String(Number(dayStr)) && !/disabled|other|prev|next|fade/i.test(node.className || "") && !node.closest("[class*='fade'], [class*='disabled'], [class*='other'], [class*='prev'], [class*='next']"));
       if (day) { day.click(); await sleep(250); }
     }
     return new RegExp(`${m[1]}\\D+0?${monthNum}(?:\\D|$)`).test(clean(el.value));
   }
 
   // Fallback for readonly/controlled modern calendars across AntD, Element, Arco, Semi, TDesign, Alibaba Fusion Next, Feishu ud__picker/atsx, iView, Meituan MTD (plus date-range pickers).
-  const MODERN_PANEL_SEL =
-    ".ant-picker-dropdown:not(.ant-picker-dropdown-hidden), " +
-    ".el-picker-panel.el-date-picker, .el-picker-panel.el-date-range-picker, .el-picker-panel, " +
-    ".arco-picker-container, .arco-trigger-popup .arco-panel-date, .arco-trigger-popup .arco-panel-month, " +
-    ".semi-datepicker-popover, .semi-datepicker-panel, " +
-    ".t-date-picker__panel, .t-popup .t-date-picker__panel-date, .t-popup .t-date-picker__panel-month, " +
-    ".next-date-picker-panel, .next-calendar, .next-calendar2, " +
-    ".ud__picker__panel, .atsx-date-picker-panel, " +
-    ".ivu-date-picker-cells, .ivu-picker-panel-body, " +
-    ".mtd-date-picker-panel";
 
   async function selectDateInModernPanel(box, year, month, day) {
     const pickYearHeader = () =>
@@ -2152,7 +2228,7 @@ async function fillFields(pairs, taskId) {
         cells.find((c) => new RegExp(`^0?${month}月?$`).test(clean(c.textContent))) ||
         cells[month - 1];
       if (cell) {
-        (cell.querySelector(".cell, a, button, span") || cell).click();
+        (cell.querySelector(".cell, a, button, span, em") || cell).click();
         await sleep(140);
         return true;
       }
@@ -2186,7 +2262,7 @@ async function fillFields(pairs, taskId) {
         dayCells.find((c) => c.getAttribute("title") === wantTitle || c.getAttribute("data-date") === wantTitle) ||
         dayCells.find((c) => clean(c.textContent) === targetDay);
       if (cell) {
-        (cell.querySelector(".ant-picker-cell-inner, .arco-picker-date-value, span, div, a") || cell).click();
+        (cell.querySelector(".ant-picker-cell-inner, .arco-picker-date-value, span, div, a, em") || cell).click();
         await sleep(140);
         return true;
       }
@@ -2201,11 +2277,23 @@ async function fillFields(pairs, taskId) {
     const month = m[2] ? Number(m[2]) : null;
     const day = m[3] ? Number(m[3]) : null;
     const shown = (node) => { const r = node.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-    el.focus();
+    const valueMatches = (v) => {
+      const s = clean(v);
+      if (!s) return false;
+      if (month) return new RegExp(`${year}\\D+0?${month}(?:\\D|$)`).test(s);
+      return s.includes(String(year));
+    };
+    const ivuWrap = el.closest(".ivu-date-picker");
     el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    el.focus();
+    if (typeof FocusEvent === "function") el.dispatchEvent(new FocusEvent("focus", { bubbles: false }));
     el.click();
     let box = null;
     for (let waited = 0; waited < 900 && !box; waited += 100) {
+      if (waited === 200 && ivuWrap) {
+        const icon = ivuWrap.querySelector(".ivu-input-icon, .ivu-icon");
+        if (icon) icon.click();
+      }
       await sleep(100);
       const open = qAll(MODERN_PANEL_SEL).filter(shown);
       box = open[open.length - 1] || null;
@@ -2213,10 +2301,10 @@ async function fillFields(pairs, taskId) {
     if (!box) return false;
     try {
       await selectDateInModernPanel(box, year, month, day);
-      for (let waited = 0; waited < 400 && !String(el.value || "").includes(String(year)); waited += 100) await sleep(100);
-      return String(el.value || "").includes(String(year));
+      for (let waited = 0; waited < 500 && !valueMatches(el.value); waited += 100) await sleep(100);
+      return valueMatches(el.value);
     } finally {
-      if (!String(el.value || "").includes(String(year))) {
+      if (!valueMatches(el.value)) {
         document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true }));
       }
     }
@@ -2371,10 +2459,10 @@ async function fillCustomSelects(pairs, taskId) {
   function selectedText(container) {
     // Multi-select tag lists: join all selected tags cleanly.
     const multiTags = typeof container.querySelectorAll === "function"
-      ? Array.from(container.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .ud__select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t))
+      ? Array.from(container.querySelectorAll(".ant-select-multiple .ant-select-selection-item-content, .ant-select-multiple .ant-select-selection-item, .atsx-select-multiple .atsx-select-selection-item, .el-select__tags .el-select__tags-text, .semi-select-multiple .semi-tag-content, .arco-select-view-multiple .arco-tag-content, .next-select-multiple .next-tag-body, .mtd-select-multiple .mtd-tag-text, .select__multi-value__label, .phoenix-select__tag, .phoenix-select__multiTag, .phoenix-select__content > li:not(.phoenix-select__inputWrapper), .ud__select__tag")).map((n) => clean(n.textContent)).filter((t) => t && !PLACEHOLDER_TEXT.test(t))
       : [];
     if (multiTags.length) return [...new Set(multiTags)].join("、");
-    const primaryShown = container.querySelector(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, .sapMSelectListItemText, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .el-cascader__tags, .select2-selection__rendered, .chosen-single span");
+    const primaryShown = container.querySelector(".ant-select-selection-item, .atsx-select-selection-item, .ant-select-selection-selected-value, .atsx-select-selection-selected-value, .sd-Select-singleValue, [class*='singleValue'], .ud__select__selector__selectItem, .ud__select__tag, .phoenix-select__tipEle, .semi-select-selection-text, .arco-select-view-value, .n-base-selection-input__content, .n-base-selection-tag-wrapper, .t-select__single, .next-select-values em, .next-select-values, .mtd-select-tags-text, .select__single-value, .select-input__item, .sapMSelectListItemText, [class*='sd-Input-display-value'], .el-select__selected-item:not(.el-select__placeholder):not(.el-select__input-wrapper), .el-select__placeholder:not(.is-transparent), .el-select__tags-text, .el-cascader__tags, .select2-selection__rendered, .chosen-single span");
     // Some portals print their prompt ("输入工作单位名称") where the choice goes.
     if (primaryShown) {
       const val = clean(primaryShown.textContent || primaryShown.getAttribute?.("title"));
@@ -2467,6 +2555,17 @@ async function fillCustomSelects(pairs, taskId) {
     // 北森关掉的列表还留在页面上而且看得见：只认紧挨着这个框的那一层，不然点到的是上一个字段的列表。
     const layer = container?.matches?.(".phoenix-select") ? nearestLayer(container) : null;
     if (layer) found = found.filter((node) => layer.contains(node));
+    // Moka 上一个下拉正在收起（sugar-popup-move-leave）时，只认离当前框最近的非退场菜单。
+    if (found.length && container?.matches?.("[class*='sd-Select-container']")) {
+      const activeMenus = qAll("[class*='sd-Dropdown-dropdown']:not([class*='leave'])")
+        .filter((d) => visible(d) && found.some((n) => d.contains(n)));
+      if (activeMenus.length) {
+        const box = container.getBoundingClientRect();
+        const away = (d) => { const r = d.getBoundingClientRect(); return Math.abs(r.left - box.left) + Math.min(Math.abs(r.top - box.bottom), Math.abs(r.bottom - box.top)); };
+        const bestMenu = activeMenus.sort((a, b) => away(a) - away(b))[0];
+        if (bestMenu) found = found.filter((n) => bestMenu.contains(n));
+      }
+    }
     if (found.length) return found;
     // 认识的组件库列表空着就是空着（可能是树、日历），只有陌生控件（或变体 DOM 的 MTD/Fusion 下拉）才去「猜」。
     return !container || container.matches(".ant-select, .atsx-select, .el-select, .el-cascader, .arco-cascader, .semi-cascader, .t-cascader, .n-cascader, .next-cascader, .mtd-cascader, .phoenix-select, .ud__select__selector, .semi-select, .arco-select, .n-select, .t-select, .ivu-select, [data-uxi-widget-type='multiselect'], [class*='sd-Select-container']") ? [] : discoveredOptions();
@@ -2496,7 +2595,7 @@ async function fillCustomSelects(pairs, taskId) {
   function customEntryButton() {
     return qAll("[class*='sd-Select-menu'] button, [class*='sd-Dropdown-dropdown'] button").find((button) => visible(button) && /添加|新增|自定义|使用/.test(clean(button.textContent))) || null;
   }
-  const LAYER_POPUP_SELECTOR = ".phoenix-selectList, .phoenix-calendar, .phoenix-date-picker, .phoenix-popover, .area-selector-container, [role='listbox']";
+  const LAYER_POPUP_SELECTOR = ".phoenix-selectList, .phoenix-calendar, .phoenix-date-picker, .phoenix-popover, .area-selector-container, .constant-main-selector-container, [role='listbox']";
   function nearestLayer(container) {
     const layers = qAll(".common-unmodeled-layer, .phoenix-unmodeled-layer")
       .filter((layer) => visible(layer) && (!container || !layer.contains(container)) && Array.from(layer.querySelectorAll(LAYER_POPUP_SELECTOR)).some(visible));
@@ -2509,7 +2608,7 @@ async function fillCustomSelects(pairs, taskId) {
     return layers.sort((a, b) => away(a) - away(b))[0];
   }
   function optionText(n) {
-    const inner = n.querySelector(".ant-select-item-option-content, .semi-select-option-text, .arco-select-option-content, .n-base-select-option__content, .next-menu-item-text, .mtd-dropdown-menu-item-text, [data-key='sugar.select.label'], [class*='sd-Menu-content-item'] > div:first-child");
+    const inner = n.querySelector(".ant-select-item-option-content, .semi-select-option-text, .arco-select-option-content, .n-base-select-option__content, .next-menu-item-text, .mtd-dropdown-menu-item-text, [data-key='sugar.select.label'], [class*='sd-Menu-content-item'] > div:first-child, .item-text-label");
     return clean((inner || n).textContent);
   }
   const PROVINCE_CITIES_RAW =
@@ -2618,6 +2717,37 @@ async function fillCustomSelects(pairs, taskId) {
       const sal = pickSalaryOption(options, v);
       if (sal) return sal;
     }
+    const avail = pickAvailabilityOption(options, v);
+    if (avail) return avail;
+    return null;
+  }
+  function pickAvailabilityOption(options, value) {
+    const m = /(\d{4})\D+(\d{1,2})(?:\D+(\d{1,2}))?/.exec(String(value || "").trim());
+    if (!m || !options.length) return null;
+    const RELATIVE_RE = /随时|立即|一周内|1周内|两周内|2周内|半个月|一个月内|1个月内|一月内|三个月内|3个月内|三月内|三个月以上|3个月以上|三个月后|3个月后|半年|面议|待定|asap|immediately/i;
+    const relCount = options.filter((o) => RELATIVE_RE.test(optionText(o))).length;
+    if (relCount < 2) return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = m[3] ? Number(m[3]) : 1;
+    if (!year || month < 1 || month > 12) return null;
+    const targetDate = new Date(year, month - 1, day);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const diffDays = Math.ceil((targetDate.getTime() - today.getTime()) / 86400000);
+    const patterns = diffDays <= 0
+      ? [/随时|立即|即刻|asap|immediately/i, /一周内|1周内|7天内|一星期内/i, /一个月内|1个月内|一月内/i]
+      : diffDays <= 7
+        ? [/一周内|1周内|7天内|一星期内/i, /随时|立即/i, /两周内|2周内|半个月/i, /一个月内|1个月内|一月内/i]
+        : diffDays <= 31
+          ? [/一个月内|1个月内|一月内|30天内|1月内/i, /两周内|2周内|半个月/i, /三个月内|3个月内|三月内|1[-~～至到]3个月/i]
+          : diffDays <= 93
+            ? [/三个月内|3个月内|三月内|1[-~～至到]3个月|两个月内|2个月内/i, /三个月以上|3个月以上|三个月后|3个月后/i]
+            : [/三个月以上|3个月以上|三个月后|3个月后|大于3个月|超过3个月|半年/i, /面议|待定|协商/i];
+    for (const re of [...patterns, /面议|待定|协商|其他/i]) {
+      const hit = options.find((o) => re.test(optionText(o)));
+      if (hit) return hit;
+    }
     return null;
   }
   // `alternatives` carries synonyms such as 学士 → 本科 for degree dropdowns.
@@ -2638,7 +2768,15 @@ async function fillCustomSelects(pairs, taskId) {
     rememberVisible();
     // Innermost first: a click on the inner input bubbles up through the
     // wrapper/selector, so every library's own handler sees it.
-    const trigger = container.querySelector("input:not([type='hidden'])") || container.querySelector(".ant-select-selector, .ant-select-selection, .atsx-select-selection, .el-select__wrapper, .el-input__wrapper, .semi-select-selection, .arco-select-view, .n-base-selection, .t-select, .next-select-inner, .mtd-select-input, .select__value-container") || container;
+    // Exception: 北森 .phoenix-select's inner input (--unText) may not open its constant-selector modal unless the .phoenix-select wrapper itself receives mousedown/mouseup/click.
+    if (container.matches(".phoenix-select")) {
+      container.querySelector("input:not([type='hidden'])")?.focus?.();
+      container.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      container.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+      container.click();
+      return;
+    }
+    const trigger = container.querySelector("input:not([type='hidden'])") || container.querySelector(".ant-select-selector, .ant-select-selection, .atsx-select-selection, .el-select__wrapper, .el-input__wrapper, .semi-select-selection, .arco-select-view, .n-base-selection, .t-select, .ivu-select-selection, .next-select-inner, .mtd-select-input, .select__value-container, .select-input__box, .select-input__placeholder, .select-input__item") || container;
     trigger.focus?.();
     trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     trigger.click();
@@ -2857,7 +2995,14 @@ async function fillCustomSelects(pairs, taskId) {
     const SUFFIX = /(?:特别行政区|维吾尔自治区|壮族自治区|回族自治区|自治区|自治州|地区|省|市)$/;
     const base = (text) => text.replace(SUFFIX, "") || text;
     let picked = 0;
-    for (const place of String(value).split(/[,，、;；/\s]+/).filter(Boolean)) {
+    const rawPlaces = String(value).split(/[,，、;；/\s]+/).filter(Boolean);
+    const panelLimit = Number(/已选地区\s*\d+\s*\/\s*(\d+)/.exec(areaPanel()?.textContent || "")?.[1]) || 1;
+    // 单选模式下遇到「江苏省 南京市」/「江苏省/南京市」省+市组合时，优先尝试市级名称，避免先命中省级直接结束。
+    const isProvToken = (s) => /(?:省|自治区|特别行政区)$/.test(s) || !!PROVINCE_CITIES_RAW.split("|").find((seg) => seg.split(":")[0] === base(s));
+    const orderedPlaces = panelLimit === 1 && rawPlaces.length === 2 && isProvToken(rawPlaces[0]) && !isProvToken(rawPlaces[1])
+      ? [rawPlaces[1], rawPlaces[0]]
+      : rawPlaces;
+    for (const place of orderedPlaces) {
       const limit = Number(/已选地区\s*\d+\s*\/\s*(\d+)/.exec(areaPanel()?.textContent || "")?.[1]) || 1;
       if (picked >= limit || !search) break;
       const stripped = place.replace(/^.+?(?:省|特别行政区|自治区)|^(?:江苏|浙江|安徽|福建|江西|山东|河南|河北|湖北|湖南|广东|广西|海南|四川|贵州|云南|陕西|甘肃|青海|山西|辽宁|吉林|黑龙江|内蒙古|宁夏|新疆|西藏)/, "");
@@ -2880,11 +3025,185 @@ async function fillCustomSelects(pairs, taskId) {
         const hit = items.find((item) => itemLabel(item) === base(query)) || items.find((item) => itemLabel(item).length >= 2 && base(place).endsWith(itemLabel(item)));
         if (hit) { press(hit.querySelector("svg") || hit); picked++; await sleep(200); assertActive(); break; }
       }
+      // 海外城市（如「新加坡」）在境内省市列表搜不到时，降级勾选面板中的「其他 / 海外」。
+      if (!picked) {
+        const findFallback = () => Array.from(areaPanel()?.querySelectorAll(".area-data-container .area-item-name") || [])
+          .filter(visible)
+          .find((item) => /^(?:其他|其它|海外|国外|境外)$/.test(clean(item.querySelector(".area-text-label")?.textContent || item.textContent)));
+        const setSearch = async (text) => {
+          search.focus?.();
+          const prev = search.value;
+          setter.call(search, text);
+          if (search._valueTracker && typeof search._valueTracker.setValue === "function") search._valueTracker.setValue(prev);
+          search.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: text ? "insertText" : "deleteContentBackward", data: text }) : new Event("input", { bubbles: true }));
+          await sleep(400);
+          assertActive();
+        };
+        await setSearch("");
+        let fallback = findFallback();
+        if (!fallback) {
+          for (const kw of ["其他", "海外"]) {
+            await setSearch(kw);
+            fallback = findFallback();
+            if (fallback) break;
+          }
+        }
+        if (fallback) { press(fallback.querySelector("svg") || fallback); picked++; await sleep(200); assertActive(); }
+      }
     }
     press(areaButton(picked ? "确定" : "取消"));
     await sleep(400);
     assertActive();
     return !!picked && (taken(container) || !!container.querySelector("[class*='tag' i]"));
+  }
+  const sDialogPanel = () => qAll(".s-dialog__overlay .s-dialog, .s-dialog").find(visible) || null;
+  const sDialogClose = (dialog) => {
+    const closeBtn = dialog?.querySelector?.(".s-dialog__icon.s-icon-guanbi, .s-icon-guanbi, [class*='guanbi'], [class*='close']") || qAll(".s-dialog__overlay .s-dialog__icon.s-icon-guanbi, .s-dialog__icon.s-icon-guanbi").find(visible);
+    if (closeBtn) press(closeBtn);
+    else close();
+  };
+  const sDialogOptionNodes = (dialog) => {
+    if (!dialog) return [];
+    const nodes = Array.from(dialog.querySelectorAll(".s-options .s-option, .s-options li, .s-options [class*='item'], .s-options > div, .s-options span"))
+      .filter((node) => visible(node) && !node.closest("[class*='header'], [class*='footer'], [class*='search']") && clean(node.textContent) && clean(node.textContent).length <= 60);
+    const set = new Set(nodes);
+    return nodes.filter((node) => !Array.from(set).some((other) => other !== node && node.contains(other)));
+  };
+  async function fillSDialog(container, p) {
+    const dialog = sDialogPanel();
+    if (!dialog) return false;
+    const search = dialog.querySelector(".s-search-select input.s-input__inner, input.s-input__inner, input[type='text'], input[type='search'], input:not([type])");
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    const rawTokens = [...new Set(String(p.value || "").split(/[,，、;；/|]+/).map((s) => clean(s)).filter(Boolean))].slice(0, 3);
+    const queries = [];
+    const pushQ = (q) => { const s = clean(q); if (s && !queries.includes(s)) queries.push(s); };
+    for (const tok of rawTokens) {
+      pushQ(tok);
+      const bare = tok.replace(/[（(][^）)]*[）)]/g, "").replace(/[市省]$/, "").trim();
+      if (bare && bare !== tok) pushQ(bare);
+    }
+    let hit = pick(sDialogOptionNodes(dialog), p);
+    if (!hit && search && visible(search)) {
+      for (const q of queries) {
+        search.focus();
+        const prev = search.value;
+        setter.call(search, q);
+        if (search._valueTracker && typeof search._valueTracker.setValue === "function") search._valueTracker.setValue(prev);
+        search.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: q }) : new Event("input", { bubbles: true }));
+        search.dispatchEvent(new Event("change", { bubbles: true }));
+        search.dispatchEvent(new KeyboardEvent("keyup", { key: q.slice(-1) || "a", bubbles: true }));
+        await sleep(300);
+        assertActive();
+        const opts = await waitFor(() => sDialogOptionNodes(sDialogPanel()), 900);
+        hit = pick(opts, { ...p, value: q });
+        if (hit) break;
+      }
+    }
+    if (hit) {
+      press(hit);
+      await sleep(250);
+      assertActive();
+      const stillOpen = sDialogPanel();
+      if (stillOpen) {
+        const confirmBtn = Array.from(stillOpen.querySelectorAll("button, [class*='btn']")).find((b) => visible(b) && /^(?:确定|确认|保存)$/.test(clean(b.textContent)));
+        if (confirmBtn) { press(confirmBtn); await sleep(250); assertActive(); }
+      }
+      if (taken(container)) return true;
+    }
+    const stillOpen = sDialogPanel();
+    if (stillOpen) { sDialogClose(stillOpen); await sleep(200); assertActive(); }
+    return taken(container);
+  }
+  const constantPanel = (container) => {
+    const layer = container ? nearestLayer(container) : null;
+    const inLayer = layer?.querySelector?.(".constant-main-selector-container");
+    if (inLayer && visible(inLayer)) return inLayer;
+    return qAll(".common-unmodeled-layer .constant-main-selector-container, .phoenix-unmodeled-layer .constant-main-selector-container, .constant-main-selector-container").find(visible) || null;
+  };
+  const constantButton = (panel, word) => {
+    const root = panel?.closest?.(".common-unmodeled-layer, .phoenix-unmodeled-layer") || panel;
+    return Array.from(root?.querySelectorAll?.(".selector-footer-button .phoenix-button__wraper, .selector-footer-button .phoenix-button, .constant-footer-button .phoenix-button, .phoenix-button__wraper, .phoenix-button, button") || []).find((node) => visible(node) && clean(node.textContent) === word) || null;
+  };
+  const constantOptionNodes = (panel) => {
+    if (!panel) return [];
+    const raw = Array.from(panel.querySelectorAll(
+      ".left-container .list-item-container, .list-data-container .list-item-container, .list-item-container, .constant-data-container .constant-item-name, .constant-left-container [class*='item'], .constant-tree-item, .constant-list-item, [class*='constant-item-name'], [class*='constant-option'], ul li"
+    )).filter((node) => {
+      if (!visible(node)) return false;
+      if (node.closest(".right-container, .select-data-container, .selector-footer-button, .content-search, [class*='selected'], [class*='footer'], [class*='search']")) return false;
+      const txt = optionText(node);
+      return !!txt && txt.length <= 60 && !/^(?:确定|取消|清空|全选|已选|搜索)$/.test(txt);
+    });
+    // Prefer leaf-most nodes (except .list-item-container which wraps icon + label) to avoid duplicates.
+    const set = new Set(raw);
+    return raw.filter((node) => !Array.from(set).some((other) => other !== node && node.contains(other)));
+  };
+  async function fillConstantSelector(container, p) {
+    const panel = constantPanel(container);
+    if (!panel) return false;
+    const search = panel.querySelector(".content-search input, input[type='text'], input[type='search'], input:not([type])");
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    const limitNum = Number(clean(panel.querySelector(".select-data-num-limit")?.textContent || "")) || 0;
+    const maxPick = limitNum === 1 ? 1 : 3;
+    const rawTokens = [...new Set(String(p.value || "").split(/[,，、;；/|]+/).map((s) => clean(s)).filter(Boolean))].slice(0, maxPick);
+    const altList = Array.isArray(p.alternatives) ? p.alternatives.map((s) => clean(s)).filter(Boolean) : [];
+    const typeSearch = async (q) => {
+      if (!search || !visible(search)) return;
+      search.focus?.();
+      const prev = search.value;
+      setter.call(search, q);
+      if (search._valueTracker && typeof search._valueTracker.setValue === "function") search._valueTracker.setValue(prev);
+      search.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: q ? "insertText" : "deleteContentBackward", data: q }) : new Event("input", { bubbles: true }));
+      await sleep(q ? 450 : 200);
+      assertActive();
+    };
+    let picked = 0;
+    for (const tok of rawTokens) {
+      if (limitNum === 1 && picked >= 1) break;
+      const subQueries = [];
+      const addQ = (q) => { const c = clean(q); if (c && !subQueries.includes(c)) subQueries.push(c); };
+      addQ(tok);
+      for (const a of altList) addQ(a);
+      // Degraded sub-keywords for hierarchical occupation/industry dictionaries (e.g. 嵌入式软件工程师 -> 嵌入式 / 工程师).
+      const stripped = tok.replace(/(?:工程师|开发|研发|技术|专员|经理|主管|助理|人员|方向|行业|类)$/, "").trim();
+      if (stripped.length >= 2 && stripped !== tok) addQ(stripped);
+      const tailRole = /(工程师|开发|研发|算法|测试|硬件|软件|嵌入式|自动化|机械|电气|电子|测控|仪器|产品|运营|设计|财务|人力|法务|市场|销售)$/.exec(tok)?.[1];
+      if (tailRole && tailRole !== tok) addQ(tailRole);
+      if (tok.length >= 4) addQ(tok.slice(0, 2));
+
+      let opts = constantOptionNodes(panel);
+      let hit = pick(opts, { ...p, value: tok });
+      if (!hit && search && visible(search)) {
+        for (const q of subQueries) {
+          await typeSearch(q);
+          opts = constantOptionNodes(panel);
+          hit = pick(opts, { ...p, value: tok }) || pick(opts, { ...p, value: q });
+          // If search returned filtered items containing the query stem, accept the best matching leaf item.
+          if (!hit && opts.length > 0 && opts.length <= 20) {
+            hit = opts.find((n) => optionText(n).includes(q)) || null;
+          }
+          if (hit) break;
+        }
+      }
+      if (hit) {
+        const beforeSel = clean(panel.querySelector(".select-data-num-text")?.textContent || "");
+        const clickTarget = hit.querySelector(".icon-container, input[type='checkbox'], [class*='checkbox']") || hit;
+        press(clickTarget);
+        await sleep(220);
+        assertActive();
+        const afterSel = clean(panel.querySelector(".select-data-num-text")?.textContent || "");
+        if (beforeSel && afterSel === beforeSel && clickTarget !== hit) {
+          press(hit);
+          await sleep(220);
+          assertActive();
+        }
+        picked++;
+      }
+    }
+    const btn = constantButton(panel, picked ? "确定" : "取消");
+    if (btn) { press(btn); await sleep(350); assertActive(); }
+    else close();
+    return !!picked && (taken(container) || !!container.querySelector(".phoenix-select__tag, .phoenix-select__multiTag, .phoenix-select__content > li:not(.phoenix-select__inputWrapper), [class*='tag' i]"));
   }
   async function fillCalendar(container, value) {
     if (!calendarPanel()?.querySelector(".phoenix-calendar-input")) return fillMonthCalendar(container, value);
@@ -2950,8 +3269,25 @@ async function fillCustomSelects(pairs, taskId) {
       open(container);
       await sleep(160);
       assertActive();
-      const texts = [...new Set((await waitFor(() => visibleOptions(container), OPTIONS_WAIT_MS)).map(optionText).filter(Boolean))];
-      close();
+      const opts = await waitFor(() => {
+        const direct = visibleOptions(container);
+        if (direct.length) return direct;
+        const cp = constantPanel(container);
+        if (cp) return constantOptionNodes(cp);
+        const sd = sDialogPanel();
+        return sd ? sDialogOptionNodes(sd) : [];
+      }, OPTIONS_WAIT_MS);
+      const texts = [...new Set(opts.map(optionText).filter(Boolean))];
+      const openConst = constantPanel(container);
+      const openSDialog = sDialogPanel();
+      if (openConst) {
+        const cancelBtn = constantButton(openConst, "取消");
+        if (cancelBtn) press(cancelBtn); else close();
+      } else if (openSDialog) {
+        sDialogClose(openSDialog);
+      } else {
+        close();
+      }
       await sleep(60);
       assertActive();
       // A list that only closes by clicking its own trigger again: leave it as found.
@@ -2975,9 +3311,53 @@ async function fillCustomSelects(pairs, taskId) {
     if (typeof container.getAttribute === "function" && typeof container.setAttribute === "function" && container.getAttribute("data-cp-prev-value") == null) {
       container.setAttribute("data-cp-prev-value", selectedText(container).slice(0, 1000));
     }
-    // 结束时间是「至今」：年、月下拉里没有这一项，旁边的勾才是。
+    // 结束时间是「至今」：先尝试旁边的「至今」勾；若无，打开弹窗看下拉里有无「至今」选项，或纯北森月历/日历里点「本月」/当前年月。
     if (p.value === "至今") {
-      if (tickUntilNow(container)) { container.setAttribute("data-cp-until-now", "1"); await sleep(150); filled.push(p.id); } else failed.push(p.label || p.id);
+      if (tickUntilNow(container)) {
+        container.setAttribute("data-cp-until-now", "1");
+        await sleep(150);
+        filled.push(p.id);
+        continue;
+      }
+      open(container);
+      await sleep(220);
+      assertActive();
+      const untilOpt = visibleOptions(container).find((node) => /^(?:至今|今|目前|现在|在读|在职|present|now|to date|till now)$/i.test(optionText(node)));
+      if (untilOpt) {
+        untilOpt.click();
+        await sleep(200);
+        assertActive();
+        if (taken(container)) {
+          mark(container, p.source || "profile");
+          if ((p.source || "profile") === "profile") container.setAttribute("data-cp-profile-filled", "1");
+          filled.push(p.id);
+          continue;
+        }
+      }
+      const cal = calendarPanel();
+      if (cal) {
+        const nowBtn = Array.from(cal.querySelectorAll("a, button, span, div")).find((node) => !node.children.length && /^(?:至今|本月|今天|当前|now|today)$/i.test(clean(node.textContent)));
+        let calOk = false;
+        if (nowBtn) {
+          press(nowBtn);
+          await sleep(260);
+          assertActive();
+          calOk = taken(container);
+        }
+        if (!calOk) {
+          const now = new Date();
+          const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+          calOk = await fillCalendar(container, ym);
+        }
+        if (calOk) {
+          mark(container, p.source || "profile");
+          if ((p.source || "profile") === "profile") container.setAttribute("data-cp-profile-filled", "1");
+          filled.push(p.id);
+          continue;
+        }
+      }
+      close();
+      failed.push(p.label || p.id);
       continue;
     }
     if (container.matches(CASCADER_SEL)) {
@@ -3072,8 +3452,44 @@ async function fillCustomSelects(pairs, taskId) {
     open(container);
     await sleep(300);
     assertActive();
-    let options = await waitFor(() => visibleOptions(container), container.closest(".cascader-plugins-wrap") ? 2000 : OPTIONS_WAIT_MS + 600);
+    let options = await waitFor(() => {
+      const direct = visibleOptions(container);
+      if (direct.length) return direct;
+      if (sDialogPanel() || (container.matches(".phoenix-select") && (constantPanel(container) || areaPanel() || calendarPanel()))) return ["__special_panel__"];
+      return [];
+    }, container.closest(".cascader-plugins-wrap") ? 2000 : OPTIONS_WAIT_MS + 600);
+    if (options.length === 1 && options[0] === "__special_panel__") options = [];
     if (hasExistingValue(container) && !siteDefault()) { close(); skipped.push(p.id); continue; }
+    if (!options.length && sDialogPanel()) {
+      let ok = false;
+      try { ok = await fillSDialog(container, p); } catch (error) { if (/填写已停止/.test(error.message)) throw error; }
+      if (ok) {
+        mark(container, p.source || "profile");
+        if (p.answerId) container.setAttribute("data-cp-answer-id", p.answerId);
+        if ((p.source || "profile") === "profile") container.setAttribute("data-cp-profile-filled", "1");
+        filled.push(p.id);
+      } else {
+        const stillOpen = sDialogPanel();
+        if (stillOpen) sDialogClose(stillOpen);
+        failed.push(p.label || p.id);
+      }
+      continue;
+    }
+    if (!options.length && container.matches(".phoenix-select") && constantPanel(container)) {
+      let ok = false;
+      try { ok = await fillConstantSelector(container, p); } catch (error) { if (/填写已停止/.test(error.message)) throw error; }
+      if (ok) {
+        mark(container, p.source || "profile");
+        if (p.answerId) container.setAttribute("data-cp-answer-id", p.answerId);
+        if ((p.source || "profile") === "profile") container.setAttribute("data-cp-profile-filled", "1");
+        filled.push(p.id);
+      } else {
+        const openConst = constantPanel(container);
+        if (openConst) { const cancelBtn = constantButton(openConst, "取消"); if (cancelBtn) press(cancelBtn); else close(); }
+        failed.push(p.label || p.id);
+      }
+      continue;
+    }
     if (!options.length && container.matches(".phoenix-select") && areaPanel()) {
       let ok = false;
       try { ok = await fillArea(container, p.value); } catch (error) { if (/填写已停止/.test(error.message)) throw error; }
@@ -3130,10 +3546,17 @@ async function fillCustomSelects(pairs, taskId) {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
       const preSearchTexts = new Set(offeredAtFirst.map(optionText).filter(Boolean));
       const bareQuery = clean(p.value).replace(/[（(][^）)]*[）)]/g, "").trim();
-      const searchQueries = [String(p.value)];
-      if (bareQuery && bareQuery !== clean(p.value)) searchQueries.push(bareQuery);
+      const searchQueries = [];
+      const addQuery = (q) => { const s = clean(q); if (s && s.length >= 2 && !searchQueries.includes(s)) searchQueries.push(s); };
+      addQuery(p.value);
+      if (bareQuery && bareQuery !== clean(p.value)) addQuery(bareQuery);
+      // 专业名（如「机械工程 · 控制与机电方向」「计算机科学与技术/人工智能方向」）渐进剥离分隔符与方向后缀重试。
+      const splitHead = bareQuery.split(/\s*[·•・/／—–\-:：]\s*/)[0]?.trim();
+      if (splitHead && splitHead !== bareQuery) addQuery(splitHead);
+      const noDir = (splitHead || bareQuery).replace(/(?:专业)?(?:方向|专业|系)$/, "").trim();
+      if (noDir && noDir !== splitHead && noDir !== bareQuery) addQuery(noDir);
       const noForeignCountry = /^(?:英国|美国|加拿大|澳大利亚|澳洲|日本|韩国|德国|法国|瑞士|荷兰|俄罗斯|意大利|西班牙|爱尔兰|瑞典|丹麦|比利时|马来西亚|新西兰)[·\s-]*(.{2,}(?:大学|学院|University|College|Institute|School))$/i.exec(bareQuery || clean(p.value));
-      if (noForeignCountry?.[1] && !searchQueries.includes(noForeignCountry[1].trim())) searchQueries.push(noForeignCountry[1].trim());
+      if (noForeignCountry?.[1]) addQuery(noForeignCountry[1]);
       for (const query of searchQueries) {
         searchInput.focus();
         if (typeof FocusEvent === "function") searchInput.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
@@ -3152,10 +3575,16 @@ async function fillCustomSelects(pairs, taskId) {
         searchInput.dispatchEvent(new KeyboardEvent("keyup", { key: query.slice(-1) || "a", bubbles: true }));
         await sleep(350);
         assertActive();
-        // Wait for non-loading remote options to arrive (up to 900ms fast poll; up to 2400ms for known remote ATS selects).
+        // Wait for non-loading remote options to arrive (up to 900ms fast poll; up to 2400ms for known remote ATS selects, extending to 3600ms while a loading indicator is visibly spinning).
         // If the page showed a default/popular-city list before typing, wait up to 600ms for it to update before matching against it.
         const isKnownRemote = container.matches("[class*='sd-Select-container'], .ud__select__selector, .ant-select, .atsx-select, .el-select, .phoenix-select");
-        const maxRemoteWait = isKnownRemote ? 2400 : 900;
+        const baseRemoteWait = isKnownRemote ? 2400 : 900;
+        const maxRemoteWait = isKnownRemote ? 3600 : 1200;
+        const isRemoteLoading = () => {
+          if (container.querySelector("[class*='sd-LoadingIcon'], .ant-spin-spinning, .el-icon-loading")) return true;
+          const activeDrop = qAll("[class*='sd-Dropdown-dropdown']:not([class*='leave']) [class*='no-result']").find(visible);
+          return !!activeDrop && LOADING_OR_EMPTY_OPT.test(clean(activeDrop.textContent)) && /加载|搜索|loading|searching/i.test(clean(activeDrop.textContent));
+        };
         for (let waited = 0; waited < maxRemoteWait; waited += 150) {
           options = visibleOptions(container);
           const unchangedFromPre = preSearchTexts.size > 0 && options.length === preSearchTexts.size && options.every((o) => preSearchTexts.has(optionText(o)));
@@ -3163,11 +3592,32 @@ async function fillCustomSelects(pairs, taskId) {
             target = pick(options, { ...p, value: query });
             if (target) break;
           }
+          if (waited >= baseRemoteWait && !isRemoteLoading()) break;
           await sleep(150);
           assertActive();
         }
         if (target) break;
+        // If the portal offers an explicit 「添加专业全称」 custom-entry button for the full value, try it first;
+        // only fall back to degraded keywords if clicking the custom-entry button does not commit the value.
+        if (query === searchQueries[0]) {
+          const addNow = customEntryButton();
+          if (addNow) {
+            addNow.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+            addNow.click();
+            await sleep(300);
+            assertActive();
+            const shownNow = selectedText(container);
+            if (shownNow && shownNow.includes(clean(p.value))) {
+              mark(container, p.source || "profile");
+              if ((p.source || "profile") === "profile") container.setAttribute("data-cp-profile-filled", "1");
+              filled.push(p.id);
+              target = "__custom_added__";
+              break;
+            }
+          }
+        }
       }
+      if (target === "__custom_added__") continue;
       const addEntry = !target ? customEntryButton() : null;
       if (addEntry) {
         addEntry.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
@@ -4202,6 +4652,9 @@ const SEMANTIC_SYNONYM_GROUPS = [
   ["随时到岗", "立即到岗", "随时", "1周内", "一周内", "Immediately", "ASAP"],
   ["3个月", "三个月", "3个月以上", "三个月以上", "3-6个月"],
   ["6个月", "六个月", "6个月以上", "六个月以上", "半年", "半年以上"],
+  ["身份证", "居民身份证", "二代身份证", "中国居民身份证", "中华人民共和国居民身份证", "ID Card"],
+  ["省级", "省部级", "省市级", "省/市级"],
+  ["院级", "院系级", "学院级", "系级"],
 ];
 
 function splitMultiValues(value) {
@@ -4285,7 +4738,7 @@ const BASIC_FIELD_RULES = [
   { keys: ["最高学历所在地", "最高学历所在区域", "最高学历所在地区", "最高学历院校地点", "最高学历学校地点", "最高学历国家", "最高学历所在国家"], get: (p) => schoolCountry(highestEducation(p)?.school) || (p.nationality || p.ethnicity || p.hometown ? "中国" : null) },
   { keys: ["最高学历", "最高学位", "全日制最高学历", "全日制最高学位", "highest degree", "highest education"], not: /形式|方式|类型|性质|学校|院校|专业|时间|日期|证书|编号|所在地|区域|地区|国家/, get: (p) => highestEducation(p)?.degree, degree: true },
   // `learn`: the 网申资料 field a hand-typed answer here fills while it is blank.
-  { keys: ["英语", "外语", "cet", "english", "语言能力"], not: /姓名|名字|name/i, get: (p) => p.english, english: true, learn: "english" },
+  { keys: ["英语", "外语", "cet", "english", "语言能力"], not: /姓名|名字|name|单科|高考|中考/i, get: (p) => p.english, english: true, learn: "english" },
   { keys: ["证件类型", "证件种类", "id type", "document type"], get: (p) => p.idType, learn: "idType" },
   { keys: ["护照号", "护照号码", "passport no", "passport number"], not: /类型|有效期|签发|expiry/i, get: (p) => p.passportNumber, learn: "passportNumber" },
   { keys: ["身份证号", "身份证号码", "公民身份号码", "证件号码", "证件号", "身份证", "id number", "id card", "identity card"], not: /类型|种类|有效期|正面|反面|照片|扫描|签发|机关|地址|住址|type|expiry|photo|address|父|母|配偶|紧急|推荐/i, get: (p) => p.idNumber, learn: "idNumber" },
@@ -4326,12 +4779,13 @@ const BASIC_FIELD_RULES = [
   // 「可实习时间」 with a date placeholder (e.g. Moka 日期（年月日）) asks for a start date, not a duration.
   { keys: ["可实习时间", "最早实习时间", "可到岗时间"], when: (field) => !!(field.sdCalendar || field.antCalendar || field.type === "date" || /日期|年月日|yyyy/i.test(field.placeholder || "")), get: (p) => p.availableFrom, date: true, learn: "availableFrom" },
   { keys: ["实习时长", "实习周期", "可实习时长", "可实习时间", "每周实习", "每周可实习", "实习天数", "internship duration"], when: (field) => !(field.sdCalendar || field.antCalendar || field.type === "date" || /日期|年月日|yyyy/i.test(field.placeholder || "")), get: (p) => p.internshipDuration, learn: "internshipDuration" },
+  { keys: ["目前地址", "现居住地址", "现居地址"], not: /e-?mail|邮箱|户口|户籍|原籍/i, get: (p) => p.currentCity || p.address, learn: "currentCity" },
   { keys: ["通讯地址", "通信地址", "联系地址", "家庭住址", "家庭地址", "现住址", "居住地址", "详细地址", "邮寄地址", "mailing address", "home address", "residential address", "street address", "address line 1", "address line"], not: /e-?mail|邮箱|户口|户籍|原籍/i, get: (p) => p.address, learn: "address" },
   // Preferred cities first: a bare English "City" (address blocks) is where
   // the applicant lives, not where they'd like to work.
   { keys: ["意向城市", "期望城市", "工作城市", "意向工作地", "期望工作地", "工作地点", "意向地点", "期望地点", "工作地区", "preferred city", "preferred location", "desired location", "work location"], not: /是否|可否|能否|接受|现工作|当前工作|目前工作/, get: (p) => p.preferredCities, cities: true },
   // English portals (Microsoft, Workday …): country of residence, before the bare "city" rule.
-  { keys: ["country/region", "country / region", "country or region", "country of residence", "country", "所在国家", "居住国家", "国家/地区", "国家或地区"], not: /code|区号|代码|phone|dial|birth|出生|citizenship|nationality|国籍|issu|签发|city|城市|state of|学校|院校|school|university|college/i, get: (p) => p.country || countryFromCity(p.currentCity), learn: "country", english: false, englishName: true },
+  { keys: ["country/region", "country / region", "country or region", "country of residence", "country", "所在国家", "居住国家", "国家/地区", "国家或地区"], not: /code|区号|代码|phone|dial|birth|出生|citizenship|nationality|国籍|issu|签发|city|城市|state of|学校|院校|school|university|college|绿卡|green\s*card/i, get: (p) => p.country || countryFromCity(p.currentCity), learn: "country", english: false, englishName: true },
   { keys: ["现工作城市", "当前工作城市", "目前工作城市", "现居", "现住", "所在城市", "所在省份", "常住", "居住城市", "所在地", "居住地", "现所在地", "目前所在地", "current city", "current location", "city/town", "town/city", "city"], not: /工作所在地|公司所在地|单位所在地|学校所在地|学校所在省|院校所在省|院校所在城|学校所在城|院校城市|学校城市|户籍所在地|户口所在地|生源所在地|家庭所在地|学历所在地|学历所在区域|学历所在地区/, get: (p) => p.currentCity, learn: "currentCity", englishName: true },
   // 资料方案 fields: the direction-specific target role and self-assessment.
   // No `learn` here: which city and which job is usually picked per company.
@@ -4351,7 +4805,7 @@ const BASIC_FIELD_RULES = [
   { keys: ["招聘类型", "求职类型", "应聘类型", "投递类型", "校招类型", "recruitment type"], not: /信息来源|渠道|获知/, get: (p) => p.recruitmentType || null, recruitmentType: true },
   { keys: ["是否接受转正", "能否转正", "转正意向", "可否转正"], get: (p) => p.acceptConvert || (p.recruitmentType === "实习" ? "是" : null), yesNo: true },
   { keys: ["主修课程", "专业课程", "核心课程", "主要课程"], get: (p) => p.courses, learn: "courses" },
-  { keys: ["是否接受调剂", "服从调剂", "接受调剂", "岗位调剂", "方向调剂", "是否服从", "接受其他岗位", "考虑其他岗位"], not: /工作地|城市|地点/, get: (p) => p.acceptAdjust, learn: "acceptAdjust" },
+  { keys: ["可否调剂", "是否接受调剂", "服从调剂", "接受调剂", "岗位调剂", "方向调剂", "是否服从", "接受其他岗位", "考虑其他岗位"], not: /工作地|城市|地点/, get: (p) => p.acceptAdjust, learn: "acceptAdjust" },
   // 「是否接受工作地变更」/「可接受调剂工作地」: where, not which job. A city list is not a yes/no.
   { keys: ["接受工作地变更", "工作地变更", "工作地点变更", "调剂工作地", "工作地调剂", "工作地点调剂", "服从工作地", "接受异地"], when: (field) => !(field.options || []).some((option) => /[市省]$|北京|上海|深圳|广州|杭州|成都|武汉|南京|西安|苏州/.test(String(option))), get: (p) => p.acceptRelocate, learn: "acceptRelocate", yesNo: true },
   // The job being applied for: the one this tab was opened for (比亚迪 / 钉钉表单's 「投递岗位」).
@@ -4403,7 +4857,8 @@ const BASIC_FIELD_RULES = [
   { keys: ["学习形式", "教育形式", "就读方式", "受教育类型", "教育类型", "教育方式", "培养方式", "招生类别"], studyForm: true, get: (p) => studyMode(p) },
   { keys: ["学习形式", "教育形式", "就读方式", "学历类型", "学历性质", "培养方式", "受教育类型", "教育类型", "教育方式", "招生类别"], get: (p) => studyMode(p) },
   // 国籍 is not the country of residence (studying in 新加坡 is still 中国): 民族 / 政治面貌 / 籍贯 say 中国.
-  { keys: ["国籍"], not: /父|母|配偶|家庭|亲属|紧急/, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
+  { keys: ["国籍"], not: /父|母|配偶|家庭|亲属|紧急|第二|双国籍|second/i, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
+  { keys: ["是否专升本", "是否为专升本"], get: (p) => { const rows = educationRows(p); if (!rows.length) return null; if (rows.some((r) => /专升本|专科起点/.test(`${r.school || ""} ${r.degree || ""} ${r.major || ""} ${r.studyMode || ""}`))) return "是"; return rows.some((r) => degreeLevel(r.degree) === 1) ? null : "否"; }, yesNo: true },
   // 「出生国家」「永久居留权国家」「以上哪个是您最近取得的永久居留权国家」 (中兴): a mainland applicant's own country.
   { keys: ["出生国家", "出生国", "出生地国家", "country of birth", "birth country", "永久居留权国家", "永久居留国家", "永久居住权国家", "永久居留权所在国", "permanent residence country", "country of permanent residence"], not: /父|母|配偶|家庭|亲属|紧急|是否|有无|境外|海外|国外|其他/, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
   { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "何处得到", "从哪里得到", "得到招聘信息", "获取渠道", "渠道获得招聘信息", "获得招聘信息", "首次获知", "获知的渠道", "获知招聘信息", "how did you hear about us", "how did you hear", "where did you hear", "referral source", "source of application"], get: (p) => p.jobSource, learn: "jobSource" },
@@ -5075,14 +5530,16 @@ function educationFieldKind(haystack, inSection, bare = "") {
   if (inSection && /学硕|专硕|学术型硕士|专业型硕士|硕士类型|学位性质/.test(bare)) return "masterType";
   if (inSection && /海外|留学|境外|国外/.test(bare) && /时长|多久|月数|年限|时间长度/.test(bare)) return "abroadDuration";
   if (inSection && /^是否为?第一学历$/.test(bare)) return "firstDegree";
-  // 「是否最高学历」 asks it of each row (京东 puts the rows in 基本信息, 中车 in 教育经历).
-  if (/^是否为?最高学历$/.test(bare)) return "highest";
+  if (/是否.*专升本|专升本/.test(bare || haystack) && !/说明|备注|学校|院校|专业/.test(bare || haystack)) return "isUpgrade";
+  // 「是否最高学历」 asks it of each row (京东 puts the rows in 基本信息, 中车 in 教育经历, 长鑫「该学历是否您的最高学历？Highest education or not」).
+  if (/是否为?(?:您的?)?最高学历|是否.*最高学历|highest\s*education\s*(?:or\s*not|\?)/i.test(bare || haystack) || (inSection && /highest\s*education/i.test(bare || haystack) && !/成绩单|证书|文件|上传|学校|院校|专业/.test(bare || haystack))) return "highest";
   // 教育背景里的「毕业论文/设计/作品」只填最高学历行，不把硕士论文复制到本科行。
   if (inSection && /^(?:毕业论文(?:[/／]设计[/／]作品)?|毕业设计|学位论文|thesis|dissertation)$/.test(bare)) return "thesis";
   if (/^(?:教育经历|教育背景|学习经历|education(?:background|experience)?)$/.test(bare)) return "summary";
   // 「是否985院校」「院校类型（办学层次）」 ask about that row's school (see schoolTier).
   if (TIER_YES_LABEL.test(bare) && !TIER_NOT.test(bare)) return "tierYes";
   if (/(?:院校|学校|高校|大学)(?:类型|类别|层次|等级)|办学层次/.test(bare) && !/性质|公办|民办|所在|地区|城市|省份|国家/.test(bare)) return "tier";
+  if (/邮箱|邮件|e-?mail/i.test(bare || haystack)) return null;
   if (/英语|外语|cet|toefl|ielts|托福|雅思|语言/i.test(haystack)) return null;
   if (/最高(?:学历|学位)|highest/i.test(haystack)) return null;
   // 学校所在国家/地区: where that row's school is, not where the applicant lives.
@@ -5090,7 +5547,10 @@ function educationFieldKind(haystack, inSection, bare = "") {
   if ((inSection || /学校|院校|school|university/i.test(haystack)) && /(?:学校|院校)所在地|school.?location/i.test(haystack)) return "location";
   // Asked in 基本信息 it is one question about the applicant (studyFormValue), never a school box.
   if (/^(?:学习形式|就读方式|教育形式|受教育类型|教育类型|教育方式)$/.test(bare)) return inSection ? "mode" : null;
-  if (/学校|院校|school|university|college|institution/i.test(haystack)) return /城市|所在地|地区|省份|类型|类别|性质|层次|分布|排名|city|type|rank/i.test(haystack) ? null : "school";
+  const schoolText = bare && !inSection
+    ? bare
+    : String(haystack || "").replace(/(?:不要|请勿|切勿|勿|禁止|不能|不可|不建议)(?:填写|输入|使用)[^，。,.\n]{0,20}/g, "");
+  if (!/邮箱|邮件|e-?mail/i.test(haystack) && /学校|院校|school|university|college|institution/i.test(schoolText)) return /城市|所在地|地区|省份|类型|类别|性质|层次|分布|排名|city|type|rank/i.test(schoolText) ? null : "school";
   if (/专业|major|field of study|area of study/i.test(haystack)) {
     const cleanForCat = String(haystack || "").replace(/先选\S*?(?:后|再)/g, "");
     return /技能|证书|资格|排名|方向|课程|实践|能力|第二专业|辅修|双学位|人数|规模|描述|介绍|简介|说明|概况/.test(haystack) || /专业门类|专业大类|学科门类|一级学科|专业代码|最高学历专业/.test(cleanForCat) ? null : "major";
@@ -5155,6 +5615,7 @@ function awardSentence(award) {
 }
 
 function awardFieldKind(haystack, bare, inSection) {
+  if (/奥赛|奥林匹克|高中|中学/i.test(haystack)) return null;
   // 「获奖项」「获奖项目」「所获奖项」「竞赛名称」 (zhiye / 三一 / 石头科技) name the award as well.
   if (/(?:奖项|获奖|荣誉|奖励|奖学金|评优表彰|评优|表彰|证书|竞赛)名称|award[ _-]*(?:name|title)|scholarship[ _-]*(?:name|title)|certificate[ _-]*(?:name|title)/i.test(haystack) || /^(?:获奖项目?|所获奖项|获得奖项|奖项名|荣誉称号|证书名|竞赛名称)$/.test(bare) || (inSection && /^(?:名称|奖项|荣誉|奖励|证书|name|title)$/.test(bare))) return "name";
   // 猎聘's 「奖学金情况」: the scholarships among the awards, in one box.
@@ -5165,7 +5626,7 @@ function awardFieldKind(haystack, bare, inSection) {
   if (/(?:奖项|获奖|奖励|荣誉)?(?:类型|类别|种类)$|award\s*type/i.test(bare) && !/等级|级别|证书/.test(bare)) return "type";
   if (/等级|级别|奖级|奖等|名次|level|grade/i.test(haystack)) return "level";
   if (/日期|时间|年月|年度|获得时间|date|year/i.test(haystack)) return "date";
-  if (/描述|说明|介绍|内容|description|details/i.test(haystack)) return "description";
+  if (inSection && /描述|说明|介绍|内容|description|details/i.test(haystack)) return "description";
   if (/^(?:获奖情况|获奖经历|荣誉奖励|荣誉奖项|奖励荣誉|奖励情况|受到(?:的)?奖励|所获(?:奖励|荣誉|奖项)|获得(?:的)?(?:奖励|荣誉|奖项)|奖惩(?:情况|经历)?|在校获奖(?:情况)?|获奖|奖励|awards?|honou?rs?)$/.test(bare)) return "summary";
   return null;
 }
@@ -5196,9 +5657,9 @@ function campusFieldKind(haystack, bare = "", inSection = false) {
 function projectFieldKind(haystack, bare = "", inSection = false, field = null) {
   if (/项目(?:名称|名)(?!称)|project[\s_-]*(?:name|title)/i.test(haystack)) return "name";
   if (/项目(?:角色|职位|职务)|project[\s_-]*role/i.test(haystack)) return "role";
-  if (/项目(?:开始|起始)|project[\s_-]*start/i.test(haystack)) return "start";
-  if (/项目(?:结束|截止)|project[\s_-]*end/i.test(haystack)) return "end";
-  if (/项目(?:职责|负责|贡献|成果)|project[\s_-]*(?:responsibilit|contribution|achievement)/i.test(haystack)) return "responsibilities";
+  if (/项目(?:开始|起始)|立项(?:时间|日期|年月)|project[\s_-]*start/i.test(haystack)) return "start";
+  if (/项目(?:结束|截止)|结项(?:时间|日期|年月)|project[\s_-]*end/i.test(haystack)) return "end";
+  if (/项目(?:职责|负责|贡献|成果|业绩|成就|产出)|project[\s_-]*(?:responsibilit|contribution|achievement)/i.test(haystack)) return "responsibilities";
   if (/项目(?:描述|简介|介绍|内容|简述|概述|概况|背景)|project[\s_-]*(?:description|summary|overview)/i.test(haystack)) return "description";
   if (/参加人数|团队(?:规模|人数)|项目(?:人数|规模|成员数)|team[\s_-]*size/i.test(haystack)) return "teamSize";
   if (/项目(?:链接|网址|地址)|project[\s_-]*(?:link|url)|demo[\s_-]*(?:link|url)/i.test(haystack)) return "link";
@@ -5209,10 +5670,10 @@ function projectFieldKind(haystack, bare = "", inSection = false, field = null) 
   if (/^(?:担任)?(?:角色|职务|职位)(?:[/／](?:角色|职务|职位))?$|^role$/.test(bare)) return "role";
   // Moka asks a one-line 「职责」 (<input maxlength="255">) next to a 「项目中职责」 textarea: the one-line input is the role.
   if (/^(?:担任)?职责$/.test(bare) && field && field.tag === "input") return "role";
-  if (/^(?:自|开始(?:时间|日期)?|起始(?:时间|日期)?|start(?:date)?)$/.test(bare)) return "start";
-  if (/^(?:至|结束(?:时间|日期)?|截止(?:时间|日期)?|end(?:date)?)$/.test(bare)) return "end";
+  if (/^(?:自|开始(?:时间|日期|年月)?|起始(?:时间|日期|年月)?|立项(?:时间|日期|年月)?|start(?:date)?)$/.test(bare)) return "start";
+  if (/^(?:至|结束(?:时间|日期|年月)?|截止(?:时间|日期|年月)?|结项(?:时间|日期|年月)?|end(?:date)?)$/.test(bare)) return "end";
   if (RANGE_LABEL.test(bare)) return "range";
-  if (/职责|负责|贡献|成果|个人工作|本人工作|主要工作|承担|responsibilit|achievement/.test(bare)) return "responsibilities";
+  if (/职责|负责|贡献|成果|业绩|成就|产出|个人工作|本人工作|主要工作|承担|responsibilit|achievement/.test(bare)) return "responsibilities";
   if (/描述|简介|介绍|内容|简述|概述|description/.test(bare)) return "description";
   return null;
 }
@@ -5327,8 +5788,12 @@ function resolveRepeatField(field, rowIndexes) {
   if (isWorkYearsChoice(field)) return null;
   // A family member's 工作单位 is not one of the applicant's internships.
   if (isSplitNameField(field) || isThirdPartyField(field)) return null;
-  if (/[?？]|为什么|为何|谈谈|你(?:的|在|如何)|如何|遇到|挑战|收获|\bwhy\b|\bhow\b|tell us/i.test(field.label || "")) return null;
   const bare = bareLabel(field);
+  const isEduYesNoQ = /^是否为?第一学历$/.test(bare)
+    || /是否为?(?:您的?)?最高学历|是否.*最高学历|highest\s*education\s*(?:or\s*not|\?)/i.test(field.label || bare)
+    || (/是否.*专升本|专升本/.test(bare) && !/说明|备注|学校|院校|专业/.test(bare))
+    || (TIER_YES_LABEL.test(bare) && !TIER_NOT.test(bare));
+  if (!isEduYesNoQ && /[?？]|为什么|为何|谈谈|你(?:的|在|如何)|如何|遇到|挑战|收获|\bwhy\b|\bhow\b|tell us/i.test(field.label || "")) return null;
   // "是否 211 院校" / "有无海外经历" ask about a row; they are never its school or name.
   // 「本科学历类型」 asks 全日制 or not, like 学历类型; 「其他学校」 is only for a school
   // the list lacks (51job), not a second copy of the one just picked.
@@ -5336,8 +5801,7 @@ function resolveRepeatField(field, rowIndexes) {
   // 「留学生学历学位是否通过教育部认证」 asks about certification, not for a degree.
   if (/认证|验证|鉴定/.test(bare) && /学历|学位/.test(bare)) return null;
   if (isOtherChoiceBox(field)) return null;
-  const isFirstDegreeQ = /^是否为?(?:第一|最高)学历$/.test(bare) || (TIER_YES_LABEL.test(bare) && !TIER_NOT.test(bare));
-  if (!isFirstDegreeQ && (/^(?:是否|有无|是不是)/.test(bare) || (field.options?.length && field.options.every((option) => /^(?:是|否|有|无|yes|no)$/i.test(String(option).trim()))))) return null;
+  if (!isEduYesNoQ && (/^(?:是否|有无|是不是)/.test(bare) || (field.options?.length && field.options.every((option) => /^(?:是|否|有|无|yes|no)$/i.test(String(option).trim()))))) return null;
   const haystack = fieldHaystack(field);
   const section = String(field.section || "");
   const group = sectionGroup(section);
@@ -5866,15 +6330,16 @@ function repeatFieldValue(field, info, profile) {
     return matchFieldOption(field, row[info.kind]);
   }
   if (info.group === "award") {
+    const normalizedAwards = (profile.awards || []).map((item) => (typeof item === "string" ? { name: item } : item)).filter((item) => item && (item.name || item.description));
     let pool = [];
     if (info.pick === "certificate") {
-      if (Array.isArray(profile.certificates)) pool = profile.certificates;
+      if (Array.isArray(profile.certificates)) pool = profile.certificates.map((item) => (typeof item === "string" ? { name: item } : item)).filter(Boolean);
       else if (typeof profile.certificates === "string" && profile.certificates.trim()) {
         pool = profile.certificates.split(/[\n；;、,，]+/).map((s) => s.trim()).filter(Boolean).map((name) => ({ name }));
       }
-      if (!pool.length) pool = (profile.awards || []).filter((item) => CERT_AWARD.test(item?.name || ""));
+      if (!pool.length) pool = normalizedAwards.filter((item) => CERT_AWARD.test(item?.name || ""));
     } else {
-      pool = (profile.awards || []).filter((item) => !info.pick || (info.pick === "scholarship" ? SCHOLARSHIP_AWARD : HONOR_AWARD).test(item?.name || ""));
+      pool = normalizedAwards.filter((item) => !info.pick || (info.pick === "scholarship" ? SCHOLARSHIP_AWARD : HONOR_AWARD).test(item?.name || ""));
     }
     const award = pool[info.row];
     if (!award) return null;
@@ -5981,6 +6446,15 @@ function repeatFieldValue(field, info, profile) {
     const lowest = Math.min(...levels);
     const ans = lv === lowest && (lv === 1 || lv === 2) ? "是" : lv > lowest ? "否" : null;
     return ans ? (yesNoAnswer(field, ans, true) || matchFieldOption(field, ans)) : null;
+  }
+  if (info.kind === "isUpgrade") {
+    const text = `${row.school || ""} ${row.degree || ""} ${row.major || ""} ${row.studyMode || ""} ${profile.studyMode || ""}`;
+    if (/专升本|专科起点/.test(text)) {
+      return yesNoAnswer(field, "是", true) || matchFieldOption(field, "是");
+    }
+    const hasJuniorCollege = rows.some((item) => degreeLevel(item.degree) === 1);
+    if (hasJuniorCollege) return null;
+    return yesNoAnswer(field, "否", true) || matchFieldOption(field, "否");
   }
   if (info.kind === "highest") {
     const lv = degreeLevel(row.degree);
@@ -6138,7 +6612,8 @@ function languageRows(profile) {
 
 function recordReference(group, row) {
   if (row.__memoryRef) return row.__memoryRef;
-  return `row:${group}:${encodeURIComponent(JSON.stringify([row.school || row.company || row.title || row.name || "", row.role || row.degree || row.level || row.journal || "", row.start || row.date || row.publishDate || "", row.end || row.issuer || row.authorOrder || ""]))}`;
+  const raw = `row:${group}:${encodeURIComponent(JSON.stringify([row.school || row.company || row.title || row.name || "", row.role || row.degree || row.level || row.journal || "", row.start || row.date || row.publishDate || "", row.end || row.issuer || row.authorOrder || ""]))}`;
+  return raw.length <= 96 ? raw : `row:${group}:h:${stableMemoryHash(raw)}`;
 }
 
 /** One source per DOM block, aligned with existing names/dates instead of
@@ -7165,14 +7640,53 @@ function englishExamText(profile) {
 }
 const ASKS_SCORE = /成绩|分数|得分|score|marks?\b/i;
 
-function englishValue(field, value) {
+function englishExamFamily(text) {
+  const s = String(text || "").trim();
+  if (!s) return "";
+  if (/tem\s*-?\s*8|专八|专业八级/i.test(s)) return "tem8";
+  if (/tem\s*-?\s*4|专四|专业四级/i.test(s)) return "tem4";
+  if (/cet\s*-?\s*6|六级|英语六级/i.test(s)) return "cet6";
+  if (/cet\s*-?\s*4|四级|英语四级/i.test(s)) return "cet4";
+  if (/ielts|雅思/i.test(s)) return "ielts";
+  if (/toefl|托福/i.test(s)) return "toefl";
+  if (/toeic|托业/i.test(s)) return "toeic";
+  if (/\bgre\b/i.test(s)) return "gre";
+  if (/\bgmat\b/i.test(s)) return "gmat";
+  if (/\bpte\b/i.test(s)) return "pte";
+  if (/多邻国|duolingo/i.test(s)) return "duolingo";
+  return "";
+}
+
+function precedingEnglishLevel(field, allFields) {
+  if (!Array.isArray(allFields) || !allFields.length) return "";
+  const idx = allFields.findIndex((item) => item === field || (field?.id && item?.id === field.id));
+  if (idx <= 0) return "";
+  const sec = String(field?.section || "").trim();
+  for (let i = idx - 1; i >= Math.max(0, idx - 3); i--) {
+    const prev = allFields[i];
+    if (!prev) continue;
+    if (sec && String(prev.section || "").trim() && String(prev.section || "").trim() !== sec) break;
+    const label = `${prev.label || ""} ${prev.placeholder || ""}`;
+    if (/成绩|分数|得分|score|文件|上传|附件/i.test(label)) continue;
+    if (/英语等级|外语等级|英语水平|语言等级|外语水平|英语考试|考试类型|考试名称/i.test(label)) {
+      return String(prev.currentValue || "").trim();
+    }
+  }
+  return "";
+}
+
+function englishValue(field, value, context = null) {
   const text = fieldHaystack(field);
   if (/成绩|分数|得分|score|marks?\b/i.test(text)) {
+    const expectedFamily = englishExamFamily(context?.precedingLevel || "");
+    const actualFamily = englishExamFamily(value);
+    if (expectedFamily && actualFamily && expectedFamily !== actualFamily) return null;
     // 「CET-6 560」→ 560, 「雅思 6.5」→ 6.5: the exam's own number is not the score.
     const rest = String(value).replace(/cet\s*-?\s*[46]|[四六八]级|专[四八]|tem\s*-?\s*[48]|n[1-5]\b/gi, " ");
     const score = (/\d{1,3}(?:\.\d)?/.exec(rest) || [null])[0];
     if (field.options) return scoreBand(field.options, score);
     if (!score) return null;
+    if (expectedFamily && actualFamily && expectedFamily === actualFamily) return score;
     // A box asking the level too (「英语等级成绩」), or a score that means nothing without its exam (雅思 6), keeps the name.
     const named = /等级|水平|级别|证书|level/i.test(text) || (/雅思|ielts|托福|toefl|gre|gmat|多邻国|duolingo|托业|toeic|pte/i.test(value) && !/cet|[四六]级/i.test(value));
     return named ? String(value).trim() : score;
@@ -7263,10 +7777,11 @@ function placeForField(field, value) {
   return PLACE_NAMES[name];
 }
 
-function matchFlatField(field, rawProfile) {
+function matchFlatField(field, rawProfile, allFields = null) {
   if (isThirdPartyField(field)) return null;
   const profile = enrichProfileWithDerived(rawProfile);
   const haystack = fieldHaystack(field);
+  const englishCtx = allFields ? { precedingLevel: precedingEnglishLevel(field, allFields) } : null;
   // Broad English tokens often occur inside a different question's label.
   if (/company.?name|employer.?name|school.?name|岗位名称|公司名称|企业名称/.test(haystack)) return null;
   // 「是否获得国家奖学金」「是否获得过校级荣誉」: answered from the saved awards, once there are any.
@@ -7286,7 +7801,7 @@ function matchFlatField(field, rawProfile) {
   if (phoneChoice) return phoneChoice;
   // Inside a 语言能力 module the bare 语种 / 等级 / 证书 boxes are about English.
   if (profile.english && /语言|外语|英语|language/i.test(field.section || "") && /语种|等级|证书|成绩|分数|水平|level|score|certificat|language/i.test(haystack)) {
-    const english = englishValue(field, String(profile.english)) || (ASKS_SCORE.test(haystack) && englishExamText(profile) ? englishValue(field, englishExamText(profile)) : null);
+    const english = englishValue(field, String(profile.english), englishCtx) || (ASKS_SCORE.test(haystack) && englishExamText(profile) ? englishValue(field, englishExamText(profile), englishCtx) : null);
     if (english) return english;
   }
   // GPA scale / rank percentage numeric transform
@@ -7320,13 +7835,38 @@ function matchFlatField(field, rawProfile) {
     }
     if (rule.phone) value = normalizePhone(field, value);
     if (rule.english) {
-      const english = englishValue(field, String(value)) || (ASKS_SCORE.test(haystack) && englishExamText(profile) ? englishValue(field, englishExamText(profile)) : null);
+      const english = englishValue(field, String(value), englishCtx) || (ASKS_SCORE.test(haystack) && englishExamText(profile) ? englishValue(field, englishExamText(profile), englishCtx) : null);
       if (english) return english;
       continue;
     }
     // Dates follow the field's own precision and format (出生年月 → 2002-03).
     if (rule.exactDay && !dateParts(value)?.d && dateFormatFor(field).precision === "day" && !field.options) continue;
-    if (rule.date) value = formatDateForField(field, value) || (field.options ? value : "");
+    if (rule.date) {
+      if (field.options?.length) {
+        const dm = /(\d{4})\D+(\d{1,2})(?:\D+(\d{1,2}))?/.exec(String(value || "").trim());
+        const REL_RE = /随时|立即|一周内|1周内|两周内|2周内|半个月|一个月内|1个月内|一月内|三个月内|3个月内|三月内|三个月以上|3个月以上|三个月后|3个月后|半年|面议|待定|asap|immediately/i;
+        if (dm && field.options.filter((o) => REL_RE.test(String(o))).length >= 2) {
+          const targetDate = new Date(Number(dm[1]), Number(dm[2]) - 1, dm[3] ? Number(dm[3]) : 1);
+          const now = new Date();
+          const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          const diffDays = Math.ceil((targetDate.getTime() - today.getTime()) / 86400000);
+          const pats = diffDays <= 0
+            ? [/随时|立即|即刻|asap|immediately/i, /一周内|1周内|7天内|一星期内/i, /一个月内|1个月内|一月内/i]
+            : diffDays <= 7
+              ? [/一周内|1周内|7天内|一星期内/i, /随时|立即/i, /两周内|2周内|半个月/i, /一个月内|1个月内|一月内/i]
+              : diffDays <= 31
+                ? [/一个月内|1个月内|一月内|30天内|1月内/i, /两周内|2周内|半个月/i, /三个月内|3个月内|三月内|1[-~～至到]3个月/i]
+                : diffDays <= 93
+                  ? [/三个月内|3个月内|三月内|1[-~～至到]3个月|两个月内|2个月内/i, /三个月以上|3个月以上|三个月后|3个月后/i]
+                  : [/三个月以上|3个月以上|三个月后|3个月后|大于3个月|超过3个月|半年/i, /面议|待定|协商/i];
+          for (const re of [...pats, /面议|待定|协商|其他/i]) {
+            const hit = field.options.find((o) => re.test(String(o)));
+            if (hit) return hit;
+          }
+        }
+      }
+      value = formatDateForField(field, value) || (field.options ? value : "");
+    }
     if (!value) continue;
     if (rule.englishName) value = placeForField(field, value);
     if (rule.cities) value = citiesForField(field, value);
@@ -7375,13 +7915,13 @@ function matchFlatField(field, rawProfile) {
   return null;
 }
 
-function matchBasicField(field, profile, rowIndexes) {
+function matchBasicField(field, profile, rowIndexes, allFields = null) {
   // A saved full name cannot safely be split into first/last/given/family
   // names (especially for bilingual forms). Leave these for the applicant.
   if (isSplitNameField(field)) return null;
   const repeat = resolveRepeatField(field, rowIndexes);
   if (repeat) return repeatFieldValue(field, repeat, profile);
-  return matchFlatField(field, profile);
+  return matchFlatField(field, profile, allFields);
 }
 
 // The 网申资料 field a hand-typed answer in this box would fill: the same
@@ -8233,7 +8773,7 @@ function inspectPageState() {
   });
   const uncheckedAgreements = agreementBoxes.filter((cb) => !cb.checked).length;
   const emptyRequired = formControls.filter((el) => {
-    const req = !!el.required || el.getAttribute("aria-required") === "true" || !!el.closest(".ant-form-item-required, .is-required, .next-form-item-required") || !!el.closest(".form-item, .ant-form-item, .el-form-item, .next-form-item")?.querySelector(".ant-form-item-required, .is-required, .form-item__required");
+    const req = !!el.required || el.getAttribute("aria-required") === "true" || !!el.closest(".ant-form-item-required, .is-required, .next-form-item-required") || !!el.closest(".form-item, .ant-form-item, .el-form-item, .next-form-item, [class*='apply-field']")?.querySelector(".ant-form-item-required, .is-required, .form-item__required, [class*='required-asterisk']");
     if (!req) return false;
     if (el.matches("input, textarea")) return !clean(el.value);
     if (el.matches("select")) return !el.value;
@@ -9053,7 +9593,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       // A read-only calendar box can't be typed into; say what to pick.
       if (field.readonlyPicker) {
         if (atsAutoParsed) { alreadyFilled++; continue; }
-        const suggestion = repeat ? repeatFieldValue(field, repeat, profile) : matchFlatField(field, profile);
+        const suggestion = repeat ? repeatFieldValue(field, repeat, profile) : matchFlatField(field, profile, fields);
         if (suggestion) field.suggestion = suggestion;
         pickOnPageCount++;
         continue;
@@ -9098,7 +9638,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       const notThisRow = !!repeat && ((repeat.kind === "masterType" && !!rowRecord && degreeLevel(rowRecord.degree) !== degreeLevel("硕士")) || (repeat.kind === "campusZone" && repeat.row > 0) || (applicantKeys.has(memKey) && ["experience", "project", "campus", "education"].includes(repeat.group)));
       const allowRepeatMemory = !notThisRow && (!repeat || (!repeat.unmatched && (
         (repeat.group === "education" && repeat.row === 0 && !repeat.degreeHint && !repeat.nthDegree) ||
-        (["mode", "level", "category", "years", "firstDegree", "highest"].includes(repeat.kind)) ||
+        (["mode", "level", "category", "years", "firstDegree", "highest", "isUpgrade"].includes(repeat.kind)) ||
         (memKey && !rowUniqueMemoryKeys.has(memKey))
       )));
       const rememberedValue = allowRepeatMemory ? matchRememberedField(field, profile.fieldMemories, pageContext) : null;
@@ -9131,7 +9671,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       }
       if (isOtherChoiceBox(field)) { if (atsAutoParsed) alreadyFilled++; continue; }
       if (repeat && !repeatFieldGoesToAi(repeat, profile)) { if (atsAutoParsed) alreadyFilled++; continue; }
-      const value = repeat ? null : matchFlatField(field, profile);
+      const value = repeat ? null : matchFlatField(field, profile, fields);
       if (value) {
         const flatAlts = field.tag === "custom-select" || field.tag === "select"
           ? [...new Set([...(degreeAlternatives(field, value) || []), ...customValueAlternatives(value, "", field), ...yesNoAlternatives(value), ...(value === "应届生" ? ["应届毕业生", "应届", "在校生", "无工作经验", "无"] : [])])].filter((item) => item !== value)
@@ -9226,7 +9766,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       const known = { ...field, options: offered };
       const repeat = repeats.get(id);
       // A remembered answer gets the same second try with its own spellings against the real list.
-      const again = pair.source === "profile" ? (repeat ? repeatFieldValue(known, repeat, profile) || matchFlatField(known, profile) : matchFlatField(known, profile))
+      const again = pair.source === "profile" ? (repeat ? repeatFieldValue(known, repeat, profile) || matchFlatField(known, profile, fields) : matchFlatField(known, profile, fields))
         : pair.source === "remembered-field" ? [pair.value, ...(pair.alternatives || [])].map((item) => matchFieldOption(known, item)).find(Boolean) || null
         : null;
       const value = again ? matchFieldOption(known, again) : null;
@@ -9316,7 +9856,11 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         const safeChoicesForSchema = profileChoices(profile)
           .filter((c) => !/^(?:idNumber|passportNumber)$/.test(c.ref))
           .slice(0, 60)
-          .map(({ ref, label }) => ({ ref, label }));
+          .map(({ ref, label }) => ({
+            ref: String(ref || "").slice(0, 480),
+            label: String(label || "").slice(0, 180),
+          }))
+          .filter((c) => c.ref && c.label);
         const answerRes = await adapter.api("answer-questions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -10177,7 +10721,7 @@ function validatePageFields() {
     const text = String(node.textContent || "").replace(/\s+/g, " ").trim();
     return text && text.length <= 120 ? text : "";
   };
-  const ERR_SEL = ".ant-form-item-explain-error, .el-form-item__error, .ud__form-item-explain-error, .arco-form-message, .t-form__error, .phoenix-form-explain, .sd-Form-error, [role='alert']:not([aria-live='off']), [class*='error-msg'], [class*='error-text'], [class*='errorTip'], [class*='explain-error']";
+  const ERR_SEL = ".ant-form-item-explain-error, .el-form-item__error, .ud__form-item-explain-error, .arco-form-message, .t-form__error, .phoenix-form-explain, .form-item__error, .sd-Form-error, [role='alert']:not([aria-live='off']), [class*='error-msg'], [class*='error-text'], [class*='errorTip'], [class*='explain-error']";
   const PICKER_WRAP = ".ant-picker, .el-date-editor, .el-range-editor, .arco-picker, .ivu-date-picker, .t-date-picker, .ud__picker, .atsx-date-picker, .ant-calendar-picker, .atsx-calendar-picker, [class*='sd-Dropdown-container']";
   const seenIssueIds = new Set();
   for (const el of roots.flatMap((root) => Array.from(root.querySelectorAll("[data-cp-fill-id]")))) {
@@ -10185,7 +10729,7 @@ function validatePageFields() {
     if (el.disabled || (el.readOnly && !inPicker) || !el.getBoundingClientRect().width) continue;
     const id = String(el.getAttribute("data-cp-fill-id") || "").replace(/:\d+$/, "");
     if (!id || seenIssueIds.has(id)) continue;
-    const row = el.closest(".ant-form-item, .el-form-item, .ud__form-item, .arco-form-item, .t-form__item, .form-group, [class*='form-item'], [class*='form-field']");
+    const row = el.closest(".ant-form-item, .el-form-item, .ud__form-item, .arco-form-item, .t-form__item, .form-group, [class*='form-item'], [class*='form-field'], [class*='apply-field']");
     let message = "";
     if (row) {
       for (const candidate of row.querySelectorAll(ERR_SEL)) {
@@ -10193,7 +10737,11 @@ function validatePageFields() {
         if (text) { message = text; break; }
       }
     }
-    if (message || el.getAttribute("aria-invalid") === "true") {
+    const hasSdInputError = el.matches("[class*='sd-Input-error']") || !!el.closest("[class*='sd-Input-error']");
+    const hasPhoenixInputError = el.matches(".phoenix-input--statusError, .phoenix-input__input--statusError, .phoenix-select--statusError, .phoenix-textarea--statusError") || !!el.closest(".phoenix-input--statusError, .phoenix-select--statusError, .phoenix-textarea--statusError");
+    const hasFilledValue = !!(String(el.value || "").trim() || (el.isContentEditable && String(el.innerText || "").trim()));
+    const isStaleRequiredOnly = hasFilledValue && /^(?:必填|此项必填|必填项|不能为空|不得为空|请填写|请输入|请选择|required|this field is required)[!！。.]*$/i.test(message);
+    if ((message && !isStaleRequiredOnly) || (!isStaleRequiredOnly && (el.getAttribute("aria-invalid") === "true" || hasSdInputError || hasPhoenixInputError))) {
       seenIssueIds.add(id);
       issues.push({ id, message: `网页提示：${message || "内容未通过校验"}` });
     }

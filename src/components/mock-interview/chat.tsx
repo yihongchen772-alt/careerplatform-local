@@ -1,11 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Mic, Square, Loader2 } from "lucide-react";
+import {
+  AudioLines,
+  Award,
+  CheckCircle2,
+  Code2,
+  Flag,
+  Loader2,
+  Mic,
+  SendHorizontal,
+  Sparkles,
+  Square,
+  Target,
+  User,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import {
   sendInterviewMessage,
   endInterviewSession,
@@ -162,39 +177,206 @@ export function MockInterviewChat({
     }
   }
 
+  const userTurnCount = messages.filter((m) => m.role === "USER").length;
+  const scoreValue = feedback?.overallScore ?? 0;
+  const scoreTier =
+    scoreValue >= 85
+      ? { label: "表现亮眼", tone: "bg-emerald-500/15 text-emerald-700 border-emerald-500/25 dark:text-emerald-300" }
+      : scoreValue >= 70
+        ? { label: "稳健发挥", tone: "bg-violet-500/15 text-violet-700 border-violet-500/25 dark:text-violet-300" }
+        : { label: "继续打磨", tone: "bg-amber-500/15 text-amber-700 border-amber-500/25 dark:text-amber-300" };
+
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardContent className="space-y-3 pt-6">
-          {messages.map((m) => (
+    <div className="space-y-5">
+      {/* Studio Stage Ambient Status Bar */}
+      <div className="surface-card relative overflow-hidden rounded-2xl border border-violet-500/20 px-4 py-3.5 sm:px-5">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-violet-500/80 via-indigo-400/75 to-fuchsia-400/70"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-12 left-10 h-32 w-64 rounded-full opacity-45 blur-3xl animate-pulse"
+          style={{
+            background:
+              "radial-gradient(circle, var(--mod-glow-1, #c084fc) 0%, var(--mod-glow-2, #818cf8) 60%, transparent 80%)",
+            animationDuration: recorder ? "1.6s" : "5s",
+          }}
+        />
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {/* Breathing Studio Halo + Soundwave Bars */}
             <div
-              key={m.id}
-              className={
-                m.role === "ASSISTANT"
-                  ? "rounded-lg bg-muted p-3 text-sm"
-                  : "rounded-lg bg-primary/10 p-3 text-sm"
-              }
-            >
-              <p className="mb-1 text-xs font-medium text-muted-foreground">
-                {m.role === "ASSISTANT" ? "面试官" : "我"}
-              </p>
-              {renderMessageContent(m.content)}
-              {m.deliveryNote && (
-                <p className="mt-1.5 flex items-start gap-1 text-xs text-muted-foreground">
-                  <Mic className="mt-0.5 size-3 shrink-0" />
-                  {m.deliveryNote}
-                </p>
+              className={cn(
+                "relative grid size-10 shrink-0 place-items-center rounded-xl ring-1 transition-all duration-300",
+                recorder
+                  ? "bg-rose-500/15 text-rose-600 ring-rose-500/35 dark:text-rose-300"
+                  : status === "ACTIVE"
+                    ? "bg-violet-500/15 text-violet-600 ring-violet-500/30 dark:text-violet-300"
+                    : "bg-emerald-500/15 text-emerald-600 ring-emerald-500/25 dark:text-emerald-300"
               )}
+            >
+              {status === "ACTIVE" && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute inset-0 rounded-xl opacity-45 animate-ping",
+                    recorder ? "bg-rose-500/30" : "bg-violet-500/25"
+                  )}
+                  style={{ animationDuration: recorder ? "1.5s" : "3.2s" }}
+                />
+              )}
+              <div className="relative flex items-end gap-[2.5px] h-4">
+                <span
+                  className={cn(
+                    "w-[2.5px] rounded-full bg-current transition-all",
+                    status === "ACTIVE" ? "h-2.5 animate-pulse" : "h-2"
+                  )}
+                  style={{ animationDelay: "0ms" }}
+                />
+                <span
+                  className={cn(
+                    "w-[2.5px] rounded-full bg-current transition-all",
+                    status === "ACTIVE" ? "h-4 animate-pulse" : "h-3"
+                  )}
+                  style={{ animationDelay: "180ms" }}
+                />
+                <span
+                  className={cn(
+                    "w-[2.5px] rounded-full bg-current transition-all",
+                    status === "ACTIVE" ? "h-3 animate-pulse" : "h-2"
+                  )}
+                  style={{ animationDelay: "360ms" }}
+                />
+                <span
+                  className={cn(
+                    "w-[2.5px] rounded-full bg-current transition-all",
+                    status === "ACTIVE" ? "h-2 animate-pulse" : "h-1.5"
+                  )}
+                  style={{ animationDelay: "520ms" }}
+                />
+              </div>
             </div>
-          ))}
+
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold tracking-tight text-foreground">
+                  {recorder
+                    ? "正在收录口述回答…"
+                    : sending
+                      ? "面试官正在整理追问…"
+                      : status === "ACTIVE"
+                        ? "声波演播室 · 面试进行中"
+                        : "本场演播室已收官"}
+                </span>
+                {recorder && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-600 tabular-nums dark:text-rose-300">
+                    <span className="size-1.5 rounded-full bg-rose-500 animate-pulse" />
+                    REC {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {status === "ACTIVE"
+                  ? "像真实一面一样简洁作答，随时可以点击「结束面试」获取综合点评"
+                  : "已完整保留本场对话记录与面试官复盘反馈"}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge
+              variant="outline"
+              className="rounded-full border-violet-500/20 bg-violet-500/[0.06] text-xs font-medium tabular-nums"
+            >
+              已答 {userTurnCount} 轮
+            </Badge>
+            {includeCoding && (
+              <Badge
+                variant="outline"
+                className="gap-1 rounded-full border-indigo-500/20 bg-indigo-500/[0.06] text-xs font-medium text-indigo-700 dark:text-indigo-300"
+              >
+                <Code2 className="size-3" />
+                含代码题
+              </Badge>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Dialogue Stream */}
+      <Card className="surface-card rounded-2xl border-foreground/[0.07]">
+        <CardContent className="space-y-4 px-4 py-5 sm:px-6">
+          {messages.map((m) => {
+            const isInterviewer = m.role === "ASSISTANT";
+            return (
+              <div
+                key={m.id}
+                className={cn(
+                  "flex items-start gap-3",
+                  !isInterviewer && "flex-row-reverse"
+                )}
+              >
+                {/* Avatar Badge */}
+                <span
+                  className={cn(
+                    "mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl ring-1",
+                    isInterviewer
+                      ? "bg-gradient-to-br from-violet-500/20 to-indigo-500/20 text-violet-600 ring-violet-500/25 dark:text-violet-300"
+                      : "bg-gradient-to-br from-primary/18 to-sky-500/15 text-primary ring-primary/20"
+                  )}
+                >
+                  {isInterviewer ? <AudioLines className="size-4" /> : <User className="size-4" />}
+                </span>
+
+                {/* Message Bubble */}
+                <div
+                  className={cn(
+                    "min-w-0 max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[82%]",
+                    isInterviewer
+                      ? "rounded-tl-md border border-violet-500/15 bg-card/85 text-foreground shadow-2xs"
+                      : "rounded-tr-md border border-violet-500/20 bg-gradient-to-br from-violet-500/[0.11] via-indigo-500/[0.09] to-primary/[0.08] text-foreground"
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "mb-1.5 flex items-center gap-2 text-[11px] font-semibold tracking-wide",
+                      isInterviewer
+                        ? "text-violet-700 dark:text-violet-300"
+                        : "justify-end text-primary/85"
+                    )}
+                  >
+                    <span>{isInterviewer ? "AI 面试官" : "候选人（我）"}</span>
+                  </div>
+                  <div className="space-y-1.5">{renderMessageContent(m.content)}</div>
+                  {m.deliveryNote && (
+                    <div className="mt-2.5 flex items-start gap-1.5 rounded-xl border border-violet-500/15 bg-background/60 px-2.5 py-1.5 text-xs text-muted-foreground">
+                      <Mic className="mt-0.5 size-3.5 shrink-0 text-violet-600 dark:text-violet-300" />
+                      <span>{m.deliveryNote}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
           {sending && (
-            <p className="text-xs text-muted-foreground">面试官正在思考...</p>
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-violet-500/20 to-indigo-500/20 text-violet-600 ring-1 ring-violet-500/25 dark:text-violet-300">
+                <AudioLines className="size-4 animate-pulse" />
+              </span>
+              <div className="inline-flex items-center gap-2 rounded-2xl rounded-tl-md border border-violet-500/15 bg-card/80 px-4 py-3 text-xs text-muted-foreground">
+                <Sparkles className="size-3.5 animate-pulse text-violet-500" />
+                <span>面试官正在思考下一轮追问…</span>
+              </div>
+            </div>
           )}
         </CardContent>
       </Card>
 
+      {/* Studio Input Console (ACTIVE) OR Evaluation Report (ENDED) */}
       {status === "ACTIVE" ? (
-        <div className="space-y-2">
+        <div className="surface-card space-y-3 rounded-2xl border border-violet-500/15 p-4 sm:p-5">
           <Textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -205,39 +387,57 @@ export function MockInterviewChat({
             }
             rows={4}
             disabled={sending}
+            className="resize-y rounded-xl"
           />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={handleSend} disabled={sending || !input.trim()}>
-              {sending ? "发送中..." : "发送"}
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                onClick={handleSend}
+                disabled={sending || !input.trim()}
+                className="gap-1.5 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-[0_6px_16px_-6px_rgba(124,58,237,0.6)] hover:from-violet-700 hover:to-indigo-700"
+              >
+                <SendHorizontal className="size-3.5" />
+                {sending ? "发送中..." : "发送回答"}
+              </Button>
+              <Button
+                type="button"
+                variant={recorder ? "destructive" : "outline"}
+                onClick={handleMic}
+                disabled={sending || transcribing}
+                className={cn(
+                  !recorder && "border-violet-500/25 hover:border-violet-500/45 hover:bg-violet-500/[0.06]"
+                )}
+              >
+                {transcribing ? (
+                  <>
+                    <Loader2 className="mr-1.5 size-4 animate-spin" />
+                    转写中...
+                  </>
+                ) : recorder ? (
+                  <>
+                    <Square className="mr-1.5 size-4" />
+                    停止（{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}）
+                  </>
+                ) : (
+                  <>
+                    <Mic className="mr-1.5 size-4 text-violet-600 dark:text-violet-300" />
+                    说
+                  </>
+                )}
+              </Button>
+            </div>
+
             <Button
-              type="button"
-              variant={recorder ? "destructive" : "outline"}
-              onClick={handleMic}
-              disabled={sending || transcribing}
+              variant="outline"
+              onClick={handleEnd}
+              disabled={ending || !!recorder}
+              className="gap-1.5"
             >
-              {transcribing ? (
-                <>
-                  <Loader2 className="mr-1.5 size-4 animate-spin" />
-                  转写中...
-                </>
-              ) : recorder ? (
-                <>
-                  <Square className="mr-1.5 size-4" />
-                  停止（{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}）
-                </>
-              ) : (
-                <>
-                  <Mic className="mr-1.5 size-4" />
-                  说
-                </>
-              )}
-            </Button>
-            <Button variant="outline" onClick={handleEnd} disabled={ending || !!recorder}>
-              {ending ? "生成反馈中..." : "结束面试"}
+              <Flag className="size-3.5" />
+              {ending ? "生成复盘中..." : "结束面试"}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs leading-relaxed text-muted-foreground">
             {recorder
               ? "正在录音，说完点「停止」。真实面试一道题一般 1-2 分钟。"
               : includeCoding
@@ -247,35 +447,92 @@ export function MockInterviewChat({
         </div>
       ) : (
         feedback && (
-          <Card>
-            <CardContent className="space-y-3 pt-6">
-              <div className="flex items-baseline gap-3">
-                <span className="text-3xl font-semibold tabular-nums">
-                  {feedback.overallScore}
-                </span>
-                <span className="text-sm text-muted-foreground">/ 100</span>
+          <Card className="surface-card relative overflow-hidden rounded-2xl border-violet-500/25">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-violet-500 via-indigo-400 to-emerald-400"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-20 right-0 h-44 w-72 rounded-full opacity-35 blur-3xl"
+              style={{
+                background:
+                  "radial-gradient(circle, var(--mod-glow-1, #c084fc), transparent 72%)",
+              }}
+            />
+            <CardContent className="relative space-y-5 px-5 py-6 sm:px-6">
+              {/* Hero Score + Summary */}
+              <div className="flex flex-col gap-4 border-b border-foreground/[0.07] pb-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="grid size-7 place-items-center rounded-lg bg-violet-500/15 text-violet-600 dark:text-violet-300">
+                      <Award className="size-4" />
+                    </span>
+                    <span className="text-sm font-semibold tracking-tight text-foreground">
+                      演播室复盘报告
+                    </span>
+                    <Badge variant="outline" className={cn("rounded-full text-[11px]", scoreTier.tone)}>
+                      {scoreTier.label}
+                    </Badge>
+                  </div>
+                  <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+                    {feedback.summary}
+                  </p>
+                </div>
+
+                <div className="shrink-0 rounded-2xl border border-violet-500/20 bg-violet-500/[0.07] px-5 py-3 text-right">
+                  <p className="text-[11px] font-medium text-muted-foreground">综合表现评分</p>
+                  <div className="mt-0.5 flex items-baseline justify-end gap-1.5">
+                    <span className="text-4xl font-bold tracking-tight text-foreground tabular-nums">
+                      {feedback.overallScore}
+                    </span>
+                    <span className="text-sm font-medium text-muted-foreground">/ 100</span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-28 overflow-hidden rounded-full bg-foreground/[0.08]">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-violet-500 via-indigo-500 to-emerald-500"
+                      style={{ width: `${Math.min(100, Math.max(0, feedback.overallScore))}%` }}
+                    />
+                  </div>
+                </div>
               </div>
-              <p className="text-sm">{feedback.summary}</p>
-              {feedback.strengths.length > 0 && (
-                <div>
-                  <p className="text-sm font-medium">表现好的地方</p>
-                  <ul className="list-inside list-disc text-sm text-muted-foreground">
-                    {feedback.strengths.map((s, i) => (
-                      <li key={i}>{s}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {feedback.improvements.length > 0 && (
-                <div>
-                  <p className="text-sm font-medium">需要改进</p>
-                  <ul className="list-inside list-disc text-sm text-muted-foreground">
-                    {feedback.improvements.map((s, i) => (
-                      <li key={i}>{s}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+
+              {/* Strengths & Improvements 2-Col */}
+              <div className="grid gap-4 md:grid-cols-2">
+                {feedback.strengths.length > 0 && (
+                  <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] p-4">
+                    <p className="mb-2.5 flex items-center gap-1.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2 className="size-4" />
+                      表现好的地方
+                    </p>
+                    <ul className="space-y-2 text-sm leading-relaxed text-foreground/85">
+                      {feedback.strengths.map((s, i) => (
+                        <li key={i} className="flex items-start gap-2">
+                          <span className="mt-2 size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                          <span>{s}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {feedback.improvements.length > 0 && (
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.05] p-4">
+                    <p className="mb-2.5 flex items-center gap-1.5 text-sm font-semibold text-amber-700 dark:text-amber-300">
+                      <Target className="size-4" />
+                      需要改进的方向
+                    </p>
+                    <ul className="space-y-2 text-sm leading-relaxed text-foreground/85">
+                      {feedback.improvements.map((s, i) => (
+                        <li key={i} className="flex items-start gap-2">
+                          <span className="mt-2 size-1.5 shrink-0 rounded-full bg-amber-500" />
+                          <span>{s}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
             </CardContent>
           </Card>
         )

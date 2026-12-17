@@ -37,58 +37,61 @@ export function ResumeComparisonCard({
   if (rows.length === 0) return null;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-1.5 text-base">
-          <FlaskConical className="size-4" />
+    <Card className="surface-card rounded-2xl">
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-base tracking-tight">
+          <span className="grid size-7 place-items-center rounded-lg bg-cyan-500/12 text-cyan-600 dark:bg-cyan-400/15 dark:text-cyan-300">
+            <FlaskConical className="size-4" />
+          </span>
           简历版本 A/B 对比
         </CardTitle>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           按简历版本拆出投递/笔试/面试/Offer 各阶段的转化，看哪个版本实际更能打
         </p>
       </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="overflow-x-auto rounded-md border">
+      <CardContent className="space-y-3.5">
+        <div className="overflow-x-auto rounded-xl border border-foreground/[0.07]">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-                <th className="px-2 py-1.5 font-medium">简历版本</th>
-                <th className="px-2 py-1.5 font-medium">投递</th>
-                <th className="px-2 py-1.5 font-medium">笔试</th>
-                <th className="px-2 py-1.5 font-medium">面试</th>
-                <th className="px-2 py-1.5 font-medium">Offer</th>
+              <tr className="border-b border-foreground/[0.07] bg-foreground/[0.03] text-left text-xs text-muted-foreground">
+                <th className="px-3.5 py-2.5 font-medium">简历版本</th>
+                <th className="px-3 py-2.5 font-medium">投递</th>
+                <th className="px-3 py-2.5 font-medium">笔试</th>
+                <th className="px-3 py-2.5 font-medium">面试</th>
+                <th className="px-3 py-2.5 font-medium">Offer</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.name} className="border-b last:border-b-0">
-                  <td className="px-2 py-1.5 align-top font-medium">
+                <tr key={r.name} className="border-b border-foreground/[0.06] last:border-b-0 hover:bg-foreground/[0.02]">
+                  <td className="px-3.5 py-2.5 align-middle font-semibold text-foreground">
                     {r.name}
                     {r.smallSample && (
-                      <Badge variant="outline" className="ml-1.5 text-xs">
+                      <Badge variant="outline" className="ml-1.5 rounded-full text-[10.5px]">
                         样本少
                       </Badge>
                     )}
                   </td>
-                  <td className="px-2 py-1.5 align-top">{r.total}</td>
-                  <td className="px-2 py-1.5 align-top">
-                    {r.assessment}
-                    <span className="text-xs text-muted-foreground">
-                      {" "}
+                  <td className="px-3 py-2.5 align-middle font-semibold tabular-nums">{r.total}</td>
+                  <td className="px-3 py-2.5 align-middle tabular-nums">
+                    <span className="font-medium">{r.assessment}</span>
+                    <span className="ml-1 text-xs text-muted-foreground">
                       ({formatPercent(r.assessmentRate)})
                     </span>
                   </td>
-                  <td className="px-2 py-1.5 align-top">
-                    {r.interview}
-                    <span className="text-xs text-muted-foreground">
-                      {" "}
-                      ({formatPercent(r.interviewRate)})
-                    </span>
+                  <td className="px-3 py-2.5 align-middle tabular-nums">
+                    <div className="flex items-center gap-2">
+                      <span>
+                        <span className="font-semibold text-foreground">{r.interview}</span>
+                        <span className="ml-1 text-xs text-pink-700 dark:text-pink-300">
+                          ({formatPercent(r.interviewRate)})
+                        </span>
+                      </span>
+                    </div>
                   </td>
-                  <td className="px-2 py-1.5 align-top">
-                    {r.offers}
-                    <span className="text-xs text-muted-foreground">
-                      {" "}
+                  <td className="px-3 py-2.5 align-middle tabular-nums">
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-300">{r.offers}</span>
+                    <span className="ml-1 text-xs text-muted-foreground">
                       ({formatPercent(r.offerRate)})
                     </span>
                   </td>
@@ -110,9 +113,13 @@ export function ResumeComparisonCard({
               {loading ? "分析中..." : "AI 分析对比"}
             </Button>
           ) : (
-            <div className="space-y-2 rounded-md bg-muted/40 p-2">
-              <p className="text-sm">{narrative}</p>
-              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={loading} onClick={generate}>
+            <div className="relative space-y-2 overflow-hidden rounded-xl border border-pink-500/20 bg-gradient-to-r from-pink-500/[0.06] via-card/60 to-cyan-500/[0.05] py-3 pr-3.5 pl-4">
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-pink-500 to-cyan-400"
+              />
+              <p className="text-sm leading-relaxed text-foreground/90">{narrative}</p>
+              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground" disabled={loading} onClick={generate}>
                 {loading ? "重新分析中..." : "重新分析"}
               </Button>
             </div>

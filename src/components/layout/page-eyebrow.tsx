@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import { TOOL_LINKS } from "@/lib/nav-tools";
 
 const SECTIONS: { label: string; prefixes: string[] }[] = [
-  { label: "今日与日程", prefixes: ["/dashboard", "/calendar"] },
-  { label: "找岗与网申", prefixes: ["/leads", "/pool", "/browser", "/applications"] },
-  { label: "材料与备考", prefixes: ["/resumes", "/mock-interview", "/insights"] },
+  { label: "工作台", prefixes: ["/dashboard", "/calendar"] },
+  { label: "网申战线", prefixes: ["/leads", "/pool", "/lists", "/browser", "/applications"] },
+  { label: "备考与成长", prefixes: ["/resumes", "/mock-interview", "/insights"] },
   { label: "设置", prefixes: ["/settings"] },
 ];
 
@@ -24,8 +24,15 @@ export function PageEyebrow() {
   // No router (a page drawn outside the app, as in a test): no section line.
   const section = sectionOf(usePathname() ?? "");
   if (!section) return null;
-  const className = "page-eyebrow mb-1.5 inline-flex items-center gap-1.5 text-[11.5px] font-medium tracking-wide text-muted-foreground/80";
-  const dot = <span aria-hidden="true" className="size-1.5 rounded-full bg-primary/70" />;
+  const className =
+    "page-eyebrow mb-1.5 inline-flex items-center gap-1.5 text-[11.5px] font-medium tracking-wide text-muted-foreground/85";
+  const dot = (
+    <span
+      aria-hidden="true"
+      className="size-1.5 rounded-full"
+      style={{ backgroundColor: "var(--mod-accent, var(--primary))" }}
+    />
+  );
   return section.href ? (
     <Link href={section.href} className={`${className} hover:text-foreground`}>
       {dot}
