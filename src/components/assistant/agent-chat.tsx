@@ -142,7 +142,9 @@ export type AgentPageContext = {
 };
 
 /** What the browser reports after 小欧's 「帮我填完」 (自动领航 or one page). */
-export type AgentFillReport = { message: string; missed: string[]; phase?: string; pages?: number };
+export type AgentFillReport = { message: string; missed: string[]; phase?: string; pages?: number; skippedModules?: string[] };
+/** Marks a 自查 item in a module left out of 填写范围: shown to the applicant, not repaired by 小欧. */
+export const OUT_OF_SCOPE = "（没勾选的模块，留给你填）";
 
 type TurnResult =
   | { ok: true; reply: string; actions: AssistantAction[]; drafts: PageDraft[]; steps: AgentStep[]; notices: string[]; refs: string; fillPage?: boolean }
@@ -688,6 +690,7 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
   async function fillPageThenFinish(history: AssistantChatMessage[]) {
     if (!onFillPage) return;
     let convo = history;
+    let scopeNote = "";
     for (let round = 0; round < 4; round++) {
       setLive({ steps: [], note: round ? "接着往下填（不会提交）…" : "正在填写这份网申（会自己点下一步，不会提交）…", text: "", thought: "" });
       const report = await onFillPage().catch(() => null);
@@ -702,6 +705,8 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
       // filled and checked first; the code itself is the applicant's.
       const otp = /^paused_otp/.test(report.phase || "");
       const missed = report.missed.filter((label) => !/验证码|校验码|动态码|verification\s*code|otp/i.test(label)).slice(0, 40);
+      // 填写范围 holds for 小欧 as well: modules left unticked are the applicant's.
+      if (report.skippedModules?.length) scopeNote = `\n这次只填我在「填写范围」里勾选的模块；没勾选的（${report.skippedModules.join("、")}）一栏都别写，也不用列给我。`;
       const where = report.pages ? `（领航走了 ${report.pages} 步${atSubmit ? "，已到提交前" : ""}）` : "";
       const notice = `（网申浏览器回报${where}）${report.message.slice(0, 600)}${missed.length ? `\n这一页还空着的栏目：\n${missed.map((label) => `- ${label}`).join("\n")}` : ""}`;
       addMessage("user", notice);
@@ -709,8 +714,8 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
         addMessage("assistant", "网站要你先登录、输验证码或过人机验证，这一步得你自己来。弄好后跟我说「继续」，我接着帮你填。");
         return;
       }
-      if (!missed.length && (atSubmit || otp)) return void (await selfCheck(convo, otp));
-      const ask = `${notice}\n\n请把上面空着的栏目里，能根据我的简历、网申资料和我说过的事可靠回答的，用 draft_page_answers 写出来（question 照抄栏目名，选项题严格照抄选项；页面上还有其他没填的必填项也一起看）；资料里确实没有的别编；身份证号、家庭成员、内推码、协议勾选这类，库里存了的网申浏览器会直接填，没存的告诉我去「网申资料」哪一栏（家庭成员 / 证件信息 / 内推码保险箱）存一次、或在「填写设置」里打开「协议也帮我勾」，以后就不用再管。最后用一句话列出要我自己填的。不要提交。`;
+      if (!missed.length && (atSubmit || otp)) return void (await selfCheck(convo, otp, scopeNote));
+      const ask = `${notice}${scopeNote}\n\n请把上面空着的栏目里，能根据我的简历、网申资料和我说过的事可靠回答的，用 draft_page_answers 写出来（question 照抄「·」后面的栏目名，section 填「·」前面的模块名，比如实习经历第 2 段的「描述」就对应资料里第 2 段实习；选项题严格照抄选项；${scopeNote ? "我勾选的模块里" : "页面上"}还有其他没填的必填项也一起看）；先查我的网申资料和简历再写；同一模块有几段（比如 3 段实习都有「所在部门」），就按页面上的顺序一段写一条、question 都写同一个栏目名，会依次填进第 1、2、3 段，不用纠结怎么区分；别把实习的内容写进项目；资料里确实没有的别编；身份证号、家庭成员、内推码、协议勾选这类，库里存了的网申浏览器会直接填，没存的告诉我去「网申资料」哪一栏（家庭成员 / 证件信息 / 内推码保险箱）存一次、或在「填写设置」里打开「协议也帮我勾」，以后就不用再管。最后用一句话列出要我自己填的。不要提交。`;
       const res = await runTurn(ask, convo, undefined, undefined, true);
       if (!res.ok) {
         if (!res.aborted) addMessage("assistant", res.message);
@@ -719,14 +724,14 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
       const id = addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined);
       convo = [...convo, { role: "user", content: notice }, { role: "assistant", content: res.reply }];
       if (res.drafts.length) await fillAllDrafts(id, res.drafts, []);
-      if (atSubmit || otp || !res.drafts.length) return void (await selfCheck(convo, otp));
+      if (atSubmit || otp || !res.drafts.length) return void (await selfCheck(convo, otp, scopeNote));
     }
-    await selfCheck(convo);
+    await selfCheck(convo, false, scopeNote);
   }
 
   // Filled: 小欧 checks the page itself (必填空项、校验报错、没勾的协议), fixes what it reliably can once,
   // checks again, and only what is still left goes to the user to do by hand.
-  async function selfCheck(convo: AssistantChatMessage[], otp = false) {
+  async function selfCheck(convo: AssistantChatMessage[], otp = false, scopeNote = "") {
     const codeNote = otp ? "\n还差网站的验证码：点页面上的「获取验证码」，把手机收到的码填进去，然后跟我说「继续」，我接着往下走。" : "";
     if (!onCheckPage) {
       addMessage("assistant", "这份网申填到提交前了。请从头核对一遍再自己点提交——我不会替你提交。");
@@ -735,10 +740,12 @@ export function AgentChat({ header, pageContext, routeContext, captureBrowserScr
     setLive({ steps: [], note: "填完了，我再从头核对一遍…", text: "", thought: "" });
     let issues = (await onCheckPage().catch(() => null))?.filter((item) => !(otp && /验证码|校验码|动态码/.test(item))) ?? null;
     setLive({ steps: [], note: "", text: "", thought: "" });
-    if (issues?.length) {
-      const notice = `（自查）这一页还有这些问题：\n${issues.slice(0, 30).map((item) => `- ${item}`).join("\n")}`;
+    // Items in an unticked module are only listed; 小欧 fixes the rest.
+    const fixable = issues?.filter((item) => !item.endsWith(OUT_OF_SCOPE)) ?? [];
+    if (fixable.length) {
+      const notice = `（自查）这一页还有这些问题：\n${fixable.slice(0, 30).map((item) => `- ${item}`).join("\n")}`;
       addMessage("user", notice);
-      const res = await runTurn(`${notice}\n\n能根据我的简历、网申资料可靠修好或补上的，用 draft_page_answers 写出来（question 照抄栏目名，选项题照抄选项，按报错要求改格式）；改不了的别编。不要提交。`, convo, undefined, undefined, true);
+      const res = await runTurn(`${notice}${scopeNote}\n\n能根据我的简历、网申资料可靠修好或补上的，用 draft_page_answers 写出来（question 照抄栏目名，section 写所属模块，选项题照抄选项，按报错要求改格式）；改不了的别编。不要提交。`, convo, undefined, undefined, true);
       if (res.ok) {
         const id = addMessage("assistant", res.reply, res.actions, res.steps, res.notices, res.drafts, res.refs || undefined);
         if (res.drafts.length) {

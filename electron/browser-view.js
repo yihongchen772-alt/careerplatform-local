@@ -82,6 +82,7 @@ const {
   formSkeleton,
   sectionGroup,
   sectionOrdinal,
+  fieldModule,
   snapshotFormStructure,
   applyAutofillPlan, focusFormField, highlightUnfilledFields, collectApplicationFields, readCurrentApplicationFields, validatePageFields, suggestValidationRepair,
   trackUserEdits,
@@ -2915,22 +2916,30 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
   // Settings → 浏览器插件: put an unpacked copy of the extension in a stable,
   // visible folder Chrome can keep loading across app updates, and show it,
   // for chrome://extensions → 加载已解压的扩展程序.
-  async function fillSingleFieldByLabel(tab, label, value, overwrite = false, preScanned = null) {
+  async function fillSingleFieldByLabel(tab, label, value, overwrite = false, preScanned = null, { section = "", modules = null } = {}) {
     const wc = tab.view.webContents;
     const { fields, frameById } = preScanned || (await scanAllFrames(wc));
     const norm = (text) => String(text || "").normalize("NFKC").replace(/[\s*＊:：?？。.，,、（）()「」“”"'【】\[\]]/g, "").toLowerCase();
-    const want = norm(label);
-    const boxes = fields.filter((field) => field.type !== "file" && field.type !== "password");
+    // 小欧 may write 「实习经历 · 描述」 as one label: the part before the dot is the section.
+    const dotted = String(label).split(/\s*[·•]\s*/);
+    const wantSection = norm(section || (dotted.length > 1 ? dotted.slice(0, -1).join("") : ""));
+    const want = norm(dotted.length > 1 ? dotted[dotted.length - 1] : label);
+    // Modules left out of 填写范围 stay untouched, whoever drafted the answer.
+    const allowed = Array.isArray(modules) && modules.length ? new Set(modules) : null;
+    const boxes = fields.filter((field) => field.type !== "file" && field.type !== "password" && (!allowed || allowed.has(fieldModule(field))));
     const matchesExact = boxes.filter((item) => norm(item.label) === want);
-    const matchesFuzzy = matchesExact.length
+    const matchesLabel = matchesExact.length
       ? matchesExact
       : boxes.filter((item) => {
           const own = norm(item.label);
           return own.length >= 2 && (own.includes(want.slice(0, 24)) || want.includes(own));
         });
+    // 实习、项目、获奖 all have a 「描述」: the box under the named section wins.
+    const inSection = wantSection ? matchesLabel.filter((item) => { const own = norm(item.section); return own && (own.includes(wantSection) || wantSection.includes(own)); }) : [];
+    const matchesFuzzy = inSection.length ? inSection : matchesLabel;
     // Prefer an unfilled matching field first so multi-entry sections don't collide blindly.
     const field = matchesFuzzy.find((item) => !item.hasValue) || matchesFuzzy[0];
-    if (!field) return { ok: false, reason: "没在页面上找到这一栏，可能换页了；可以复制后自己粘贴" };
+    if (!field) return { ok: false, reason: allowed && fields.some((item) => norm(item.label) === want) ? "这一栏不在你勾选的填写范围里，已跳过" : "没在页面上找到这一栏，可能换页了；可以复制后自己粘贴" };
     if (field.hasValue && !overwrite) return { ok: false, needsConfirm: true };
     const frame = frameById.get(field.id);
     if (field.hasValue && field.tag !== "custom-select" && field.tag !== "radio" && field.tag !== "select") {
@@ -2971,15 +2980,15 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
 
   // 小欧's 「填进这一栏」: one drafted answer into the page box with that
   // question. A box already holding text is only replaced when asked.
-  handle("browser:fill-field", async (_e, label, value, overwrite = false) => {
+  handle("browser:fill-field", async (_e, label, value, overwrite = false, section = "") => {
     const tab = activeTab();
     if (!tab) throw new Error("先打开网申页面");
     if (typeof label !== "string" || typeof value !== "string" || !value.trim() || value.length > 20000) throw new Error("回答内容不对");
-    return fillSingleFieldByLabel(tab, label, value, overwrite);
+    return fillSingleFieldByLabel(tab, label, value, overwrite, null, { section: typeof section === "string" ? section.slice(0, 80) : "" });
   });
 
   // Batch fill drafted fields proposed by 小欧 (textboxes, selects, dates, essays).
-  handle("browser:fill-fields", async (_e, items) => {
+  handle("browser:fill-fields", async (_e, items, options = {}) => {
     const tab = activeTab();
     if (!tab) throw new Error("先打开网申页面");
     if (!Array.isArray(items) || !items.length) return { filled: [], skipped: [] };
@@ -2992,7 +3001,15 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       const label = typeof raw?.label === "string" ? raw.label.trim() : "";
       const value = typeof raw?.value === "string" ? raw.value.trim() : "";
       if (!label || !value || value.length > 20000) continue;
-      const res = await fillSingleFieldByLabel(tab, label, value, !!raw?.overwrite, scan);
+      const modules = Array.isArray(options?.modules) ? options.modules.filter((id) => typeof id === "string").slice(0, 20) : null;
+      const where = { section: typeof raw?.section === "string" ? raw.section.slice(0, 80) : "", modules };
+      let res = await fillSingleFieldByLabel(tab, label, value, !!raw?.overwrite, scan, where);
+      // Another scan (自动填每一页 right after 领航 stopped) renumbers the boxes: look again once.
+      if (!res.ok && !res.needsConfirm) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        scan = await scanAllFrames(wc);
+        res = await fillSingleFieldByLabel(tab, label, value, !!raw?.overwrite, scan, where);
+      }
       if (res.ok) {
         filled.push({ label: res.label || label, value, section: res.section });
         // Only dropdown/radio choices can mount dependent fields — avoid rescanning the whole page after plain textboxes.

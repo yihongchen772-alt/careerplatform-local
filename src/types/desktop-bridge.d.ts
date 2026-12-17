@@ -297,8 +297,8 @@ export type DesktopBridge = {
   /** Writes text to the system clipboard (navigator.clipboard fails while the page view has focus). */
   copyText(text: string): Promise<void>;
   /** 小欧's 「填进这一栏」: writes an answer into the box with this question label. */
-  fillField(label: string, value: string, overwrite?: boolean): Promise<{ ok: boolean; needsConfirm?: boolean; reason?: string; label?: string; section?: string; contextKey?: string }>;
-  fillFields?(items: { label: string; value: string; overwrite?: boolean }[]): Promise<{ filled: { label: string; value: string; section?: string }[]; skipped: { label: string; reason: string; needsConfirm?: boolean }[]; contextKey?: string }>;
+  fillField(label: string, value: string, overwrite?: boolean, section?: string): Promise<{ ok: boolean; needsConfirm?: boolean; reason?: string; label?: string; section?: string; contextKey?: string }>;
+  fillFields?(items: { label: string; value: string; section?: string; overwrite?: boolean }[], options?: { modules?: DesktopBridgeAutofillModule[] }): Promise<{ filled: { label: string; value: string; section?: string }[]; skipped: { label: string; reason: string; needsConfirm?: boolean }[]; contextKey?: string }>;
   clearMarks(): Promise<void>;
   capturePage(): Promise<DesktopBridgeCapturedPage>;
   exportFormStructure(): Promise<{ path: string; fields: number; frames: number }>;

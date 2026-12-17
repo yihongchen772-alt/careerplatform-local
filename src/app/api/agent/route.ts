@@ -264,7 +264,9 @@ export async function POST(request: Request) {
   const message = parsed.data.message || (images?.length ? "请帮我看看这些图片，提取关键信息并告诉我下一步建议。" : "");
   if (!message) return Response.json({ error: "说点什么或发张图吧" }, { status: 400 });
   const activeMode: AgentMode = mode ?? "general";
-  const effectiveThinking = routeThinkingDepth({
+  // 一键填写's follow-ups (fill the gaps from the profile, fix what the self-check found) need speed,
+  // not long reasoning: DeepSeek's thinking alone took minutes on a 网申 with 5 projects.
+  const effectiveThinking = autoFollowUp ? "fast" : routeThinkingDepth({
     message,
     mode: activeMode,
     requested: thinking,

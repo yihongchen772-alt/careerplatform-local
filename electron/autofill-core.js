@@ -6533,7 +6533,13 @@ async function clickAddBlock(group, dryRun = false) {
       let sibling = node.previousElementSibling;
       for (let hops = 0; sibling && hops < 8; hops++, sibling = sibling.previousElementSibling) {
         if (sibling.querySelector("input, select, textarea, .card, [class*='card']")) continue;
-        if (sibling.children && sibling.children.length > 1 && !/^H[1-6]$/.test(sibling.tagName)) continue;
+        if (sibling.children && sibling.children.length > 1 && !/^H[1-6]$/.test(sibling.tagName)) {
+          // 飞书: the module name sits in a title box next to an (empty) description line.
+          const title = sibling.querySelector("h1, h2, h3, h4, h5, legend, [class*='title'], [class*='Title']");
+          const titleText = title ? (title.textContent || "").replace(/\s+/g, " ").trim() : "";
+          if (titleText && titleText.length <= 40) return titleText;
+          continue;
+        }
         const text = (sibling.textContent || "").replace(/\s+/g, " ").trim();
         if (text && text.length <= 100) return text;
       }

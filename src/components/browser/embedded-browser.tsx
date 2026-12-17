@@ -59,7 +59,7 @@ import { AutopilotBar } from "@/components/browser/autopilot-bar";
 import type { AutopilotMode, AutopilotTabState, AutopilotValidationReport } from "@/lib/autopilot-engine";
 import { BATCH_APPLY_STORAGE_KEY } from "@/lib/batch-apply";
 import { RECRUITMENT_TYPES, RECRUITMENT_TYPE_META, resolveRecruitmentType, type RecruitmentType } from "@/lib/recruitment-track";
-import { AgentChat, type AgentFillReport, type AgentPageContext, type PageDraft } from "@/components/assistant/agent-chat";
+import { AgentChat, OUT_OF_SCOPE, type AgentFillReport, type AgentPageContext, type PageDraft } from "@/components/assistant/agent-chat";
 import type {
   DesktopBridgeAutofillModule,
   DesktopBridgeAutofillOptions,
@@ -446,13 +446,17 @@ export function EmbeddedBrowser({
   const autopilotWaitersRef = useRef(new Map<number, (state: AutopilotTabState) => void>());
   const fillPageForAgent = useCallback(async (): Promise<AgentFillReport | null> => {
     const tabId = activeIdRef.current;
-    if (!bridge || tabId === null || busyTabsRef.current.has(tabId) || !fillModules.length) return null;
+    if (!bridge || tabId === null || !fillModules.length) return null;
+    // A fill already running on this tab (自动填每一页 right after the page opened): wait for it, then go on.
+    for (let waited = 0; busyTabsRef.current.has(tabId) && waited < 120_000; waited += 500) await new Promise((resolve) => setTimeout(resolve, 500));
+    if (busyTabsRef.current.has(tabId) || activeIdRef.current !== tabId) return null;
     const leftEmpty = (status: DesktopBridgeAutofillStatus | null | undefined) => [...new Set((status?.details || [])
       // Everything still empty goes to 小欧 (身份证、家庭成员、内推码 included: it fills from 库 or says where to save it);
       // only what the user typed or the page already had stays out.
       .filter((d) => d.source === "manual" && !/保持不动|页面已有内容|选不到时才/.test(d.state))
       .map((d) => d.label)
       .filter(Boolean))];
+    const skippedModules = FILL_MODULES.filter(({ id }) => !fillModules.includes(id)).map(({ label }) => label);
     if (bridge.autopilotStart) {
       const stopped = new Promise<AutopilotTabState | null>((resolve) => {
         autopilotWaitersRef.current.set(tabId, resolve);
@@ -479,6 +483,7 @@ export function EmbeddedBrowser({
         missed: leftEmpty(tabStatusRef.current.get(tabId)),
         phase: ap.phase,
         pages: ap.stepCount,
+        skippedModules,
       };
     }
     const done = new Promise<DesktopBridgeAutofillStatus | null>((resolve) => {
@@ -488,7 +493,7 @@ export function EmbeddedBrowser({
     shortcutActionsRef.current?.triggerAutofill();
     const result = await done;
     if (!result || result.phase === "preview") return null;
-    return { message: result.message || "", missed: leftEmpty(result) };
+    return { message: result.message || "", missed: leftEmpty(result), skippedModules };
   }, [bridge, fillModules, resumeVersionId, variantChoice, positionId, expandBlocks, saveBlocks, agreeTerms]);
 
   const checkPageForAgent = useCallback(async (): Promise<string[] | null> => {
@@ -497,7 +502,9 @@ export function EmbeddedBrowser({
     const report = await bridge.autopilotValidate(tabId).catch(() => null);
     if (!report) return null;
     setValidationReports((prev) => ({ ...prev, [tabId]: report }));
-    return [...new Set(report.items.map((item) => `${item.label}：${item.message}`))];
+    // Boxes of a module left out of 填写范围 are the applicant's: listed for them, never fixed by 小欧.
+    const excluded = new Set((tabStatusRef.current.get(tabId)?.details || []).filter((d) => d.source === "excluded" && d.id).map((d) => d.id));
+    return [...new Set(report.items.map((item) => `${item.label}：${item.message}${excluded.has(item.id) ? OUT_OF_SCOPE : ""}`))];
   }, [bridge]);
 
   const persistApprovedDrafts = useCallback((items: { label: string; value: string; section?: string }[], contextKey?: string) => {
@@ -520,10 +527,10 @@ export function EmbeddedBrowser({
   const fillDraft = useCallback(async (draft: PageDraft) => {
     if (!bridge?.fillField) return false;
     try {
-      let res = await bridge.fillField(draft.question, draft.answer);
+      let res = await bridge.fillField(draft.question, draft.answer, false, draft.section);
       if (res.needsConfirm) {
         if (!window.confirm("这一栏已经有内容了，用小欧写的替换掉吗？")) return false;
-        res = await bridge.fillField(draft.question, draft.answer, true);
+        res = await bridge.fillField(draft.question, draft.answer, true, draft.section);
       }
       if (!res.ok) { toast.error(res.reason || "没填进去，可以复制后自己粘贴"); return false; }
       persistApprovedDrafts([{ label: res.label || draft.question, value: draft.answer, section: res.section || draft.section }], res.contextKey);
@@ -538,8 +545,12 @@ export function EmbeddedBrowser({
   const fillMultipleDrafts = useCallback(async (drafts: PageDraft[]): Promise<number[]> => {
     if (!drafts.length) return [];
     if (bridge?.fillFields) {
+      // A fill still running on this tab renumbers the page's boxes: let it finish first.
+      const tabId = activeIdRef.current;
+      for (let waited = 0; tabId !== null && busyTabsRef.current.has(tabId) && waited < 30_000; waited += 300) await new Promise((resolve) => setTimeout(resolve, 300));
       try {
-        const res = await bridge.fillFields(drafts.map((d) => ({ label: d.question, value: d.answer })));
+        // 填写范围 holds for 小欧 too: a module left unticked is never written into.
+        const res = await bridge.fillFields(drafts.map((d) => ({ label: d.question, value: d.answer, ...(d.section ? { section: d.section } : {}) })), fillModules.length < ALL_FILL_MODULES.length ? { modules: fillModules } : undefined);
         const filledIndices: number[] = [];
         const savedItems: { label: string; value: string; section?: string }[] = [];
         for (const item of res.filled) {
@@ -561,7 +572,7 @@ export function EmbeddedBrowser({
       if (await fillDraft(drafts[i])) indices.push(i);
     }
     return indices;
-  }, [bridge, fillDraft, persistApprovedDrafts]);
+  }, [bridge, fillDraft, persistApprovedDrafts, fillModules]);
 
   // 「接着问小欧」 from elsewhere opens 小欧 here, beside the page.
   useEffect(() => {

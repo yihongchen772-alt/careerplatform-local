@@ -300,7 +300,7 @@ export function parseProviderModels(model: string): string[] {
 type OpenAiContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 type OpenAiMessage = { role: string; content?: string | OpenAiContentPart[] | null; tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[]; tool_call_id?: string; reasoning_content?: string };
 
-async function openAiTurn({ config, system, messages, tools, timeoutMs = 60000, signal, onText, onThought }: ChatRequest, state: { modelIndex: number; visionNoticed?: boolean }, notice: (text: string) => void): Promise<ChatTurn> {
+async function openAiTurn({ config, system, messages, tools, timeoutMs = 60000, signal, thinking, onText, onThought }: ChatRequest, state: { modelIndex: number; visionNoticed?: boolean }, notice: (text: string) => void): Promise<ChatTurn> {
   if (config.provider === "gemini" || config.provider === "anthropic") throw new Error("not an OpenAI-compatible provider");
   const hasImages = messages.some((m) => m.role === "user" && (m.images?.length ?? 0) > 0);
   const configuredModels = parseProviderModels(config.model);
@@ -338,6 +338,8 @@ async function openAiTurn({ config, system, messages, tools, timeoutMs = 60000, 
       messages: wire,
       ...(tools.length ? { tools: tools.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters } })) } : {}),
       max_tokens: MAX_TOKENS,
+      // DeepSeek V4 thinks by default; a quick turn (filling 网申 gaps from the profile) skips it.
+      ...(config.provider === "deepseek" && !config.baseUrl && thinking === "fast" ? { thinking: { type: "disabled" } } : {}),
     };
     const retry429 = i === models.length - 1;
     let response = await post(url, { Authorization: `Bearer ${config.apiKey}` }, onText ? { ...body, stream: true } : body, timeoutMs, who(config, activeModel), { signal, retry429 });
@@ -347,6 +349,13 @@ async function openAiTurn({ config, system, messages, tools, timeoutMs = 60000, 
       await response.body?.cancel().catch(() => {});
       response = await post(url, { Authorization: `Bearer ${config.apiKey}` }, body, timeoutMs, who(config, activeModel), { signal, retry429 });
       streaming = false;
+    }
+    // A model that doesn't know the switch: ask again without it.
+    if (response.status === 400 && "thinking" in body) {
+      await response.body?.cancel().catch(() => {});
+      delete (body as { thinking?: unknown }).thinking;
+      response = await post(url, { Authorization: `Bearer ${config.apiKey}` }, onText ? { ...body, stream: true } : body, timeoutMs, who(config, activeModel), { signal, retry429 });
+      streaming = !!onText;
     }
     if (!response.ok) {
       console.error(`[agent:${config.provider}:${activeModel}] ${response.status}`, (await response.text().catch(() => "")).slice(0, 500));

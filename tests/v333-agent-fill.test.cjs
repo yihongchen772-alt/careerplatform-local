@@ -91,7 +91,7 @@ test("the chat panel hands the fill to the browser, sends the report back once, 
   assert.match(chat, /async function selfCheck/);
   assert.match(chat, /还剩这些要你手动处理/);
   assert.match(chat, /paused_\(\?:login\|captcha\)/);
-  assert.match(chat, /selfCheck\(convo, otp\)/);
+  assert.match(chat, /selfCheck\(convo, otp, scopeNote\)/);
   assert.match(chat, /fillAllDrafts\(id, res\.drafts, \[\]\)/);
   const browser = fs.readFileSync(path.join(__dirname, "../src/components/browser/embedded-browser.tsx"), "utf8");
   assert.match(browser, /onFillPage=\{fillPageForAgent\}/);
