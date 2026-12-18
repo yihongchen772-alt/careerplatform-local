@@ -107,8 +107,153 @@ function isWebUrl(href: string): boolean {
   return /^https?:\/\//i.test(href);
 }
 
+const HTML_ENTITY_MAP: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  "#39": "'",
+  "#x27": "'",
+};
+
+function decodeHtmlEntities(raw: string): string {
+  return raw.replace(/&([a-z]+|#\d+|#x[\da-f]+);/gi, (full, entity: string) => {
+    const key = entity.toLowerCase();
+    if (key in HTML_ENTITY_MAP) return HTML_ENTITY_MAP[key];
+    if (key.startsWith("#x")) {
+      const code = Number.parseInt(key.slice(2), 16);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : full;
+    }
+    if (key.startsWith("#")) {
+      const code = Number.parseInt(key.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : full;
+    }
+    return full;
+  });
+}
+
+function stripHtmlAndArtifacts(raw: string, keepNewlines = false): string {
+  let text = String(raw ?? "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/<br\s*\/?>/gi, keepNewlines ? "\n" : " ")
+    .replace(/<\/?(?:p|div|li|tr|h[1-6])\b[^>]*>/gi, keepNewlines ? "\n" : " ")
+    .replace(/<\/?[a-z][a-z0-9-]*(?:\s+[^<>]*)?\/?>/gi, "");
+  text = decodeHtmlEntities(text);
+  // Strip stray leftover markdown emphasis / backticks that leak from uneven source text
+  text = text.replace(/\*{2,}|__|`/g, "");
+  if (keepNewlines) {
+    return text
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*(?:>\s*)+/, "").replace(/[ \t\f\v]+/g, " ").trim())
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+  return text.replace(/\s+/g, " ").trim();
+}
+
 function cleanText(raw: string): string {
-  return raw.replace(/\s+/g, " ").trim();
+  return stripHtmlAndArtifacts(raw, false);
+}
+
+function trimEdgePunctuation(raw: string): string {
+  let s = cleanText(raw)
+    .replace(/^[\s|｜·•—–:：,;；]+|[\s|｜·•—–:：,;；]+$/g, "")
+    .trim();
+  const opens = (s.match(/[（(]/g) || []).length;
+  const closes = (s.match(/[）)]/g) || []).length;
+  if (closes > opens) s = s.replace(/[）)]\s*$/, "").trim();
+  if (opens > closes) s = s.replace(/^\s*[（(]/, "").trim();
+  return s;
+}
+
+/**
+ * Unified post-parse adapter so every card item (table / list / paragraph)
+ * displays cleanly and consistently regardless of messy source formatting.
+ */
+export function normalizeListItem(item: ParsedListItem): ParsedListItem {
+  const href = String(item.href ?? "").trim();
+  const linkText = cleanText(item.linkText ?? "");
+  const meaningfulLinkText = linkText && !isUrlLike(linkText) && !GENERIC_LINK_TEXT.test(linkText) ? linkText : "";
+
+  let title = trimEdgePunctuation(item.title ?? "");
+  let subtitle = trimEdgePunctuation(item.subtitle ?? "");
+  const group = trimEdgePunctuation(item.group ?? "");
+
+  if (!title || EMPTY_CELL.test(title) || isUrlLike(title)) {
+    title = subtitle || meaningfulLinkText || hostFallback(href) || "未命名岗位";
+    if (title === subtitle) subtitle = "";
+  }
+  if (subtitle && (EMPTY_CELL.test(subtitle) || subtitle === title || isUrlLike(subtitle))) {
+    subtitle = "";
+  }
+
+  // Deduplicate tags and promote overly long values to note/jdSummary so pills never break layout.
+  const tags: string[] = [];
+  const promotedNotes: string[] = [];
+  const seenTag = new Set<string>();
+  const normKey = (v: string) => v.replace(/\s+/g, "").toLowerCase();
+  const titleKey = normKey(title);
+  const subKey = normKey(subtitle);
+
+  for (const rawTag of Array.isArray(item.tags) ? item.tags : []) {
+    const tag = trimEdgePunctuation(rawTag);
+    if (!tag || EMPTY_CELL.test(tag) || isUrlLike(tag)) continue;
+    const key = normKey(tag);
+    if (key === titleKey || (subKey && key === subKey) || seenTag.has(key)) continue;
+    seenTag.add(key);
+    if (tag.length > 24 || tags.length >= 5) {
+      promotedNotes.push(tag);
+    } else {
+      tags.push(tag);
+    }
+  }
+
+  const rawJdFull = stripHtmlAndArtifacts(item.jdFull ?? "", true);
+  const rawNote = cleanText(item.note ?? "");
+  const rawJdSummary = cleanText(item.jdSummary ?? "");
+
+  let jdFull = rawJdFull;
+  if (promotedNotes.length > 0) {
+    const extra = promotedNotes.join(" · ");
+    jdFull = jdFull ? (jdFull.includes(extra) ? jdFull : `${extra}\n${jdFull}`) : extra;
+  }
+
+  let jdSummary = rawJdSummary || rawNote;
+  if (!jdSummary && jdFull) {
+    jdSummary = jdFull.replace(/\s+/g, " ").trim();
+  } else if (promotedNotes.length > 0 && !rawJdSummary && !rawNote) {
+    jdSummary = promotedNotes.join(" · ");
+  }
+  if (jdSummary.length > 150) {
+    jdSummary = `${jdSummary.slice(0, 148).trimEnd()}…`;
+  }
+  if (jdSummary && !jdFull && jdSummary.length > 95) {
+    jdFull = jdSummary;
+  }
+
+  const note = rawNote ? (rawNote.length > 150 ? `${rawNote.slice(0, 148).trimEnd()}…` : rawNote) : jdSummary;
+
+  return {
+    ...item,
+    group,
+    title,
+    subtitle,
+    tags,
+    note,
+    ...(jdSummary ? { jdSummary } : { jdSummary: undefined }),
+    ...(jdFull ? { jdFull } : { jdFull: undefined }),
+    href,
+    linkText: linkText || href,
+    mdLink: {
+      ...item.mdLink,
+      href,
+      text: linkText || item.mdLink.text,
+      ...(item.mdLink.company ? { company: trimEdgePunctuation(item.mdLink.company) } : {}),
+    },
+  };
 }
 
 function stripLeadingIcons(raw: string): string {
@@ -1059,5 +1204,5 @@ export function extractListItems(blocks: Block[]): ParsedListItem[] {
   };
 
   walk(blocks);
-  return items;
+  return items.map(normalizeListItem);
 }

@@ -2114,6 +2114,26 @@ export function EmbeddedBrowser({
 
   const zoomPercent = Math.round((activeTab?.zoomFactor ?? 1) * 100);
   const busy = autofilling;
+  // Allow a single Escape press to cancel an active autopilot or autofill run immediately.
+  useEffect(() => {
+    if (!bridge || (!activeAutopilotState?.running && !busy)) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+      if (target?.closest?.('[role="dialog"], [role="alertdialog"]')) return;
+      if (activeAutopilotState?.running && bridge.autopilotStop) {
+        e.preventDefault();
+        void bridge.autopilotStop(tabsState.activeId ?? undefined);
+      } else if (busy && bridge.cancelAutofill) {
+        e.preventDefault();
+        void bridge.cancelAutofill(tabsState.activeId ?? undefined);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeAutopilotState?.running, bridge, busy, tabsState.activeId]);
   const fillLabel = fillModules.length === ALL_FILL_MODULES.length ? "一键填写" : "填写所选模块";
   // 一键填写 is 小欧's job: 领航 through the whole 网申, then 小欧 fills what's left.
   const agentFills = !!bridge?.autopilotStart;

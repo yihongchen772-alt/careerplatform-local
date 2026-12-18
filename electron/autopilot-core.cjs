@@ -26,6 +26,9 @@ function createInitialAutopilotTabState(tabId, options = {}) {
     maxSteps: Math.max(1, Math.min(24, options?.maxSteps ?? MAX_AUTOPILOT_STEPS)),
     lastFingerprint: null,
     sameFingerprintCount: 0,
+    lastActionSignature: null,
+    sameActionCount: 0,
+    totalIterations: 0,
     filledFingerprints: [],
     uploadedFingerprints: [],
     healedFingerprints: [],
@@ -700,11 +703,34 @@ function decideNextAutopilotAction(snapshot, tabState) {
     };
   }
 
+  if ((tabState.sameActionCount || 0) >= 3) {
+    const reason = "连续多次执行相同操作但页面没有进展，已自动暂停以防反复循环，请检查当前页面后再决定是否继续";
+    return {
+      type: "PAUSE",
+      phase: "paused_user_input",
+      reason,
+      message: reason,
+    };
+  }
+
   if (tabState.sameFingerprintCount >= 2 && alreadyFilledHere) {
     const summary = formatValidationSummary(v.report, snapshot.fieldStats);
     const reason = summary
       ? `页面未前进到下一步：${summary}，请修复或定位处理后再继续`
       : "连续操作后页面未前进到下一步，请检查是否有遗漏必填项或网页校验拦截";
+    return {
+      type: "PAUSE",
+      phase: "paused_user_input",
+      reason,
+      message: reason,
+    };
+  }
+
+  if ((tabState.sameFingerprintCount || 0) >= 3) {
+    const summary = formatValidationSummary(v.report, snapshot.fieldStats);
+    const reason = summary
+      ? `页面多次未变化：${summary}，已暂停以防反复执行`
+      : "页面连续多次没有变化，已自动暂停以防反复执行，请检查页面后手动操作或点「继续」";
     return {
       type: "PAUSE",
       phase: "paused_user_input",

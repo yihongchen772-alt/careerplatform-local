@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "求职罗盘 · 网申助手",
   "short_name": "求职罗盘",
-  "version": "4.0.3",
+  "version": "4.0.4",
   "description": "在 Chrome / Edge 里用求职罗盘的网申资料一键填写校招网申、记录投递、同步进度。数据只在你电脑上的求职罗盘 App 里。",
   "minimum_chrome_version": "116",
   "action": {

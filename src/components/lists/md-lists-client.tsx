@@ -1186,9 +1186,9 @@ export function MdListsPanel({
                               {/* Row 3: Compact City / Salary / Rule Tags */}
                               {item.tags.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                                  {item.tags.map((tag) => (
+                                  {item.tags.map((tag, tagIdx) => (
                                     <span
-                                      key={tag}
+                                      key={`${tag}-${tagIdx}`}
                                       className="max-w-full truncate rounded bg-muted/75 px-1.5 py-px text-[10px] leading-tight text-muted-foreground"
                                     >
                                       {tag}

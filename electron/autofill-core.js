@@ -374,10 +374,19 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     }
     const tokenStr = attrTokens.join(" ");
     // 「emergencyContactPhone」 is someone else's phone: no label from it, so the box stays 他人信息 / 手填.
-    if (tokenStr && !/emergency|contact|family|parent|father|mother|spouse|guardian|referr|relative|sibling|kin\b|urgent/i.test(tokenStr)) {
+    // Plain 「contactPhone / contactMobile / contact_tel」 is the applicant's own phone on many Chinese ATS forms.
+    const isThirdPartyToken = /emergency|family|parent|father|mother|spouse|guardian|referr|relative|sibling|kin\b|urgent|friend|colleague|contact[_-]?(?:person|name|man|user)/i.test(tokenStr);
+    if (tokenStr && !isThirdPartyToken) {
       for (const [re, mapped] of ATTR_LABEL_HINTS) {
         if (re.test(tokenStr)) return mapped;
       }
+    }
+    const autoAttr = clean(el.getAttribute?.("autocomplete") || "");
+    if (!isThirdPartyToken && /^(?:(?:billing|shipping|home|mobile)\s+)?tel(?:-national)?$/i.test(autoAttr)) {
+      return "手机号";
+    }
+    if (el.tagName === "INPUT" && String(el.type || "").toLowerCase() === "tel" && !isThirdPartyToken && !/otp|captcha|code|verify|pass|landline|fax|ext|area/i.test(tokenStr)) {
+      return "手机号";
     }
     // 3. Concrete placeholder carrying explicit field noun (e.g. "请选择语言" / "请输入内推码").
     const ph = clean(el.getAttribute("placeholder") || el.getAttribute("data-placeholder") || el.querySelector?.("input")?.getAttribute("placeholder") || "");
@@ -890,6 +899,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
       label: labelFor(el),
       placeholder: clean(el.getAttribute("placeholder")),
       name: el.getAttribute("name") || "",
+      ...(clean(el.getAttribute("autocomplete") || "") ? { autocomplete: clean(el.getAttribute("autocomplete") || "") } : {}),
       section: sectionFor(el),
       // Already has something in it — the user (or the site) filled it; the
       // autofill leaves those alone rather than overwriting.
@@ -4763,7 +4773,7 @@ function isAutoParseAtsUrl(rawUrl) {
 
 const BASIC_FIELD_RULES = [
   { keys: ["姓名", "真实姓名", "full name", "legal name", "name"], not: /拼音|英文|外文|曾用名|别名|昵称|用户名|账号|登录|签名|pinyin|english|romani[sz]|alias|nick|preferred|user ?name|login|account|school|university|college|company|employer|organi[sz]ation|project|award|course|program|position|job|file|paper|patent|certificate|certification|journal/i, get: (p) => p.name },
-  { keys: ["手机", "电话", "联系电话", "联系方式", "phone number", "mobile phone", "mobile number", "phone", "mobile", "tel", "telephone", "cell"], not: /固定电话|座机|固话|家庭电话|办公电话|单位电话|传真|区号|分机|国家|地区代码|类型|归属地|运营商|landline|home phone|work phone|office phone|fax|area code|country|dialing|extension|device|type|carrier|operator/i, get: (p) => p.phone, phone: true },
+  { keys: ["手机", "电话", "联系电话", "联系方式", "phone number", "mobile phone", "mobile number", "mobile no", "phone no", "cell phone", "cellphone", "phone", "mobile", "tel", "telephone", "cell"], not: /固定电话|座机|固话|家庭电话|办公电话|单位电话|传真|区号|分机|国家|地区代码|类型|归属地|运营商|landline|home phone|work phone|office phone|fax|area code|country|dialing|extension|device|type|carrier|operator/i, get: (p) => p.phone, phone: true },
   { keys: ["邮箱", "电子邮件", "邮件地址", "email address", "email", "e-mail"], not: /mailing|postal|邮编|邮政/i, get: (p) => p.email },
   // A free 英文名 box (Eason / Yihong Chen) — not a first / last name split, which stays manual.
   { keys: ["英文名", "英文姓名", "英文名字", "english name"], not: /拼音|姓氏|first|last|given|family|surname/i, get: (p) => p.englishName, learn: "englishName" },
@@ -4970,9 +4980,18 @@ function basicKeyMatches(key, haystack) {
   return new RegExp(`(?:^|[^a-z])${word}(?:$|[^a-z])`).test(haystack);
 }
 
+function sanitizePhoneHintForNot(haystack) {
+  return String(haystack || "")
+    // Strip parenthetical hints explaining country/area code format so real phone boxes aren't rejected.
+    .replace(/[（(][^）)]*(?:无需|不用|不加|不含|不包括|不需要|请勿|中国大陆|大陆|\+\s*86|no\s+(?:country|area)|without\s+(?:country|area)|exclude\s+(?:country|area))[^）)]*[）)]/gi, " ")
+    .replace(/(?:无需|不用|不加|不含|不包括|不需要|请勿)(?:填写|输入|加)?(?:国际)?(?:国家|地区)?(?:代码|区号)/g, " ")
+    .replace(/\b(?:no|without|exclude)\s+(?:country|area|dialing)\s*code\b/gi, " ");
+}
+
 function basicRuleMatches(rule, field) {
   const haystack = fieldHaystack(field);
-  return rule.keys.some((key) => basicKeyMatches(key, haystack)) && !(rule.not && rule.not.test(haystack)) && (!rule.when || rule.when(field));
+  const notHaystack = rule.phone ? sanitizePhoneHintForNot(haystack) : haystack;
+  return rule.keys.some((key) => basicKeyMatches(key, haystack)) && !(rule.not && rule.not.test(notHaystack)) && (!rule.when || rule.when(field));
 }
 
 // A box that takes a paragraph: a textarea, a long limit, or a label asking to describe.
@@ -7664,9 +7683,19 @@ function fitToLimit(value, limit) {
 
 // A mainland mobile is wanted as its 11 digits by nearly every form;
 // anything else only loses its spacing when the box is too short for it.
+function toHalfWidthPhoneText(raw) {
+  return String(raw || "")
+    .replace(/[\uFF10-\uFF19]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/＋/g, "+")
+    .replace(/[－—–]/g, "-")
+    .replace(/（/g, "(")
+    .replace(/）/g, ")")
+    .trim();
+}
+
 function normalizePhone(field, value) {
-  const raw = String(value).trim();
-  const compact = raw.replace(/[\s\-()（）]/g, "");
+  const raw = toHalfWidthPhoneText(value);
+  const compact = raw.replace(/[\s\-()]/g, "");
   if (/^(?:\+?86)?1[3-9]\d{9}$/.test(compact)) {
     const bare11 = compact.replace(/^\+?86/, "");
     const hint = `${field?.placeholder || ""} ${field?.hint || ""}`;
@@ -7773,7 +7802,7 @@ function isPhoneCodeChoice(field) {
 // Deterministic answers for the phone type and country-code choices that
 // sit next to a mainland mobile number on English forms.
 function matchPhoneChoice(field, profile) {
-  if (!/^(?:\+?86)?1[3-9]\d{9}$/.test(String(profile.phone || "").replace(/[\s\-()（）]/g, ""))) return null;
+  if (!/^(?:\+?86)?1[3-9]\d{9}$/.test(toHalfWidthPhoneText(profile.phone || "").replace(/[\s\-()]/g, ""))) return null;
   const text = fieldHaystack(field);
   if (/country.{0,12}code|phone.{0,6}code|dialing code|国家.{0,4}代码|地区.{0,4}代码|国际区号|国家\/地区号码/.test(text)) {
     if (field.options) return field.options.filter((option) => /\+\s*86(?!\d)|中国大陆|^中国|china/i.test(option) && !/香港|澳门|台湾|hong kong|macau|macao|taiwan/i.test(option)).sort((a, b) => a.length - b.length)[0] || null;
@@ -7968,6 +7997,15 @@ function matchFlatField(field, rawProfile, allFields = null) {
     // A choice field still has to hit one of its own options.
     const matched = rule.degree ? matchDegreeOption(field, isDegreeTitleField(field) ? degreeValueFor(field, highestEducation(profile)) || value : value, highestEducation(profile)) : matchFieldOption(field, value);
     if (matched) return matched;
+  }
+  // Fallback for explicit input[type="tel"] or autocomplete="tel"/"tel-national" when visual labels are absent/ambiguous.
+  const isTelHint =
+    !field.options &&
+    (field.type === "tel" || /^(?:(?:billing|shipping|home|mobile)\s+)?tel(?:-national)?$/i.test(String(field.autocomplete || "").trim()));
+  if (isTelHint && profile.phone) {
+    const notHaystack = sanitizePhoneHintForNot(haystack);
+    const blocked = /固定电话|座机|固话|家庭电话|办公电话|单位电话|传真|区号|分机|归属地|运营商|验证码|动态码|密码|landline|home phone|work phone|office phone|fax|area code|country code|dialing code|extension|carrier|operator|otp|captcha|code|password/i.test(notHaystack);
+    if (!blocked) return normalizePhone(field, profile.phone);
   }
   return null;
 }

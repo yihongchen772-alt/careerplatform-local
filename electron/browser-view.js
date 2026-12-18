@@ -697,6 +697,8 @@ function stopAutopilot(tabId, reason = "已停止网申领航", phase = "stopped
     running.controller.abort();
   }
   autopilotTasks.delete(tabId);
+  // Cancel any in-flight autofill immediately so stopping autopilot never leaves background filling running.
+  if (fillingTabs.has(tabId)) stopFillTask(tabId, PAUSED, { force: true });
   const existing = autopilotStates.get(tabId);
   if (existing) {
     const next = {
@@ -3830,11 +3832,26 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     state.logs = logs;
   }
 
-  async function waitDomQuietOnTab(tab, quietMs = 500, maxMs = 2800) {
-    if (!tab || tab.view.webContents.isDestroyed()) return;
+  async function waitDomQuietOnTab(tab, quietMs = 500, maxMs = 2800, signal = null) {
+    if (!tab || tab.view.webContents.isDestroyed() || signal?.aborted) return;
     const main = tab.view.webContents.mainFrame;
     if (!main) return;
-    await main.executeJavaScript(`(${waitForDomQuiet.toString()})(${quietMs}, ${maxMs})`).catch(() => null);
+    const waitPromise = main.executeJavaScript(`(${waitForDomQuiet.toString()})(${quietMs}, ${maxMs})`).catch(() => null);
+    if (!signal) {
+      await waitPromise;
+      return;
+    }
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      signal.addEventListener("abort", finish, { once: true });
+      waitPromise.finally(finish);
+    });
   }
 
   async function fetchTabProfileForRepair(tab, opts = {}, signal = null) {
@@ -4329,6 +4346,9 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           confirmedStep: !!confirmStep,
           repairRequested: !!repairRequested,
           sameFingerprintCount: 0,
+          sameActionCount: 0,
+          lastActionSignature: null,
+          totalIterations: 0,
           // The user acted (logged in, closed a pop-up, ticked a box): 投递 may be pressed again.
           applyClickedFingerprints: [],
           // 继续 pressed by the applicant counts as their own go-ahead on this site.
@@ -4362,9 +4382,20 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
 
     let afterStepChange = false;
     let prevFingerprint = state.lastFingerprint || null;
+    const maxLoopIterations = Math.max((state.maxSteps || MAX_AUTOPILOT_STEPS) * 2, 16);
 
     try {
       while (!signal.aborted && state.running && !tab.view.webContents.isDestroyed()) {
+        state.totalIterations = (state.totalIterations || 0) + 1;
+        if (state.totalIterations > maxLoopIterations) {
+          state.running = false;
+          state.phase = "paused_user_input";
+          state.pendingAction = null;
+          state.pauseReason = `领航已执行 ${maxLoopIterations} 轮仍未结束，已自动暂停以防反复循环，请检查当前页面`;
+          appendAutopilotLog(state, "paused_user_input", state.lastPageState || "UNKNOWN", state.pauseReason);
+          emitAutopilotState(tab, state);
+          break;
+        }
         state.phase = "inspecting";
         emitAutopilotState(tab, state);
         const snapshot = await inspectStableTabSnapshot(tab, { prevFingerprint, afterStepChange, signal });
@@ -4420,6 +4451,27 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         state.captchaReason = snapshot.captchaReason || null;
 
         const decision = decideNextAutopilotAction(snapshot, state);
+        if (decision.type === "FILL_FORM" || decision.type === "REPAIR_VALIDATION" || decision.type === "CLICK_NEXT" || decision.type === "CLICK_APPLY" || decision.type === "UPLOAD_RESUME" || decision.type === "FETCH_EMAIL_OTP") {
+          const sig = `${decision.type}|${snapshot.state}`;
+          if (sig === state.lastActionSignature) {
+            state.sameActionCount = (state.sameActionCount || 0) + 1;
+          } else {
+            state.lastActionSignature = sig;
+            state.sameActionCount = 1;
+          }
+          if (state.sameActionCount > 3) {
+            state.running = false;
+            state.phase = "paused_user_input";
+            state.pendingAction = null;
+            state.pauseReason = "连续多次执行相同操作但页面没有进展，已自动暂停以防反复循环，请检查当前页面后再决定是否继续";
+            appendAutopilotLog(state, "paused_user_input", snapshot.state, state.pauseReason);
+            emitAutopilotState(tab, state);
+            break;
+          }
+        } else {
+          state.lastActionSignature = null;
+          state.sameActionCount = 0;
+        }
         // A page with nothing to apply on (a list, a home page) opened that way stays as it is,
         // with no 领航 bar popping up over it.
         if (autoStarted && state.stepCount === 0 && (snapshot.state === "JOB_LIST" || snapshot.state === "UNKNOWN")) {
@@ -4506,7 +4558,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
             emitAutopilotState(tab, state);
             break;
           }
-          await waitDomQuietOnTab(tab, 600, 3000);
+          await waitDomQuietOnTab(tab, 600, 3000, signal);
+          if (signal.aborted) break;
           state.stepCount += 1;
           afterStepChange = true;
           continue;
@@ -4529,7 +4582,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           if (fp && !state.uploadedFingerprints.includes(fp)) state.uploadedFingerprints.push(fp);
           if (uploaded > 0) {
             appendAutopilotLog(state, "filling", snapshot.state, `已上传简历（${uploaded} 处），等待网页解析完成…`);
-            await waitDomQuietOnTab(tab, 700, 4000);
+            await waitDomQuietOnTab(tab, 700, 4000, signal);
+            if (signal.aborted) break;
             state.stepCount += 1;
             afterStepChange = true;
             continue;
@@ -4577,7 +4631,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
             fillResult?.message || `本页已填 ${fillResult?.summary?.filled || 0} 项`
           );
           // Give delayed blur/change validators a brief window to surface errors before next inspect.
-          await waitDomQuietOnTab(tab, 450, 2200);
+          await waitDomQuietOnTab(tab, 450, 2200, signal);
+          if (signal.aborted) break;
           await sleepAbortable(150, signal);
           continue;
         }
@@ -4639,7 +4694,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           }
           appendAutopilotLog(state, decision.phase, snapshot.state, `已点击「${clickRes.text || decision.cta?.text || "下一步"}」，等待页面切换…`);
           await sleepAbortable(450, signal);
-          await waitDomQuietOnTab(tab, 600, 3500);
+          await waitDomQuietOnTab(tab, 600, 3500, signal);
           if (signal.aborted) break;
           const child = tab.lastOpenedChild && tab.lastOpenedChild.at >= clickedAt
             ? tabs.find((t) => t.id === tab.lastOpenedChild.id && !t.view.webContents.isDestroyed())

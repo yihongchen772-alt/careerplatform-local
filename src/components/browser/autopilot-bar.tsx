@@ -248,10 +248,10 @@ export function AutopilotBar({
             </Button>
           )}
 
-          {running ? (
-            <Button size="xs" variant="destructive" onClick={onStop}>
+          {running || repairing ? (
+            <Button size="xs" variant="destructive" onClick={onStop} title="立即停止领航与当前自动填写（也可按 Esc）">
               <Square className="size-3" />
-              停止
+              停止 (Esc)
             </Button>
           ) : phase === "idle" || phase === "stopped" || phase === "submitted" ? (
             <Button size="xs" onClick={onStart} disabled={!hasPage || disabled || repairing}>

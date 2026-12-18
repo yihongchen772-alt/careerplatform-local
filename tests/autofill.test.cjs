@@ -333,3 +333,25 @@ test("local server rejects DNS rebinding and cross-site browser requests", () =>
   assert.equal(isTrustedLocalRequest(new Headers({ host: "localhost:3210", "sec-fetch-site": "cross-site" })), false);
   assert.equal(isTrustedLocalRequest(new Headers({ host: "localhost.evil.example:3210" })), false);
 });
+
+test("phone field recognition handles real-world variations while excluding third-party and code fields", () => {
+  const { matchBasicField, normalizePhone } = require("../electron/autofill-core.js");
+  const profile = { phone: "１３８－００１３－８０００" };
+
+  assert.equal(normalizePhone({ placeholder: "请输入11位手机号" }, profile.phone), "13800138000");
+  assert.equal(normalizePhone({ placeholder: "+86 13800138000", maxLength: 14 }, profile.phone), "+8613800138000");
+
+  // Applicant phone variations that previously failed or got blocked by `not` hints
+  assert.equal(matchBasicField({ id: "p1", tag: "input", type: "text", label: "手机号码（无需加区号）", name: "contactPhone" }, profile), "13800138000");
+  assert.equal(matchBasicField({ id: "p2", tag: "input", type: "text", label: "联系电话", placeholder: "中国大陆手机号（+86）", name: "contact_phone" }, profile), "13800138000");
+  assert.equal(matchBasicField({ id: "p3", tag: "input", type: "text", label: "Cellphone", name: "cellphone" }, profile), "13800138000");
+  assert.equal(matchBasicField({ id: "p4", tag: "input", type: "tel", label: "", placeholder: "请输入", name: "field_123" }, profile), "13800138000");
+  assert.equal(matchBasicField({ id: "p5", tag: "input", type: "text", label: "联系信息", autocomplete: "tel-national", name: "x" }, profile), "13800138000");
+
+  // Must still reject third-party, landline, fax, area code, OTP
+  assert.equal(matchBasicField({ id: "n1", tag: "input", type: "tel", label: "紧急联系人电话", name: "emergencyContactPhone" }, profile), null);
+  assert.equal(matchBasicField({ id: "n2", tag: "input", type: "text", label: "固定电话", name: "homePhone" }, profile), null);
+  assert.equal(matchBasicField({ id: "n3", tag: "input", type: "text", label: "手机区号", name: "areaCode" }, profile), null);
+  assert.equal(matchBasicField({ id: "n4", tag: "input", type: "tel", label: "短信验证码", name: "smsCode" }, profile), null);
+  assert.equal(matchBasicField({ id: "n5", tag: "input", type: "text", label: "联系人电话", name: "contactPersonPhone" }, profile), null);
+});

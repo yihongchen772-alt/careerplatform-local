@@ -689,3 +689,43 @@ test("v2.8.0: preload, desktop-bridge types, AutopilotBar, EmbeddedBrowser, and 
   assert.match(assistant, /一键自愈并复检/);
   assert.match(assistant, /定位首个报错 \/ 未填项/);
 });
+
+test("autopilot stops automatically on repeated actions or unchanged fingerprints and cancels in-flight fills", () => {
+  const formSnap = {
+    state: "FORM_STEP",
+    otpKind: null,
+    captchaReason: null,
+    stepInfo: { current: 1, total: 3, labels: [] },
+    ctas: { next: { selectorHint: "button", text: "下一步", disabled: false, kind: "next" } },
+    fieldStats: { total: 5, emptyRequired: 0, validationErrors: 0, uncheckedAgreements: 0, uploadMissing: 0 },
+    pageFingerprint: "fp-stuck",
+    validationReport: null,
+  };
+
+  for (const mod of [autopilotCjs, autopilotTs]) {
+    const base = mod.createInitialAutopilotTabState(1, { mode: "autorun" });
+    const dAction = mod.decideNextAutopilotAction(formSnap, { ...base, sameActionCount: 3 });
+    assert.equal(dAction.type, "PAUSE");
+    assert.equal(dAction.phase, "paused_user_input");
+    assert.match(dAction.reason, /反复循环/);
+
+    const dFp = mod.decideNextAutopilotAction(
+      { ...formSnap, state: "UNKNOWN", ctas: {}, fieldStats: { total: 0, emptyRequired: 0, validationErrors: 0, uncheckedAgreements: 0, uploadMissing: 0 } },
+      { ...base, sameFingerprintCount: 3 },
+    );
+    assert.equal(dFp.type, "PAUSE");
+    assert.equal(dFp.phase, "paused_user_input");
+    assert.match(dFp.reason, /连续多次没有变化/);
+  }
+
+  const browserView = fs.readFileSync(path.join(__dirname, "../electron/browser-view.js"), "utf8");
+  const stopFnMatch = /function stopAutopilot\([\s\S]*?\n\}/.exec(browserView);
+  assert.ok(stopFnMatch, "stopAutopilot must exist");
+  assert.match(stopFnMatch[0], /stopFillTask\(tabId, PAUSED, \{ force: true \}\)/, "stopAutopilot must cancel in-flight autofill");
+  assert.match(browserView, /const maxLoopIterations = Math\.max/, "runAutopilotLoop must enforce a hard iteration cap");
+  assert.match(browserView, /function waitDomQuietOnTab\(tab, quietMs = 500, maxMs = 2800, signal = null\)/);
+
+  const autopilotBar = fs.readFileSync(path.join(__dirname, "../src/components/browser/autopilot-bar.tsx"), "utf8");
+  assert.match(autopilotBar, /running \|\| repairing/);
+  assert.match(autopilotBar, /停止 \(Esc\)/);
+});

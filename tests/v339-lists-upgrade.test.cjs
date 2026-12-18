@@ -287,3 +287,54 @@ test("md-list-parse: 加粗的是公司时保持原样，带修饰的岗位表�
   assert.deepEqual(items.map((i) => [i.title, i.subtitle]), [["星海创新", "算法工程师"], ["远山科技", "组织发展"]]);
   assert.equal(items[1].note, "专业对口");
 });
+
+test("md-list-parse: normalizeListItem 统一清理 HTML/残留符号、去重并把过长标签下沉到 JD", () => {
+  const normalized = listParse.normalizeListItem({
+    id: "item-0",
+    group: "  第一梯队 ·  ",
+    groupId: "g1",
+    title: "  **星海科技**&nbsp;<br>｜  ",
+    subtitle: "算法工程师（校招）",
+    tags: [
+      "上海",
+      "上 海",
+      "算法工程师（校招）",
+      "这是一段非常非常长的表格状态说明文字，放进小标签会把侧边栏撑爆",
+      "https://example.com/raw",
+      "-",
+    ],
+    note: "",
+    jdSummary: "",
+    jdFull: "> **职责**：熟悉 Python&amp;C++<br>参与模型训练\n\n\n任职要求：硕士及以上",
+    linkKind: "job",
+    href: "  https://example.com/job/99  ",
+    linkText: "立即投递",
+    mdLink: { href: " https://example.com/job/99 ", text: "立即投递", heading: "", local: "", inTable: true, company: "星海科技|" },
+    source: "table",
+  });
+  assert.equal(normalized.group, "第一梯队");
+  assert.equal(normalized.title, "星海科技");
+  assert.equal(normalized.subtitle, "算法工程师（校招）");
+  assert.deepEqual(normalized.tags, ["上海"]);
+  assert.equal(normalized.href, "https://example.com/job/99");
+  assert.equal(normalized.mdLink.company, "星海科技");
+  assert.match(normalized.jdFull, /这是一段非常非常长的表格状态说明文字/);
+  assert.match(normalized.jdFull, /熟悉 Python&C\+\+\n参与模型训练/);
+  assert.doesNotMatch(normalized.jdFull, /<br>|&amp;|&nbsp;|\*\*/);
+  assert.ok(normalized.jdSummary.length <= 150);
+
+  const fallback = listParse.normalizeListItem({
+    id: "item-1",
+    group: "",
+    groupId: "",
+    title: "https://careers.example.com/jobs/1",
+    subtitle: "",
+    tags: [],
+    note: "",
+    href: "https://careers.example.com/jobs/1",
+    linkText: "官网直达",
+    mdLink: { href: "https://careers.example.com/jobs/1", text: "官网直达", heading: "", local: "", inTable: false },
+    source: "para",
+  });
+  assert.equal(fallback.title, "careers.example.com");
+});
