@@ -28,7 +28,7 @@ test("v1.42: GUESSED_CITY filter, per-round interview filter, and citySource pre
 
   const bar = read("src/components/applications/city-lookup-bar.tsx");
   assert.match(bar, /让小欧核对推测城市/);
-  assert.match(bar, /看推测的/);
+  assert.match(bar, /筛选推测城市/);
 
   const detail = read("src/app/(dashboard)/applications/[id]/page.tsx");
   assert.match(detail, /工作城市/);

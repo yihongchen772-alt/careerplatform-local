@@ -3,18 +3,40 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2, MapPin, Sparkles, X } from "lucide-react";
+import { Filter, Loader2, MapPin, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { lookupApplicationCities, undoApplicationCities, type CityFill } from "@/lib/actions/city-lookup";
+import { cn } from "@/lib/utils";
 
 type Run = { state: "running" | "done"; checked: number; total: number; filled: CityFill[] };
 
 /**
- * 投递 with no city get one on their own: on opening the page, any not yet
- * looked up are read from their JD, their job page and a web search, a few at
- * a time, and the result can be taken back in one click.
+ * Compact city-lookup trigger + dropdown menu (replaces the full-width banner):
+ * auto-looks up pending cities on visit, shows live progress inline, and keeps
+ * all lookup / verify / undo actions one click away without pushing down the board.
  */
-export function CityLookupBar({ missing, pending, guessed = 0, showList, onFilterGuessed }: { missing: number; pending: number; guessed?: number; showList: boolean; onFilterGuessed?: () => void }) {
+export function CityLookupBar({
+  missing,
+  pending,
+  guessed = 0,
+  showList,
+  onFilterGuessed,
+  className,
+}: {
+  missing: number;
+  pending: number;
+  guessed?: number;
+  showList: boolean;
+  onFilterGuessed?: () => void;
+  className?: string;
+}) {
   const router = useRouter();
   const [run, setRun] = useState<Run | null>(null);
   const [hidden, setHidden] = useState(false);
@@ -35,7 +57,12 @@ export function CityLookupBar({ missing, pending, guessed = 0, showList, onFilte
           break;
         }
         const { filled, tried, left } = result.data;
-        current = { ...current, checked: current.checked + tried, total: Math.max(current.total, current.checked + tried + left), filled: [...current.filled, ...filled] };
+        current = {
+          ...current,
+          checked: current.checked + tried,
+          total: Math.max(current.total, current.checked + tried + left),
+          filled: [...current.filled, ...filled],
+        };
         setRun(current);
         if (filled.length) router.refresh();
         if (!tried || !left) break;
@@ -51,7 +78,9 @@ export function CityLookupBar({ missing, pending, guessed = 0, showList, onFilte
       started.current = true;
       void lookup();
     }
-    return () => { alive.current = false; };
+    return () => {
+      alive.current = false;
+    };
     // Once per visit, for what was pending when the page opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -66,55 +95,165 @@ export function CityLookupBar({ missing, pending, guessed = 0, showList, onFilte
 
   if (run?.state === "running") {
     return (
-      <Bar>
-        <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
-        <span>正在自动补工作城市（读 JD、打开岗位页面、联网搜索）… 已查 {run.checked} / {run.total}{run.filled.length ? `，补上 ${run.filled.length} 条` : ""}</span>
-      </Bar>
+      <span
+        role="status"
+        className={cn(
+          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/8 px-3 text-xs font-medium text-primary tabular-nums",
+          className
+        )}
+      >
+        <Loader2 className="size-3.5 shrink-0 animate-spin" />
+        <span>
+          补城市 {run.checked}/{run.total}
+          {run.filled.length ? ` (+${run.filled.length})` : ""}
+        </span>
+      </span>
     );
   }
 
-  if (run && !hidden) {
-    const by = (source: CityFill["source"]) => run.filled.filter((fill) => fill.source === source).length;
-    // From this run, not the page's count, which catches up only after the refresh lands.
-    const unfound = run.checked - run.filled.length;
-    const guessedCount = by("公司所在地") || guessed;
-    const parts = [["岗位页面", by("岗位页面")], ["JD", by("JD")], ["联网搜索", by("联网搜索")], ["按公司推测", by("公司所在地")]].filter(([, count]) => count).map(([label, count]) => `${label} ${count}`);
-    return (
-      <Bar>
-        <MapPin className="size-4 shrink-0 text-primary" />
-        <span className="min-w-0 flex-1">
-          {run.filled.length ? `已自动补上 ${run.filled.length} 条投递的城市（${parts.join(" · ")}）。` : "这次没有查到新的城市。"}
-          {by("公司所在地") > 0 && " 推测的在列表里标了「推测」。"}
-          {unfound > 0 && ` 还有 ${unfound} 条没查到，可以在投递里手填。`}
-        </span>
-        {run.filled.length > 0 && <Button type="button" size="sm" variant="outline" className="h-7 rounded-full text-xs" onClick={() => void undo(run.filled)}>撤销</Button>}
-        {unfound > 0 && <Button type="button" size="sm" variant="outline" className="h-7 rounded-full text-xs" onClick={askXiaoou}><Sparkles className="size-3.5" />让小欧联网查</Button>}
-        {unfound === 0 && guessedCount > 0 && <Button type="button" size="sm" variant="outline" className="h-7 rounded-full text-xs" onClick={askXiaoouVerifyGuessed}><Sparkles className="size-3.5" />让小欧核对推测城市</Button>}
-        {unfound > 0 && <Button type="button" size="sm" variant="ghost" className="h-7 rounded-full text-xs" onClick={() => void lookup(Date.now())}>再查一次</Button>}
-        <button type="button" aria-label="关闭" onClick={() => setHidden(true)} className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="size-3.5" /></button>
-      </Bar>
-    );
-  }
+  const hasRunResult = Boolean(run && !hidden);
+  const hasNotice = !hidden && (missing > 0 || (showList && guessed > 0) || guessed > 0);
+  if (!hasRunResult && !hasNotice) return null;
 
-  // Listing by city, or whenever there are still missing / guessed cities the user can check.
-  if (!hidden && (missing > 0 || (showList && guessed > 0))) {
-    return (
-      <Bar>
-        <MapPin className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1">
-          {missing > 0 ? `有 ${missing} 条投递还没有城市` : ""}
-          {missing > 0 && guessed > 0 ? "，" : ""}
-          {guessed > 0 ? `${missing > 0 ? "" : "有 "}${guessed} 条城市是按公司所在地推测的` : ""}。
-        </span>
-        {missing > 0 && <Button type="button" size="sm" variant="outline" className="h-7 rounded-full text-xs" onClick={() => void lookup(Date.now())}>联网查城市</Button>}
-        {missing > 0 && <Button type="button" size="sm" variant="ghost" className="h-7 rounded-full text-xs" onClick={askXiaoou}><Sparkles className="size-3.5" />让小欧查</Button>}
-        {guessed > 0 && onFilterGuessed && <Button type="button" size="sm" variant="ghost" className="h-7 rounded-full text-xs" onClick={onFilterGuessed}>看推测的</Button>}
-        {guessed > 0 && <Button type="button" size="sm" variant="ghost" className="h-7 rounded-full text-xs" onClick={askXiaoouVerifyGuessed}><Sparkles className="size-3.5" />让小欧核对</Button>}
-        {!showList && <button type="button" aria-label="关闭" onClick={() => setHidden(true)} className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="size-3.5" /></button>}
-      </Bar>
-    );
-  }
-  return null;
+  const badgeCount = missing + guessed;
+  const by = (source: CityFill["source"]) =>
+    run ? run.filled.filter((fill) => fill.source === source).length : 0;
+  const unfound = run ? run.checked - run.filled.length : 0;
+  const guessedCount = run ? by("公司所在地") || guessed : guessed;
+  const runParts = run
+    ? [
+        ["岗位页面", by("岗位页面")],
+        ["JD", by("JD")],
+        ["联网搜索", by("联网搜索")],
+        ["按公司推测", by("公司所在地")],
+      ]
+        .filter(([, count]) => count)
+        .map(([label, count]) => `${label} ${count}`)
+    : [];
+
+  const summaryText = hasRunResult && run
+    ? [
+        run.filled.length
+          ? `已自动补上 ${run.filled.length} 条投递的城市（${runParts.join(" · ")}）。`
+          : "这次没有查到新的城市。",
+        by("公司所在地") > 0 ? "推测的在列表里标了「推测」。" : "",
+        unfound > 0 ? `还有 ${unfound} 条没查到，可在投递详情手填。` : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : [
+        missing > 0 ? `有 ${missing} 条投递还没有城市` : "",
+        guessed > 0 ? `${missing > 0 ? "" : "有 "}${guessed} 条城市按公司所在地推测` : "",
+      ]
+        .filter(Boolean)
+        .join("，") + "。";
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            title={summaryText}
+            className={cn(
+              "h-8 shrink-0 gap-1.5 rounded-full border-border/70 bg-card/75 px-2.5 text-xs font-medium text-muted-foreground hover:border-primary/35 hover:text-foreground",
+              hasRunResult && run?.filled.length ? "border-primary/35 text-primary" : "",
+              className
+            )}
+          >
+            <span className="relative flex items-center">
+              <MapPin className="size-3.5" />
+              {badgeCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-amber-500"
+                />
+              )}
+            </span>
+            <span className="hidden sm:inline">城市提示</span>
+            {badgeCount > 0 && (
+              <span className="rounded-full bg-muted px-1.5 py-px text-[11px] font-semibold tabular-nums text-foreground">
+                {badgeCount}
+              </span>
+            )}
+          </Button>
+        }
+      />
+      <DropdownMenuContent align="end" className="w-72 p-1.5">
+        <div className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground" role="status">
+          <p className="font-medium text-foreground">工作城市补全</p>
+          <p className="mt-0.5">{summaryText}</p>
+        </div>
+        <DropdownMenuSeparator />
+        {hasRunResult && run ? (
+          <>
+            {run.filled.length > 0 && (
+              <DropdownMenuItem onClick={() => void undo(run.filled)}>
+                <Undo2 className="size-3.5 text-muted-foreground" />
+                撤销本次自动补全
+              </DropdownMenuItem>
+            )}
+            {unfound > 0 && (
+              <DropdownMenuItem onClick={askXiaoou}>
+                <Sparkles className="size-3.5 text-primary" />
+                让小欧联网查未补全城市
+              </DropdownMenuItem>
+            )}
+            {unfound === 0 && guessedCount > 0 && (
+              <DropdownMenuItem onClick={askXiaoouVerifyGuessed}>
+                <Sparkles className="size-3.5 text-primary" />
+                让小欧核对推测城市
+              </DropdownMenuItem>
+            )}
+            {unfound > 0 && (
+              <DropdownMenuItem onClick={() => void lookup(Date.now())}>
+                <RefreshCw className="size-3.5 text-muted-foreground" />
+                再查一次
+              </DropdownMenuItem>
+            )}
+          </>
+        ) : (
+          <>
+            {missing > 0 && (
+              <DropdownMenuItem onClick={() => void lookup(Date.now())}>
+                <RefreshCw className="size-3.5 text-muted-foreground" />
+                联网查缺失城市（{missing}）
+              </DropdownMenuItem>
+            )}
+            {missing > 0 && (
+              <DropdownMenuItem onClick={askXiaoou}>
+                <Sparkles className="size-3.5 text-primary" />
+                让小欧联网查
+              </DropdownMenuItem>
+            )}
+            {guessed > 0 && onFilterGuessed && (
+              <DropdownMenuItem onClick={onFilterGuessed}>
+                <Filter className="size-3.5 text-muted-foreground" />
+                筛选推测城市（{guessed}）
+              </DropdownMenuItem>
+            )}
+            {guessed > 0 && (
+              <DropdownMenuItem onClick={askXiaoouVerifyGuessed}>
+                <Sparkles className="size-3.5 text-primary" />
+                让小欧核对推测城市
+              </DropdownMenuItem>
+            )}
+          </>
+        )}
+        {!showList && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setHidden(true)} className="text-muted-foreground">
+              <X className="size-3.5" />
+              本次访问暂不提示
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 /** 小欧 digs further: more searches per 投递, read by it, saved by the user's click. */
@@ -124,8 +263,4 @@ function askXiaoou() {
 
 function askXiaoouVerifyGuessed() {
   window.dispatchEvent(new CustomEvent("xiaoou:ask", { detail: { text: "帮我联网核对一下城市是按公司推测的投递，查到确切工作地点的给我按钮保存", send: true } }));
-}
-
-function Bar({ children }: { children: React.ReactNode }) {
-  return <div className="surface-card flex flex-wrap items-center gap-2 rounded-xl px-4 py-2.5 text-sm" role="status">{children}</div>;
 }

@@ -21,7 +21,6 @@ import { applicationCities } from "@/lib/application-city";
 import { industryLabel } from "@/lib/company-industry";
 import { currentTimeMs } from "@/lib/dates";
 import { PageHero } from "@/components/layout/page-hero";
-import { MODULE_CLUSTERS, ModuleTabs } from "@/components/layout/module-tabs";
 import { furthestInterview } from "@/lib/application-filters";
 import { readActiveTrack } from "@/lib/recruitment-track-server";
 import { effectiveRecruitmentType } from "@/lib/recruitment-track";
@@ -94,15 +93,13 @@ export default async function ApplicationsPage({
     resumeVersions.find((r) => r.isDefault)?.id ?? null;
 
   return (
-    <div className="mx-auto max-w-[110rem] space-y-7">
+    <div className="mx-auto max-w-[110rem] space-y-4">
       <PageHero
         title="投递记录"
         icon={Send}
         description="从发出申请到收到 Offer，秋招与实习分轨清晰追踪。"
         actions={<><PortalSyncButton configuredCount={portals.length} /><ImportApplicationsDialog /><AddApplicationDialog resumeVersions={resumeVersions} defaultResumeVersionId={defaultResumeVersionId} defaultTrack={initialTrack} /></>}
       />
-
-      <ModuleTabs items={MODULE_CLUSTERS.applications} activeHref="/applications" />
 
       {scanHealth.failing && <ScanHealthBanner error={scanHealth.error} since={scanHealth.since?.toISOString() ?? null} lastOkAt={scanHealth.lastOkAt?.toISOString() ?? null} />}
       <AutoProgressBanner items={autoUpdates} schedules={autoSchedules} conflicts={mailConflicts} />

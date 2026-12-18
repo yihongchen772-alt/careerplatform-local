@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   PRIMARY_TRACK_FILTERS,
@@ -300,22 +301,33 @@ export function CompactTrackPill({
   }
 
   const label = TRACK_FILTER_LABELS[track];
+  const dotClass =
+    track === "autumn"
+      ? "bg-indigo-500 dark:bg-indigo-400"
+      : track === "intern"
+        ? "bg-teal-500 dark:bg-teal-400"
+        : "bg-foreground/35";
   return (
     <button
       type="button"
       onClick={cycleTrack}
-      title={`当前轨道：${label}（点击一键切换 全部 / 秋招 / 实习）`}
-      aria-label={`当前招聘轨道：${label}，点击切换`}
+      title={`全局轨道筛选：${label}（全部 / 秋招 / 实习，点击切换）`}
+      aria-label={`全局轨道筛选：${label}，点击切换 全部 / 秋招 / 实习`}
       className={cn(
-        "inline-flex h-6 shrink-0 items-center rounded-full px-2 text-[10.5px] font-semibold transition-all duration-200 ease-(--ease-apple)",
+        "group/track inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[10.5px] font-semibold transition-all duration-200 ease-(--ease-apple) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
         track === "autumn"
-          ? "bg-indigo-500/15 text-indigo-700 ring-1 ring-indigo-500/25 hover:bg-indigo-500/22 dark:text-indigo-300"
+          ? "bg-indigo-500/15 text-indigo-700 ring-1 ring-indigo-500/30 hover:bg-indigo-500/22 dark:text-indigo-300 dark:ring-indigo-400/30"
           : track === "intern"
-            ? "bg-teal-500/15 text-teal-700 ring-1 ring-teal-500/25 hover:bg-teal-500/22 dark:text-teal-300"
-            : "bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground"
+            ? "bg-teal-500/15 text-teal-700 ring-1 ring-teal-500/30 hover:bg-teal-500/22 dark:text-teal-300 dark:ring-teal-400/30"
+            : "bg-foreground/[0.055] text-foreground/75 ring-1 ring-foreground/[0.08] hover:bg-foreground/[0.1] hover:text-foreground hover:ring-foreground/[0.14]"
       )}
     >
-      {label}
+      <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
+      <span>{label}</span>
+      <ChevronsUpDown
+        aria-hidden="true"
+        className="size-2.5 shrink-0 opacity-55 transition-opacity group-hover/track:opacity-90"
+      />
     </button>
   );
 }

@@ -215,8 +215,9 @@ export function CalendarWeek({
                     title={[`${entry.title}${entry.detail ? `（${entry.detail}）` : ""}`, `${clockText(block.start)}–${clockText(block.end)}`, clash ? `和「${clash.join("」「")}」时间重叠` : "", entry.done ? "" : "拖动可改到别的时间或日子，右键有快捷操作"].filter(Boolean).join("\n")}
                     className={cn(
                       "absolute z-[2] touch-none overflow-hidden rounded-md border-l-[3px] px-1.5 text-left text-[11px] leading-tight shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-[box-shadow,opacity] hover:shadow-md",
-                      KIND_BLOCK[entry.look],
-                      entry.done ? "line-through opacity-50" : "cursor-grab active:cursor-grabbing",
+                      entry.done
+                        ? "border-l-muted-foreground/35 bg-muted/50 text-muted-foreground/65 line-through decoration-muted-foreground/55 saturate-0 opacity-75 hover:opacity-95 dark:bg-white/[0.04] dark:text-muted-foreground/60"
+                        : cn(KIND_BLOCK[entry.look], "cursor-grab active:cursor-grabbing"),
                       clash && !entry.done && "ring-2 ring-rose-500/70",
                       dragging && "opacity-30"
                     )}

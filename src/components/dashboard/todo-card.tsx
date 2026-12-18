@@ -21,6 +21,8 @@ const URGENCY_STYLE: Record<Todo["urgency"], { badge: "destructive" | "secondary
 
 /** 一个月没回音的校招，基本就是没过了。 */
 const GIVE_UP_DAYS = 30;
+/** 默认展示前 5 条，超出部分折叠，避免超长滚动条。 */
+const DEFAULT_VISIBLE = 5;
 
 /**
  * 待办: what has a date first. 投递 that have gone quiet used to be dozens of
@@ -29,11 +31,18 @@ const GIVE_UP_DAYS = 30;
  */
 export function TodoCard({ todos }: { todos: Todo[] }) {
   const router = useRouter();
+  const [showAllDated, setShowAllDated] = useState(false);
   const [open, setOpen] = useState(false);
+  const [showAllStale, setShowAllStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const dated = todos.filter((todo) => todo.staleDays === undefined);
   const stale = todos.filter((todo) => todo.staleDays !== undefined);
   const silent = stale.filter((todo) => (todo.staleDays ?? 0) >= GIVE_UP_DAYS);
+
+  const visibleDated = showAllDated ? dated : dated.slice(0, DEFAULT_VISIBLE);
+  const hiddenDatedCount = Math.max(0, dated.length - DEFAULT_VISIBLE);
+  const visibleStale = showAllStale ? stale : stale.slice(0, DEFAULT_VISIBLE);
+  const hiddenStaleCount = Math.max(0, stale.length - DEFAULT_VISIBLE);
 
   async function closeSilent() {
     const ids = silent.map((todo) => todo.id.replace(/^stale-/, ""));
@@ -61,7 +70,17 @@ export function TodoCard({ todos }: { todos: Todo[] }) {
   return (
     <Card className="surface-card rounded-xl">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="flex items-center gap-2.5"><span className="section-chip flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary"><BellRing className="size-4" /></span>投递提醒</CardTitle>
+        <CardTitle className="flex items-center gap-2.5">
+          <span className="section-chip flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <BellRing className="size-4" />
+          </span>
+          <span>投递提醒</span>
+          {todos.length > 0 && (
+            <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
+              {todos.length}
+            </span>
+          )}
+        </CardTitle>
         <SendDigestButton />
       </CardHeader>
       <CardContent className="space-y-2">
@@ -71,7 +90,18 @@ export function TodoCard({ todos }: { todos: Todo[] }) {
             <p className="mt-1 text-xs leading-5 text-muted-foreground">截止快到了、很久没回音的投递，会自动出现在这里。自己的事记在「我的待办」。</p>
           </div>
         )}
-        {dated.map((todo) => <TodoRow key={todo.id} todo={todo} />)}
+        {visibleDated.map((todo) => <TodoRow key={todo.id} todo={todo} />)}
+        {hiddenDatedCount > 0 && (
+          <button
+            type="button"
+            aria-expanded={showAllDated}
+            onClick={() => setShowAllDated((value) => !value)}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border/70 bg-background/40 py-2 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/35 hover:bg-muted/40 hover:text-foreground"
+          >
+            <span>{showAllDated ? "收起" : `展开其余 ${hiddenDatedCount} 条`}</span>
+            <ChevronDown className={cn("size-3.5 transition-transform", showAllDated && "rotate-180")} />
+          </button>
+        )}
         {!!stale.length && (
           <div className="rounded-xl border border-border/60 bg-background/35">
             <div className="flex flex-wrap items-center gap-2 p-3 text-sm">
@@ -83,7 +113,22 @@ export function TodoCard({ todos }: { todos: Todo[] }) {
               </button>
               {!!silent.length && <Button size="sm" variant="outline" disabled={busy} onClick={closeSilent}>{silent.length} 家超过 {GIVE_UP_DAYS} 天：标为未通过</Button>}
             </div>
-            {open && <div className="space-y-1.5 border-t border-border/50 p-2">{stale.map((todo) => <TodoRow key={todo.id} todo={todo} quiet />)}</div>}
+            {open && (
+              <div className="space-y-1.5 border-t border-border/50 p-2">
+                {visibleStale.map((todo) => <TodoRow key={todo.id} todo={todo} quiet />)}
+                {hiddenStaleCount > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={showAllStale}
+                    onClick={() => setShowAllStale((value) => !value)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/60 bg-background/40 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/35 hover:bg-muted/40 hover:text-foreground"
+                  >
+                    <span>{showAllStale ? "收起" : `展开其余 ${hiddenStaleCount} 条`}</span>
+                    <ChevronDown className={cn("size-3.5 transition-transform", showAllStale && "rotate-180")} />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
         {(!!dated.length || !!stale.length) && <p className="pt-1 text-xs text-muted-foreground">处理完对应记录（更新阶段、标记已投）后，这里会自动消失</p>}

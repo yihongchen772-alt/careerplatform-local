@@ -323,9 +323,10 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
         title={chipTitle(entry, movable)}
         className={cn(
           "pointer-events-auto flex w-full min-w-0 items-center gap-1 px-1.5 py-[3px] text-left text-[11px] leading-4 transition-[opacity,box-shadow] hover:shadow-sm hover:ring-1 hover:ring-foreground/10",
-          KIND_STYLE[entry.look],
+          entry.done
+            ? "border border-border/50 bg-muted/55 text-muted-foreground/65 line-through decoration-muted-foreground/55 decoration-[1.25px] saturate-0 opacity-75 hover:opacity-95 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-muted-foreground/60"
+            : KIND_STYLE[entry.look],
           bar ? cn(bar.before ? "rounded-l-none" : "rounded-l-md", bar.after ? "rounded-r-none" : "rounded-r-md") : "rounded-md",
-          entry.done && "line-through opacity-50",
           drag?.key === entry.key && "opacity-40",
           movable && "cursor-grab active:cursor-grabbing"
         )}
@@ -371,11 +372,20 @@ export function CalendarBoard({ entries, now, scheduleApps }: { entries: Calenda
 
   function row(entry: CalendarEntry) {
     return (
-      <li key={entry.key} className={cn("flex items-center gap-2 rounded-xl border border-border/60 bg-background/55 px-3 py-2 text-sm transition-colors hover:bg-muted/60", entry.done && "opacity-60")}>
+      <li key={entry.key} className={cn("flex items-center gap-2 rounded-xl border border-border/60 bg-background/55 px-3 py-2 text-sm transition-colors hover:bg-muted/60", entry.done && "border-border/45 bg-muted/40 text-muted-foreground/65 saturate-0 opacity-75")}>
         <button type="button" onClick={() => open(entry)} className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left" title="点一下修改">
           <span className="flex min-w-0 items-center gap-2">
-            {entry.look !== "event" && <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold", KIND_STYLE[entry.look])}>{SCHEDULE_KIND_LABELS[entry.look]}</span>}
-            <span className={cn("min-w-0 [overflow-wrap:anywhere]", entry.done && "line-through")}>
+            {entry.look !== "event" && (
+              <span
+                className={cn(
+                  "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                  entry.done ? "bg-muted text-muted-foreground/75" : KIND_STYLE[entry.look]
+                )}
+              >
+                {SCHEDULE_KIND_LABELS[entry.look]}
+              </span>
+            )}
+            <span className={cn("min-w-0 [overflow-wrap:anywhere]", entry.done && "line-through decoration-muted-foreground/55")}>
               {entry.title}
               {entry.detail && <span className="text-muted-foreground">（{entry.detail}）</span>}
             </span>

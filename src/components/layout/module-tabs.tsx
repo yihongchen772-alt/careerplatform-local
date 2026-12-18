@@ -51,7 +51,7 @@ export function ModuleTabs({
     <nav
       aria-label="相关模块切换"
       className={cn(
-        "module-tabs-bar inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full p-1",
+        "module-tabs-bar inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full p-0.5",
         className
       )}
     >
@@ -63,7 +63,7 @@ export function ModuleTabs({
             href={item.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-200 ease-(--ease-apple)",
+              "relative inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all duration-200 ease-(--ease-apple)",
               active
                 ? "module-tab-active font-semibold"
                 : "text-muted-foreground hover:bg-foreground/[0.045] hover:text-foreground"

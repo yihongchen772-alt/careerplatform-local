@@ -317,27 +317,33 @@ function TailorSpotlightCard({ baseResumeId }: { baseResumeId?: string }) {
   return (
     <Link
       href={href}
-      className="group relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-emerald-400/35 bg-gradient-to-br from-emerald-600 via-teal-600 to-cyan-700 p-5 text-white shadow-md shadow-emerald-700/15 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-emerald-700/25"
+      className="surface-card group relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-emerald-500/20 bg-card/75 p-5 pl-6 shadow-xs backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-500/35 hover:shadow-md dark:border-emerald-400/20 dark:bg-card/65 dark:hover:border-emerald-400/35"
     >
+      {/* Subtle emerald hairline accent on the left edge */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-4 left-0 w-[3px] rounded-r-full bg-gradient-to-b from-emerald-500/80 via-teal-500/65 to-emerald-400/30"
+      />
+      {/* Soft top-right ambient tint */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -right-10 -top-10 size-40 rounded-full bg-white/15 blur-2xl transition-transform duration-500 group-hover:scale-125"
+        className="pointer-events-none absolute -top-12 -right-12 size-36 rounded-full bg-emerald-500/[0.09] blur-2xl transition-transform duration-500 group-hover:scale-125 dark:bg-emerald-400/[0.12]"
       />
       <div className="relative space-y-2.5">
-        <span className="inline-flex size-10 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/25 backdrop-blur-xs">
-          <Wand2 className="size-5" />
+        <span className="inline-flex size-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 ring-1 ring-emerald-500/20 dark:bg-emerald-400/12 dark:text-emerald-300 dark:ring-emerald-400/20">
+          <Wand2 className="size-4.5" />
         </span>
         <div>
-          <p className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-emerald-100">
+          <p className="inline-flex items-center gap-1 text-[11px] font-semibold tracking-wider text-emerald-700/85 uppercase dark:text-emerald-300/85">
             <Sparkles className="size-3" />AI 简历工坊
           </p>
-          <h3 className="mt-1 text-lg font-bold tracking-tight">按目标 JD 定制一份</h3>
-          <p className="mt-1.5 text-xs leading-relaxed text-emerald-50/90">
+          <h3 className="mt-1 text-base font-semibold tracking-tight text-foreground">按目标 JD 定制一份</h3>
+          <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
             粘贴心仪岗位的 JD，AI 自动对齐关键词、重排项目亮点，不编造经历，一键生成高匹配版本。
           </p>
         </div>
       </div>
-      <div className="relative mt-5 inline-flex items-center gap-1.5 self-start rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-800 shadow-xs transition-transform group-hover:translate-x-0.5">
+      <div className="relative mt-5 inline-flex items-center gap-1.5 self-start rounded-full bg-emerald-600/12 px-3.5 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/25 transition-all duration-200 group-hover:translate-x-0.5 group-hover:bg-emerald-600 group-hover:text-white dark:bg-emerald-400/14 dark:text-emerald-300 dark:ring-emerald-400/25 dark:group-hover:bg-emerald-500 dark:group-hover:text-zinc-950">
         开始定制
         <ArrowUpRight className="size-3.5" />
       </div>

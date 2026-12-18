@@ -57,8 +57,8 @@ import type { PositionStatus } from "@prisma/client";
 import type { InterviewPrep, GroupInterviewPrep } from "@/lib/validation";
 import type { ConversionRow } from "@/lib/analytics";
 import { computeOpportunityScore, TIER_META, type OpportunityScore } from "@/lib/opportunity-score";
-import { RecruitmentTypeBadge, TrackSwitcher, useActiveTrack } from "@/components/layout/track-switcher";
-import { countByTrack, effectiveRecruitmentType, matchesTrackFilter, type TrackFilter } from "@/lib/recruitment-track";
+import { RecruitmentTypeBadge, useActiveTrack } from "@/components/layout/track-switcher";
+import { effectiveRecruitmentType, matchesTrackFilter, type TrackFilter } from "@/lib/recruitment-track";
 import { formatSalaryRangeK } from "@/lib/salary-format";
 
 export type PoolPosition = {
@@ -237,7 +237,7 @@ export function PoolTable({
   initialTrack?: TrackFilter;
 }) {
   const router = useRouter();
-  const [recruitmentTrack, setRecruitmentTrack] = useActiveTrack(initialTrack);
+  const [recruitmentTrack] = useActiveTrack(initialTrack);
   const batchProfile = useBatchProfileSelection(resumeVersions, profileVariants, defaultResumeVersionId);
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [matchingId, setMatchingId] = useState<string | null>(null);
@@ -252,13 +252,6 @@ export function PoolTable({
   const [sort, setSort] = useState<SortKey>("score");
   // 候选池 is for what is still to apply to; applied ones are one click away.
   const [scope, setScope] = useStoredChoice("careerplatform.pool.scope", POOL_SCOPES, "todo");
-  const trackCounts = useMemo(
-    () =>
-      countByTrack(positions, (p) =>
-        effectiveRecruitmentType(p.recruitmentType, { title: p.title, url: p.jdUrl, source: p.source, companyName: p.company.name })
-      ),
-    [positions]
-  );
   const trackPositions = useMemo(
     () =>
       positions.filter((p) =>
@@ -346,17 +339,7 @@ export function PoolTable({
   return (
     <>
       {positions.length > 0 && (
-        <div className="mb-3 space-y-2.5">
-          <TrackSwitcher
-            value={recruitmentTrack}
-            onChange={(next) => {
-              setRecruitmentTrack(next);
-              setSelected(new Set());
-            }}
-            counts={trackCounts}
-            ariaLabel="候选岗位池招聘轨道筛选"
-          />
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
           <div className="inline-flex shrink-0 gap-1 rounded-full border border-border/70 bg-card/75 p-1" role="group" aria-label="看哪些岗位">
             {([["todo", "还没投", todoCount], ["applied", "已投递", appliedCount], ["all", "全部", trackPositions.length]] as const).map(([id, label, count]) => (
               <button key={id} type="button" aria-pressed={scope === id} onClick={() => { setScope(id); setSelected(new Set()); }} className={cn("h-7 rounded-full px-3 text-xs font-medium transition-colors", scope === id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{label} {count}</button>
@@ -411,7 +394,6 @@ export function PoolTable({
             <Sparkles className="size-3.5 text-primary" />
             {selected.size > 0 ? `CareerOps 评选中 (${selected.size})` : "小欧 CareerOps 评岗"}
           </Button>
-          </div>
         </div>
       )}
 

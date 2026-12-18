@@ -17,8 +17,8 @@ import {
 import { ConfirmDeleteButton } from "@/components/ui/confirm-delete-button";
 import { promoteLeads, deleteLeads, rankStoredLeads } from "@/lib/actions/import-positions";
 import { daysUntil } from "@/lib/reminders";
-import { RecruitmentTypeBadge, TrackSwitcher, useActiveTrack } from "@/components/layout/track-switcher";
-import { countByTrack, matchesTrackFilter, type RecruitmentType, type TrackFilter } from "@/lib/recruitment-track";
+import { RecruitmentTypeBadge, useActiveTrack } from "@/components/layout/track-switcher";
+import { matchesTrackFilter, type RecruitmentType, type TrackFilter } from "@/lib/recruitment-track";
 import { formatSalaryRangeK } from "@/lib/salary-format";
 
 export type Lead = {
@@ -55,7 +55,7 @@ export function LeadsTable({
   defaultResumeVersionId: string | null;
   initialTrack?: TrackFilter;
 }) {
-  const [recruitmentTrack, setRecruitmentTrack] = useActiveTrack(initialTrack);
+  const [recruitmentTrack] = useActiveTrack(initialTrack);
   const [q, setQ] = useState("");
   const [city, setCity] = useState(ALL);
   const [track, setTrack] = useState(ALL);
@@ -65,11 +65,6 @@ export function LeadsTable({
   const [busy, setBusy] = useState(false);
 
   const resumeId = defaultResumeVersionId ?? resumeVersions[0]?.id ?? null;
-
-  const trackCounts = useMemo(
-    () => countByTrack(leads, (l) => l.recruitmentType ?? "秋招"),
-    [leads]
-  );
 
   const cities = useMemo(
     () => [...new Set(leads.map((l) => l.location).filter(Boolean))].sort() as string[],
@@ -136,17 +131,6 @@ export function LeadsTable({
 
   return (
     <div className="space-y-4">
-      {leads.length > 0 && (
-        <TrackSwitcher
-          value={recruitmentTrack}
-          onChange={(next) => {
-            setRecruitmentTrack(next);
-            setSelected(new Set());
-          }}
-          counts={trackCounts}
-          ariaLabel="信息库线索招聘轨道筛选"
-        />
-      )}
       <div className="flex flex-wrap items-center gap-2">
         <Input
           value={q}

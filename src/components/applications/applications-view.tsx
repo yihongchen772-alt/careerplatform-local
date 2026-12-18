@@ -28,9 +28,8 @@ import { ExportApplicationsMenu } from "@/components/applications/export-applica
 import { useNow } from "@/components/schedule/use-now";
 import { FunnelCard } from "@/components/insights/funnel-card";
 import { computeFunnel, computeOutcomes } from "@/lib/funnel";
-import { TrackSwitcher, useActiveTrack } from "@/components/layout/track-switcher";
+import { useActiveTrack } from "@/components/layout/track-switcher";
 import {
-  countByTrack,
   filterByTrack,
   parseTrackFilter,
   TRACK_FILTER_LABELS,
@@ -175,10 +174,6 @@ export function ApplicationsView({ applications, now: serverNow, initialTrack = 
     writeUrl({ f: value, r: "" });
   }
 
-  const trackCounts = useMemo(
-    () => countByTrack(applications, (app) => app.recruitmentType ?? "秋招"),
-    [applications]
-  );
   const trackApplications = useMemo(
     () => filterByTrack(applications, track, (app) => app.recruitmentType ?? "秋招"),
     [applications, track]
@@ -338,15 +333,7 @@ export function ApplicationsView({ applications, now: serverNow, initialTrack = 
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <TrackSwitcher value={track} onChange={chooseTrack} counts={trackCounts} ariaLabel="投递记录招聘轨道筛选" />
-        {track !== "all" && (
-          <p className="text-xs text-muted-foreground">
-            当前仅看「<span className="font-medium text-foreground">{TRACK_FILTER_LABELS[track]}</span>」轨道（总表、漏斗与看板均已隔离）
-          </p>
-        )}
-      </div>
+    <div className="space-y-3.5">
       <PortalReviewBanner items={trackApplications.filter((a) => a.portalSuggestedStage).map((a) => ({
         id: a.id,
         companyName: a.company.name,
@@ -355,163 +342,163 @@ export function ApplicationsView({ applications, now: serverNow, initialTrack = 
         suggestedStage: a.portalSuggestedStage!,
         portalStatus: a.portalStatus ?? null,
       }))} />
-      {cityLookup && <CityLookupBar missing={cityLookup.missing} pending={cityLookup.pending} guessed={cityLookup.guessed} showList={groupBy === "city"} onFilterGuessed={() => { chooseCity(GUESSED_CITY); listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />}
-      <ApplicationsOverview applications={trackApplications} now={now} filter={filter} selectedRound={activeRound} onFilter={showFilter} funnel={funnel} />
-      <div ref={listRef} className="flex scroll-mt-4 flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h2 className="text-base font-semibold tracking-tight">进度视图</h2>
-          <p className="mt-1 text-xs text-muted-foreground">把每次投递放在它当前所处的位置，下一步一眼可见。</p>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        {trackApplications.length > 0 && <div className="relative w-full sm:w-80" role="search">
-          <Search className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
-          <input
-            ref={inputRef}
-            type="search"
-            value={draft}
-            aria-label="搜索投递记录"
-            placeholder="搜公司、岗位或城市，拼音首字母也行（zjtd）"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              if (!composing.current) commit(event.target.value);
-            }}
-            onCompositionStart={() => { composing.current = true; }}
-            onCompositionEnd={(event) => {
-              composing.current = false;
-              commit(event.currentTarget.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Escape") {
-                if (!draft) { event.currentTarget.blur(); return; }
-                event.preventDefault();
-                setDraft("");
-                commit("");
-              }
-              // One match: open it straight away.
-              if (event.key === "Enter" && term && shown.length === 1) {
-                event.preventDefault();
-                router.push(`/applications/${shown[0].id}`);
-              }
-            }}
-            className="h-9 w-full rounded-full border border-border/70 bg-card/75 pl-9 pr-9 text-sm shadow-sm outline-none backdrop-blur-xl transition-[border-color,box-shadow] placeholder:text-muted-foreground/80 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 [&::-webkit-search-cancel-button]:hidden"
-          />
-          {draft ? (
-            <button
-              type="button"
-              aria-label="清除搜索"
-              onClick={() => { setDraft(""); commit(""); inputRef.current?.focus(); }}
-              className="absolute right-2 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          ) : (
-            <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded border border-border/80 px-1.5 font-sans text-[10px] text-muted-foreground">/</kbd>
-          )}
-        </div>}
-        <div className="inline-flex w-fit shrink-0 gap-1 rounded-full bg-muted p-1" aria-label="投递记录视图">
-          {([
-            { id: "board" as const, label: "看板", icon: LayoutGrid },
-            { id: "table" as const, label: "列表", icon: List },
-          ]).map((option) => {
-            const Icon = option.icon;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                aria-pressed={view === option.id}
-                onClick={() => setView(option.id)}
-                className={cn(
-                  "flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-all duration-200",
-                  view === option.id ? "bg-card text-foreground shadow-sm ring-1 ring-black/5 dark:bg-white/15 dark:ring-white/10" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Icon className="size-3.5" />
-                {option.label}
-              </button>
-            );
-          })}
-        </div>
-        {trackApplications.length > 0 && (
-          <ExportApplicationsMenu
-            totalCount={trackApplications.length}
-            filteredIds={narrowed || track !== "all" ? shown.map((app) => app.id) : undefined}
-            scopeLabel={orderLabel || undefined}
-            className="h-9 shrink-0 rounded-full px-3.5"
-          />
-        )}
-        </div>
-      </div>
+
+      <ApplicationsOverview
+        applications={trackApplications}
+        now={now}
+        filter={filter}
+        selectedRound={activeRound}
+        counts={counts}
+        chips={chips}
+        onSelectChip={chooseFilter}
+        onFilter={showFilter}
+        funnel={funnel}
+      />
 
       {trackApplications.length > 0 && (
-      <div className="-mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="快捷筛选">
-          {chips.map((key) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={filter === key}
-              title={FILTER_HINTS[key]}
-              onClick={() => chooseFilter(key)}
-              className={cn(
-                "inline-flex h-7 items-center gap-1 rounded-full border px-3 text-xs font-medium transition-colors",
-                filter === key ? "border-primary bg-primary text-primary-foreground" : "border-border/70 bg-card/70 text-muted-foreground hover:border-primary/30 hover:text-foreground"
+        <div ref={listRef} className="flex scroll-mt-4 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-64 lg:w-72" role="search">
+              <Search className="pointer-events-none absolute left-3 top-1/2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                ref={inputRef}
+                type="search"
+                value={draft}
+                aria-label="搜索投递记录"
+                placeholder="搜公司、岗位或城市（zjtd）"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  if (!composing.current) commit(event.target.value);
+                }}
+                onCompositionStart={() => { composing.current = true; }}
+                onCompositionEnd={(event) => {
+                  composing.current = false;
+                  commit(event.currentTarget.value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "Escape") {
+                    if (!draft) { event.currentTarget.blur(); return; }
+                    event.preventDefault();
+                    setDraft("");
+                    commit("");
+                  }
+                  // One match: open it straight away.
+                  if (event.key === "Enter" && term && shown.length === 1) {
+                    event.preventDefault();
+                    router.push(`/applications/${shown[0].id}`);
+                  }
+                }}
+                className="h-8 w-full rounded-full border border-border/70 bg-card/75 pl-8.5 pr-8 text-xs shadow-sm outline-none backdrop-blur-xl transition-[border-color,box-shadow] placeholder:text-muted-foreground/80 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {draft ? (
+                <button
+                  type="button"
+                  aria-label="清除搜索"
+                  onClick={() => { setDraft(""); commit(""); inputRef.current?.focus(); }}
+                  className="absolute right-1.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              ) : (
+                <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-border/80 px-1 font-sans text-[10px] text-muted-foreground">/</kbd>
               )}
-            >
-              {FILTER_LABELS[key]}
-              <span className={cn("tabular-nums", filter === key ? "text-background/75" : "text-muted-foreground/80")}>{counts[key]}</span>
-            </button>
-          ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="分组与筛选">
+              <Select value={groupBy} onValueChange={(value) => value && setGroupBy(value as GroupKind)}>
+                <SelectTrigger className="h-8 w-32 rounded-full text-xs" aria-label="分组方式">
+                  <Layers className="size-3.5 text-muted-foreground" />
+                  <SelectValue>{(value: string) => GROUP_LABELS[value as GroupKind] ?? "不分组"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {GROUP_KINDS.map((kind) => <SelectItem key={kind} value={kind}>{GROUP_LABELS[kind]}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              {cityOptions.length > 0 && (
+                <Select value={city || "all"} onValueChange={(value) => chooseCity(!value || value === "all" ? "" : value)}>
+                  <SelectTrigger className="h-8 w-32 rounded-full text-xs" aria-label="按城市筛选">
+                    <MapPin className="size-3.5 text-muted-foreground" />
+                    <SelectValue>{(value: string) => (value === "all" ? "全部城市" : value)}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">全部城市</SelectItem>
+                    {cityOptions.map((option) => <SelectItem key={option.name} value={option.name}>{option.name} · {option.count}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              )}
+              <Select value={time} onValueChange={(value) => chooseTime(value ?? "all")}>
+                <SelectTrigger className="h-8 w-32 rounded-full text-xs" aria-label="按投递时间筛选">
+                  <CalendarDays className="size-3.5 text-muted-foreground" />
+                  <SelectValue>{(value: string) => timeLabel(value)}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {TIME_WINDOWS.map((win) => <SelectItem key={win} value={win}>{TIME_LABELS[win]}</SelectItem>)}
+                  {months.length > 1 && months.map((month) => <SelectItem key={month} value={month}>{monthLabel(month)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              {sections && sections.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setFoldState({ kind: groupBy, keys: folded.size >= sections.length ? new Set() : new Set(sections.map((section) => section.key)) })}
+                  className="h-8 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  {folded.size >= sections.length ? "全部展开" : "全部折叠"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {cityLookup && (
+              <CityLookupBar
+                missing={cityLookup.missing}
+                pending={cityLookup.pending}
+                guessed={cityLookup.guessed}
+                showList={groupBy === "city"}
+                onFilterGuessed={() => {
+                  chooseCity(GUESSED_CITY);
+                  listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+              />
+            )}
+            <div className="inline-flex w-fit shrink-0 gap-0.5 rounded-full bg-muted p-0.5" aria-label="投递记录视图">
+              {([
+                { id: "board" as const, label: "看板", icon: LayoutGrid },
+                { id: "table" as const, label: "列表", icon: List },
+              ]).map((option) => {
+                const Icon = option.icon;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={view === option.id}
+                    onClick={() => setView(option.id)}
+                    className={cn(
+                      "flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all duration-200",
+                      view === option.id ? "bg-card text-foreground shadow-sm ring-1 ring-black/5 dark:bg-white/15 dark:ring-white/10" : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Icon className="size-3.5" />
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            <ExportApplicationsMenu
+              totalCount={trackApplications.length}
+              filteredIds={narrowed || track !== "all" ? shown.map((app) => app.id) : undefined}
+              scopeLabel={orderLabel || undefined}
+              className="h-8 shrink-0 rounded-full px-3 text-xs"
+            />
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="分组与筛选">
-          <Select value={groupBy} onValueChange={(value) => value && setGroupBy(value as GroupKind)}>
-            <SelectTrigger className="h-8 w-36 rounded-full text-xs" aria-label="分组方式">
-              <Layers className="size-3.5 text-muted-foreground" />
-              <SelectValue>{(value: string) => GROUP_LABELS[value as GroupKind] ?? "不分组"}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {GROUP_KINDS.map((kind) => <SelectItem key={kind} value={kind}>{GROUP_LABELS[kind]}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          {cityOptions.length > 0 && (
-            <Select value={city || "all"} onValueChange={(value) => chooseCity(!value || value === "all" ? "" : value)}>
-              <SelectTrigger className="h-8 w-36 rounded-full text-xs" aria-label="按城市筛选">
-                <MapPin className="size-3.5 text-muted-foreground" />
-                <SelectValue>{(value: string) => (value === "all" ? "全部城市" : value)}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部城市</SelectItem>
-                {cityOptions.map((option) => <SelectItem key={option.name} value={option.name}>{option.name} · {option.count}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          )}
-          <Select value={time} onValueChange={(value) => chooseTime(value ?? "all")}>
-            <SelectTrigger className="h-8 w-36 rounded-full text-xs" aria-label="按投递时间筛选">
-              <CalendarDays className="size-3.5 text-muted-foreground" />
-              <SelectValue>{(value: string) => timeLabel(value)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {TIME_WINDOWS.map((win) => <SelectItem key={win} value={win}>{TIME_LABELS[win]}</SelectItem>)}
-              {months.length > 1 && months.map((month) => <SelectItem key={month} value={month}>{monthLabel(month)}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          {sections && sections.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setFoldState({ kind: groupBy, keys: folded.size >= sections.length ? new Set() : new Set(sections.map((section) => section.key)) })}
-              className="h-8 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              {folded.size >= sections.length ? "全部展开" : "全部折叠"}
-            </button>
-          )}
-        </div>
-      </div>
       )}
 
       {groupBy === "industry" && unclassified > 0 && (
-        <p className="-mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" role="status">
+        <p className="-mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" role="status">
           有 {unclassified} 家公司还没有行业。
           <Button type="button" size="sm" variant="outline" className="h-7 gap-1.5 rounded-full text-xs" disabled={classifying} onClick={() => void classify()}>
             {classifying ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
@@ -522,7 +509,7 @@ export function ApplicationsView({ applications, now: serverNow, initialTrack = 
       )}
 
       {narrowed && shown.length > 0 && (
-        <p className="-mt-3 text-xs text-muted-foreground" role="status">
+        <p className="-mt-1 text-xs text-muted-foreground" role="status">
           {orderLabel}：{shown.length} 条投递{companies > 1 ? `（${companies} 家公司）` : ""}
           {term && shown.length === 1 ? "，按回车直接打开" : ""}
           <button type="button" onClick={clearAll} className="ml-2 font-medium text-primary hover:underline">显示全部</button>

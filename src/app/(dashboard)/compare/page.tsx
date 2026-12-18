@@ -1,16 +1,14 @@
-import { Suspense } from "react";
 import Link from "next/link";
 import { Scale } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { readActiveTrack } from "@/lib/recruitment-track-server";
 import {
-  countByTrack,
   effectiveRecruitmentType,
   matchesTrackFilter,
   TRACK_FILTER_LABELS,
 } from "@/lib/recruitment-track";
-import { RecruitmentTypeBadge, TrackSwitcher } from "@/components/layout/track-switcher";
+import { RecruitmentTypeBadge } from "@/components/layout/track-switcher";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { STAGE_BADGE_VARIANT, STAGE_LABELS } from "@/lib/stage-labels";
@@ -23,7 +21,6 @@ import {
 } from "@/components/compare/offer-negotiation-drawer";
 import { PageHero } from "@/components/layout/page-hero";
 import { AskXiaoOuButton } from "@/components/assistant/ask-xiaoou-button";
-import { MODULE_CLUSTERS, ModuleTabs } from "@/components/layout/module-tabs";
 import {
   formatOfferSalarySummary,
   formatSalaryRangeK,
@@ -92,7 +89,6 @@ export default async function ComparePage({
     }),
   }));
 
-  const trackCounts = countByTrack(allOfferApps, (app) => app.effectiveTrack);
   const applications =
     activeTrack === "all"
       ? allOfferApps
@@ -189,13 +185,6 @@ export default async function ComparePage({
           </div>
         }
       />
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <ModuleTabs items={MODULE_CLUSTERS.applications} activeHref="/compare" />
-        <Suspense fallback={null}>
-          <TrackSwitcher value={activeTrack} counts={trackCounts} syncUrl compact />
-        </Suspense>
-      </div>
 
       {applications.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed py-12 text-center text-muted-foreground">

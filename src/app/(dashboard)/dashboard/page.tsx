@@ -1,16 +1,13 @@
-import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowUpRight, CalendarDays, Compass, Globe, ListTodo, Mail, Mic, NotebookPen } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { readActiveTrack } from "@/lib/recruitment-track-server";
 import {
-  countByTrack,
   effectiveRecruitmentType,
   matchesTrackFilter,
   TRACK_FILTER_LABELS,
 } from "@/lib/recruitment-track";
-import { TrackSwitcher } from "@/components/layout/track-switcher";
 import { buildTodos } from "@/lib/todos";
 import { TodoCard } from "@/components/dashboard/todo-card";
 import { InferredProfileBanner } from "@/components/dashboard/inferred-profile-banner";
@@ -148,7 +145,6 @@ export default async function DashboardPage({
       companyName: a.company.name,
     }),
   }));
-  const trackCounts = countByTrack(allApplications, (a) => a.effectiveTrack);
   const scopedApplications =
     activeTrack === "all"
       ? allApplications
@@ -291,6 +287,9 @@ export default async function DashboardPage({
           { key: "intern", label: "实习", href: "/dashboard?track=intern", dotClass: "bg-teal-500", total: internApps.length, inProgress: internInProgress, offers: internOffers },
         ]
       : [];
+  // When the left column's schedule area is sparse (e.g. "7 天内没有安排"),
+  // move 投递提醒 into the left 8-col stack to balance against the right 4-col stack.
+  const placeTodoInLeftCol = scopedUpcoming.length <= 2 && scopedJustFinished.length === 0;
   return (
     <div className="mx-auto max-w-[110rem] space-y-6">
       {/* The opening: today's date, a greeting and today in one line of chips. */}
@@ -318,9 +317,6 @@ export default async function DashboardPage({
             </ul>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <Suspense fallback={null}>
-              <TrackSwitcher value={activeTrack} counts={trackCounts} syncUrl ariaLabel="首页招聘轨道切换" />
-            </Suspense>
             <Link href={`/applications${trackQueryOnly}`} className="hero-action inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground">
               投递记录 <ArrowUpRight className="size-3.5" />
             </Link>
@@ -390,6 +386,12 @@ export default async function DashboardPage({
               <span className="min-w-0 flex-1 font-medium">邮件里有 {mailNeedingTime.length} 条面试 / 笔试没读到时间，点这里补上</span>
               <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
             </Link>
+          )}
+
+          {placeTodoInLeftCol && (
+            <div id="today-work" className="scroll-mt-4">
+              <TodoCard todos={watchTodos} />
+            </div>
           )}
         </div>
 
@@ -470,12 +472,22 @@ export default async function DashboardPage({
 
       {/* v4.0 Bento Row 2: 2~3 compact micro-widget columns */}
       <div
-        id="today-work"
-        className={`grid scroll-mt-4 gap-5 lg:items-start ${!agentReviewOn ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2"}`}
+        id={placeTodoInLeftCol ? undefined : "today-work"}
+        className={`grid scroll-mt-4 gap-5 lg:items-start ${
+          placeTodoInLeftCol
+            ? !agentReviewOn
+              ? "lg:grid-cols-2"
+              : "grid-cols-1"
+            : !agentReviewOn
+              ? "lg:grid-cols-2 xl:grid-cols-3"
+              : "lg:grid-cols-2"
+        }`}
       >
-        <div className="min-w-0">
-          <TodoCard todos={watchTodos} />
-        </div>
+        {!placeTodoInLeftCol && (
+          <div className="min-w-0">
+            <TodoCard todos={watchTodos} />
+          </div>
+        )}
         <div className="min-w-0">
           <PersonalTaskCard
             duplicateMailTaskCount={duplicateImportedTaskIds(ownTasks).length}
@@ -496,7 +508,7 @@ export default async function DashboardPage({
           />
         </div>
         {!agentReviewOn && (
-          <div className="min-w-0 lg:col-span-2 xl:col-span-1">
+          <div className={placeTodoInLeftCol ? "min-w-0" : "min-w-0 lg:col-span-2 xl:col-span-1"}>
             <WeeklyReviewCard initial={weeklyReview} />
           </div>
         )}

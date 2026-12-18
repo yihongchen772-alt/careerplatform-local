@@ -65,7 +65,7 @@ export default async function CalendarPage() {
     : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5">
       <PageHero
         title="日历"
         icon={CalendarDays}
@@ -82,51 +82,49 @@ export default async function CalendarPage() {
         }
       />
 
-      {/* v4.0 Apple Calendar + Cron Countdown Banner (Coral / Sakura Glow) */}
+      {/* v4.0.2 Compact single-row Countdown Banner so the full month grid stays above the fold */}
       {nextEntry && nextCountdown && (
         <section
           aria-label="下一场日程倒计时"
-          className="relative overflow-hidden rounded-2xl border border-rose-500/25 bg-gradient-to-r from-rose-500/[0.09] via-pink-500/[0.05] to-amber-400/[0.06] px-5 py-4 shadow-xs dark:border-rose-400/25 dark:from-rose-500/[0.15] dark:via-pink-500/[0.08] dark:to-transparent"
+          className="relative overflow-hidden rounded-xl border border-rose-500/20 bg-gradient-to-r from-rose-500/[0.08] via-pink-500/[0.04] to-amber-400/[0.05] px-4 py-2.5 shadow-2xs dark:border-rose-400/20 dark:from-rose-500/[0.14] dark:via-pink-500/[0.07] dark:to-transparent"
         >
-          <div className="relative flex flex-wrap items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-3.5">
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 to-pink-500 text-white shadow-sm shadow-rose-500/30">
-                <Clock className="size-5" />
+          <div className="relative flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-pink-500 text-white shadow-xs shadow-rose-500/25">
+                <Clock className="size-4" />
               </span>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                    <span className="size-1.5 rounded-full bg-rose-500" />
-                    {nextKindLabel}
-                  </span>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-bold tabular-nums ${
-                      nextCountdown.urgent
-                        ? "bg-rose-600 text-white shadow-xs"
-                        : "bg-background/80 text-rose-700 ring-1 ring-rose-500/25 dark:text-rose-300"
-                    }`}
-                  >
-                    {nextCountdown.label}
-                  </span>
-                  <span className="text-xs font-medium tabular-nums text-muted-foreground">
-                    {new Date(nextEntry.startsAt).toLocaleString("zh-CN", {
-                      month: "numeric",
-                      day: "numeric",
-                      weekday: "short",
-                      ...(nextEntry.timed ? { hour: "2-digit", minute: "2-digit" } : {}),
-                    })}
-                  </span>
-                </div>
-                <p className="mt-1 truncate text-base font-bold tracking-tight text-foreground">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                  <span className="size-1.5 rounded-full bg-rose-500" />
+                  {nextKindLabel}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                    nextCountdown.urgent
+                      ? "bg-rose-600 text-white shadow-2xs"
+                      : "bg-background/80 text-rose-700 ring-1 ring-rose-500/25 dark:text-rose-300"
+                  }`}
+                >
+                  {nextCountdown.label}
+                </span>
+                <span className="truncate text-sm font-semibold tracking-tight text-foreground">
                   {nextEntry.title}
-                  {nextEntry.detail && <span className="ml-2 text-xs font-normal text-muted-foreground">· {nextEntry.detail}</span>}
-                </p>
+                  {nextEntry.detail && <span className="ml-1.5 text-xs font-normal text-muted-foreground">· {nextEntry.detail}</span>}
+                </span>
+                <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                  {new Date(nextEntry.startsAt).toLocaleString("zh-CN", {
+                    month: "numeric",
+                    day: "numeric",
+                    weekday: "short",
+                    ...(nextEntry.timed ? { hour: "2-digit", minute: "2-digit" } : {}),
+                  })}
+                </span>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {upcomingWeekCount > 1 && (
-                <span className="rounded-full border border-rose-500/20 bg-background/70 px-3 py-1 text-xs font-medium tabular-nums text-muted-foreground">
+                <span className="rounded-full border border-rose-500/20 bg-background/70 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
                   未来 7 天共 {upcomingWeekCount} 场
                 </span>
               )}
@@ -135,7 +133,7 @@ export default async function CalendarPage() {
                   href={nextMeetingUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className={buttonVariants({ size: "sm", className: "rounded-full bg-rose-600 text-white hover:bg-rose-700" })}
+                  className={buttonVariants({ size: "sm", className: "h-7 rounded-full bg-rose-600 px-3 text-xs text-white hover:bg-rose-700" })}
                 >
                   <Video className="size-3.5" />
                   进入会议
@@ -144,7 +142,7 @@ export default async function CalendarPage() {
               {nextEntry.href && (
                 <Link
                   href={nextEntry.href}
-                  className={buttonVariants({ variant: "outline", size: "sm", className: "rounded-full border-rose-500/30 bg-background/80" })}
+                  className={buttonVariants({ variant: "outline", size: "sm", className: "h-7 rounded-full border-rose-500/30 bg-background/80 px-3 text-xs" })}
                 >
                   查看详情
                   <ArrowUpRight className="size-3.5" />

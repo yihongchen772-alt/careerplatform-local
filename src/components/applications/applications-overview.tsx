@@ -2,17 +2,36 @@
 
 import type { ReactNode } from "react";
 import type { ApplicationStage } from "@prisma/client";
-import { ChevronDown, Clock, Send, Trophy, Video, XCircle, type LucideIcon } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { STALE_DAYS, interviewBreakdown, type ApplicationFilter } from "@/lib/application-filters";
+import {
+  FILTER_HINTS,
+  FILTER_LABELS,
+  STALE_DAYS,
+  interviewBreakdown,
+  type ApplicationFilter,
+} from "@/lib/application-filters";
 import { useStoredChoice } from "@/components/applications/use-stored-choice";
 
-type OverviewApplication = { currentStage: ApplicationStage; appliedDate: string; currentStageDate: string; waiting?: boolean; interviewReach?: ApplicationStage | null; company: { name: string } };
+type OverviewApplication = {
+  currentStage: ApplicationStage;
+  appliedDate: string;
+  currentStageDate: string;
+  waiting?: boolean;
+  interviewReach?: ApplicationStage | null;
+  company: { name: string };
+};
 
 const TERMINAL: ApplicationStage[] = ["REJECTED", "ACCEPTED", "DECLINED", "WITHDRAWN", "CANCELLED"];
 
 // One row per place a 投递 can be in now; each row is also the filter that opens those 投递.
-const ROWS: { label: string; hint: string; filter: ApplicationFilter; bar: string; match: (app: OverviewApplication) => boolean }[] = [
+const ROWS: {
+  label: string;
+  hint: string;
+  filter: ApplicationFilter;
+  bar: string;
+  match: (app: OverviewApplication) => boolean;
+}[] = [
   { label: "已投递 · 筛选中", hint: "等简历反馈", filter: "applied", bar: "bg-primary/60", match: (app) => app.currentStage === "APPLIED" || app.currentStage === "SCREENING" },
   { label: "测评 · 笔试 · AI 面", hint: "含考完等结果", filter: "exam", bar: "bg-sky-500/70", match: (app) => app.currentStage === "ASSESSMENT" || app.currentStage === "OA" || app.currentStage === "AI_INTERVIEW" },
   { label: "面试中", hint: "一面到 HR 面", filter: "interview", bar: "bg-violet-500/70", match: (app) => ["INTERVIEW_1", "INTERVIEW_2", "INTERVIEW_3", "HR_INTERVIEW"].includes(app.currentStage) },
@@ -21,30 +40,97 @@ const ROWS: { label: string; hint: string; filter: ApplicationFilter; bar: strin
   { label: "撤回 · 岗位取消", hint: "流程没走完", filter: "closed", bar: "bg-slate-400/70", match: (app) => app.currentStage === "WITHDRAWN" || app.currentStage === "CANCELLED" },
 ];
 
+const CHIP_TONES: Record<ApplicationFilter, { dot: string; active: string }> = {
+  all: {
+    dot: "bg-indigo-500",
+    active: "border-indigo-500/45 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/25",
+  },
+  active: {
+    dot: "bg-amber-500",
+    active: "border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-300 ring-1 ring-amber-500/25",
+  },
+  applied: {
+    dot: "bg-slate-400",
+    active: "border-slate-500/45 bg-slate-500/10 text-slate-700 dark:text-slate-300 ring-1 ring-slate-500/25",
+  },
+  exam: {
+    dot: "bg-sky-500",
+    active: "border-sky-500/45 bg-sky-500/10 text-sky-700 dark:text-sky-300 ring-1 ring-sky-500/25",
+  },
+  interview: {
+    dot: "bg-violet-500",
+    active: "border-violet-500/45 bg-violet-500/10 text-violet-700 dark:text-violet-300 ring-1 ring-violet-500/25",
+  },
+  interviewed: {
+    dot: "bg-purple-500",
+    active: "border-purple-500/45 bg-purple-500/10 text-purple-700 dark:text-purple-300 ring-1 ring-purple-500/25",
+  },
+  waiting: {
+    dot: "bg-cyan-500",
+    active: "border-cyan-500/45 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-500/25",
+  },
+  offer: {
+    dot: "bg-emerald-500",
+    active: "border-emerald-500/45 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/25",
+  },
+  stale: {
+    dot: "bg-orange-500",
+    active: "border-orange-500/45 bg-orange-500/10 text-orange-700 dark:text-orange-300 ring-1 ring-orange-500/25",
+  },
+  rejected: {
+    dot: "bg-rose-500",
+    active: "border-rose-500/45 bg-rose-500/10 text-rose-700 dark:text-rose-300 ring-1 ring-rose-500/25",
+  },
+  closed: {
+    dot: "bg-slate-400/80",
+    active: "border-slate-500/45 bg-slate-500/10 text-slate-700 dark:text-slate-300 ring-1 ring-slate-500/25",
+  },
+};
+
 const DAY = 86_400_000;
 
 // Interview outcome columns that get a colour.
-const OUTCOME_TONE: Record<string, string> = { failed: "text-rose-600 dark:text-rose-400", offer: "text-emerald-600 dark:text-emerald-400" };
+const OUTCOME_TONE: Record<string, string> = {
+  failed: "text-rose-600 dark:text-rose-400",
+  offer: "text-emerald-600 dark:text-emerald-400",
+};
 
 /**
- * 投递情况总表: the 总览's numbers, here next to the 投递 themselves — and every
- * number opens the 投递 it counts. `funnel` is the shared 阶段覆盖 card.
+ * Unified single-row clickable KPI status filter bar + collapsible distribution details.
+ * Merges the former 流水线总览 pills and 快捷筛选 strip into one compact row.
  */
-export function ApplicationsOverview({ applications, now, filter, selectedRound = null, onFilter, funnel }: { applications: OverviewApplication[]; now: number; filter: ApplicationFilter; selectedRound?: ApplicationStage | null; onFilter: (filter: ApplicationFilter, round?: ApplicationStage | null) => void; funnel?: ReactNode }) {
-  // The tables fold away by default so the list itself is on the first screen; the numbers stay.
+export function ApplicationsOverview({
+  applications,
+  now,
+  filter,
+  selectedRound = null,
+  counts,
+  chips,
+  onSelectChip,
+  onFilter,
+  funnel,
+}: {
+  applications: OverviewApplication[];
+  now: number;
+  filter: ApplicationFilter;
+  selectedRound?: ApplicationStage | null;
+  counts: Record<ApplicationFilter, number>;
+  chips: ApplicationFilter[];
+  onSelectChip: (filter: ApplicationFilter) => void;
+  onFilter: (filter: ApplicationFilter, round?: ApplicationStage | null) => void;
+  funnel?: ReactNode;
+}) {
+  // The detail tables fold away by default so the board/list sits high on the first screen.
   const [open, setOpen] = useStoredChoice("careerplatform.applications.overview.v2", ["open", "closed"] as const, "closed");
   const total = applications.length;
   if (!total) return null;
   const weekAgo = now - 7 * DAY;
-  const active = applications.filter((app) => !TERMINAL.includes(app.currentStage));
-  const interviewing = applications.filter(ROWS[2].match).length;
   const interviews = interviewBreakdown(applications);
-  const offers = applications.filter(ROWS[3].match).length;
-  const closed = total - active.length;
   const companies = new Set(applications.map((app) => app.company.name)).size;
   const newThisWeek = applications.filter((app) => new Date(app.appliedDate).getTime() >= weekAgo).length;
   // Heard back at all: anything past 已投递 / 筛选中.
   const answered = applications.filter((app) => !ROWS[0].match(app)).length;
+  const answerRate = Math.round((answered / total) * 100);
   const rows = ROWS.map((row) => {
     const items = applications.filter(row.match);
     // 未通过 that came after an interview, so 「14 条未通过」 doesn't read as 14 简历挂.
@@ -59,29 +145,59 @@ export function ApplicationsOverview({ applications, now, filter, selectedRound 
   });
 
   return (
-    <section className="space-y-3" aria-label="投递情况总表">
+    <section className="space-y-2.5" aria-label="投递情况总表">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">流水线总览</h2>
-          <span aria-hidden className="text-border">·</span>
-          <span className="tabular-nums">{total} 条投递 · {companies} 家公司 · 近 7 天 +{newThisWeek} · 回音率 {Math.round((answered / total) * 100)}%</span>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="快捷筛选">
+          {chips.map((key) => {
+            const selected = filter === key;
+            const tone = CHIP_TONES[key];
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={selected}
+                title={FILTER_HINTS[key]}
+                onClick={() => onSelectChip(key)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all duration-150",
+                  selected
+                    ? tone.active
+                    : "border-border/70 bg-card/75 text-muted-foreground hover:border-primary/35 hover:bg-card hover:text-foreground"
+                )}
+              >
+                <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", tone.dot)} />
+                <span>{key === "all" ? "总投递" : FILTER_LABELS[key]}</span>
+                <span className={cn("font-semibold tabular-nums", selected ? "opacity-95" : "text-foreground/85")}>
+                  {counts[key]}
+                </span>
+              </button>
+            );
+          })}
         </div>
-        <button type="button" onClick={() => setOpen(open === "open" ? "closed" : "open")} aria-expanded={open === "open"} className="inline-flex h-7 items-center gap-1 rounded-full border border-border/60 bg-background/60 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground">
-          {open === "open" ? "收起明细" : "展开分布明细"}
-          <ChevronDown className={cn("size-3.5 transition-transform", open === "open" && "rotate-180")} />
-        </button>
+        <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
+          <span className="hidden tabular-nums 2xl:inline">
+            {companies} 家公司 · 近 7 天 +{newThisWeek} · 回音率 {answerRate}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setOpen(open === "open" ? "closed" : "open")}
+            aria-expanded={open === "open"}
+            title={`${companies} 家公司 · 近 7 天 +${newThisWeek} · 回音率 ${answerRate}%`}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border/60 bg-background/60 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground"
+          >
+            {open === "open" ? "收起明细" : "分布明细"}
+            <ChevronDown className={cn("size-3.5 transition-transform", open === "open" && "rotate-180")} />
+          </button>
+        </div>
       </div>
-      {/* Linear-style compact KPI status filter pill strip */}
-      <div className="flex flex-wrap items-center gap-2">
-        <Tile label="总投递" value={total} icon={Send} tone="brand" selected={filter === "all"} onClick={() => onFilter("all")} />
-        <Tile label="进行中" value={active.length} icon={Clock} tone="amber" selected={filter === "active"} onClick={() => onFilter("active")} />
-        <Tile label="进过面试" value={interviews.total} note={interviewing ? `在面 ${interviewing}` : undefined} icon={Video} tone="violet" selected={filter === "interviewed"} onClick={() => onFilter("interviewed")} />
-        <Tile label="Offer" value={offers} icon={Trophy} tone="emerald" selected={filter === "offer"} onClick={() => onFilter("offer")} />
-        <Tile label="已结束" value={closed} icon={XCircle} tone="slate" selected={filter === "closed"} onClick={() => onFilter("closed")} />
-      </div>
-      {open === "open" && <>
+
+      {open === "open" && (
         <div className={cn("grid gap-4", funnel && "xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]")}>
           <div className="surface-card overflow-hidden rounded-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 px-4 py-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">阶段分布</span>
+              <span className="tabular-nums">{total} 条投递 · {companies} 家公司 · 近 7 天 +{newThisWeek} · 回音率 {answerRate}%</span>
+            </div>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
@@ -128,7 +244,7 @@ export function ApplicationsOverview({ applications, now, filter, selectedRound 
             {funnel}
           </div>
         </div>
-      </>}
+      )}
     </section>
   );
 }
@@ -165,46 +281,5 @@ function InterviewTable({ breakdown, total, selected, selectedRound, onOpen }: {
         </tbody>
       </table>
     </div>
-  );
-}
-
-function Tile({ label, value, note, icon: Icon, tone, selected, onClick }: { label: string; value: number; note?: string; icon: LucideIcon; tone: "brand" | "amber" | "violet" | "emerald" | "slate"; selected: boolean; onClick: () => void }) {
-  const dot = {
-    brand: "bg-indigo-500",
-    amber: "bg-amber-500",
-    violet: "bg-violet-500",
-    emerald: "bg-emerald-500",
-    slate: "bg-slate-400",
-  }[tone];
-  const activeStyle = {
-    brand: "border-indigo-500/45 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/30",
-    amber: "border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-300 ring-1 ring-amber-500/30",
-    violet: "border-violet-500/45 bg-violet-500/10 text-violet-700 dark:text-violet-300 ring-1 ring-violet-500/30",
-    emerald: "border-emerald-500/45 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/30",
-    slate: "border-slate-500/45 bg-slate-500/10 text-slate-700 dark:text-slate-300 ring-1 ring-slate-500/30",
-  }[tone];
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={selected}
-      className={cn(
-        "group inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-left transition-all duration-150",
-        selected
-          ? activeStyle
-          : "border-border/70 bg-card/75 text-foreground hover:border-primary/35 hover:bg-card"
-      )}
-    >
-      <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dot)} />
-      <Icon className="size-3.5 shrink-0 opacity-70" strokeWidth={2} />
-      <span className="text-xs font-medium">{label}</span>
-      <span className="text-sm font-bold tracking-tight tabular-nums">{value}</span>
-      {note && (
-        <span className="rounded-full bg-violet-500/12 px-1.5 py-px text-[10.5px] font-medium text-violet-700 dark:text-violet-300">
-          {note}
-        </span>
-      )}
-    </button>
   );
 }

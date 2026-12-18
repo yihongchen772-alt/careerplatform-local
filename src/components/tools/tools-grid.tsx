@@ -166,19 +166,19 @@ export function ToolsGrid() {
                       aria-label={isPinned ? `取消置顶「${tool.label}」` : `置顶「${tool.label}」到侧边栏`}
                       title={isPinned ? "已置顶到侧边栏（点击取消）" : "置顶到侧边栏"}
                       className={cn(
-                        "absolute top-3.5 right-3.5 z-10 inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-all duration-200 ease-(--ease-apple)",
+                        "absolute top-3.5 right-3.5 z-10 inline-flex items-center justify-center rounded-full transition-all duration-200 ease-(--ease-apple) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                         isPinned
-                          ? "bg-primary/12 text-primary shadow-2xs ring-1 ring-primary/25 hover:bg-primary/20"
-                          : "bg-foreground/[0.045] text-muted-foreground opacity-80 hover:bg-foreground/[0.09] hover:text-foreground group-hover:opacity-100"
+                          ? "size-6.5 bg-primary/10 text-primary/80 ring-1 ring-primary/18 hover:bg-primary/18 hover:text-primary"
+                          : "h-6.5 gap-1 bg-foreground/[0.055] px-2 text-[11px] font-medium text-muted-foreground opacity-0 backdrop-blur-xs hover:bg-foreground/[0.1] hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
                       )}
                     >
                       <Pin className={cn("size-3 transition-transform duration-200", isPinned && "rotate-45 fill-current")} />
-                      <span className={cn(!isPinned && "hidden sm:inline")}>{isPinned ? "已置顶" : "置顶"}</span>
+                      {!isPinned && <span>置顶</span>}
                     </button>
 
                     <Link
                       href={tool.href}
-                      className="flex h-full items-start gap-4 p-5 pr-20"
+                      className="flex h-full items-start gap-4 p-5 pr-12"
                     >
                       <span
                         data-tone={toneForPath(tool.href)}

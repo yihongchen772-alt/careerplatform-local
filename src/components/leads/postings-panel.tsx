@@ -1,12 +1,10 @@
-import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Sparkles } from "lucide-react";
 import { db } from "@/lib/db";
 import { cn } from "@/lib/utils";
 import { cohortLabel } from "@/lib/campus-sheet";
-import { KIND_OPTIONS, PAGE_SIZE, baseWhere, chipWhere, freshSince, postingsHref, startOfDay, trackWhere, type PostingFilters } from "@/lib/campus-postings-query";
-import { TrackSwitcher } from "@/components/layout/track-switcher";
+import { KIND_OPTIONS, PAGE_SIZE, baseWhere, chipWhere, freshSince, postingsHref, startOfDay, type PostingFilters } from "@/lib/campus-postings-query";
 import { PostingSearch, SubscribeCard, SyncControls } from "@/components/leads/postings-controls";
 import { PostingsTableClient, type PostingTableRow } from "@/components/leads/postings-table-client";
 import type { BatchVariantOption } from "@/components/leads/batch-profile-select";
@@ -115,31 +113,18 @@ export async function PostingsPanel({
   const today = startOfDay(now);
   const graduationYear = profile?.graduationYear ?? null;
   const base = baseWhere(userId, filters, graduationYear, now);
-  const trackCountBase = baseWhere(userId, { ...filters, track: "all", kind: "" }, graduationYear, now);
   const since = freshSince(earliestFirstSynced, now);
   const freshWhere = since ? { firstSeenAt: { gt: since } } : { id: "" };
   const where = { AND: [base, ...(filters.chip ? [chipWhere(filters.chip, now)] : []), ...(filters.fresh ? [freshWhere] : [])] };
   const matchSorting = (filters.sort === "match" && signal.hasSignal) || (hasBuiltinFeed && !filters.chip);
 
-  const [total, todayCount, recentCount, closingCount, industryRows, allTrackCount, autumnTrackCount, internTrackCount, springTrackCount, socialTrackCount] = await Promise.all([
+  const [total, todayCount, recentCount, closingCount, industryRows] = await Promise.all([
     db.campusPosting.count({ where }),
     db.campusPosting.count({ where: { AND: [base, chipWhere("today", now)] } }),
     db.campusPosting.count({ where: { AND: [base, chipWhere("recent", now)] } }),
     db.campusPosting.count({ where: { AND: [base, chipWhere("closing", now)] } }),
     db.campusPosting.groupBy({ by: ["industry"], where: { userId }, _count: { _all: true } }),
-    db.campusPosting.count({ where: trackCountBase }),
-    db.campusPosting.count({ where: { AND: [trackCountBase, trackWhere("autumn")!] } }),
-    db.campusPosting.count({ where: { AND: [trackCountBase, trackWhere("intern")!] } }),
-    db.campusPosting.count({ where: { AND: [trackCountBase, trackWhere("spring")!] } }),
-    db.campusPosting.count({ where: { AND: [trackCountBase, trackWhere("social")!] } }),
   ]);
-  const postingTrackCounts = {
-    all: allTrackCount,
-    autumn: autumnTrackCount,
-    intern: internTrackCount,
-    spring: springTrackCount,
-    social: socialTrackCount,
-  };
 
   let rows: Awaited<ReturnType<typeof db.campusPosting.findMany>> = [];
   if (matchSorting) {
@@ -306,12 +291,6 @@ export async function PostingsPanel({
           feedMeta={feedMeta}
           hasFeishuSheet={hasFeishuSheet}
         />
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Suspense fallback={null}>
-          <TrackSwitcher value={filters.track} counts={postingTrackCounts} syncUrl ariaLabel="招聘信息分轨筛选" />
-        </Suspense>
       </div>
 
       <div className="grid grid-cols-3 gap-2">

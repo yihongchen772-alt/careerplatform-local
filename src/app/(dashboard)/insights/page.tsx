@@ -1,16 +1,13 @@
-import { Suspense } from "react";
 import Link from "next/link";
 import { Award, Layers, Send, Sparkles, TrendingUp, Users } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { readActiveTrack } from "@/lib/recruitment-track-server";
 import {
-  countByTrack,
   effectiveRecruitmentType,
   matchesTrackFilter,
   TRACK_FILTER_LABELS,
 } from "@/lib/recruitment-track";
-import { TrackSwitcher } from "@/components/layout/track-switcher";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { SkillGapCard } from "@/components/insights/skill-gap-card";
@@ -29,7 +26,6 @@ import {
 import { computeFunnel, computeOutcomes } from "@/lib/funnel";
 import type { SkillGapAnalysis } from "@/lib/actions/skill-gap";
 import { PageHero } from "@/components/layout/page-hero";
-import { MODULE_CLUSTERS, ModuleTabs } from "@/components/layout/module-tabs";
 import { applicationCities, cityGroup, NO_CITY } from "@/lib/application-city";
 import { industryLabel, NO_INDUSTRY } from "@/lib/company-industry";
 
@@ -74,7 +70,6 @@ export default async function InsightsPage({
       companyName: app.company.name,
     }),
   }));
-  const trackCounts = countByTrack(allApplications, (app) => app.effectiveTrack);
   const applications =
     activeTrack === "all"
       ? allApplications
@@ -131,18 +126,15 @@ export default async function InsightsPage({
   return (
     <div className="space-y-6">
       <PageHero title="投递转化率" icon={TrendingUp} description="分轨查看秋招与实习的漏斗、简历表现、行业/城市转化率，决定精力往哪放" />
-      <ModuleTabs items={MODULE_CLUSTERS.applications} activeHref="/insights" />
 
-      {allApplications.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Suspense fallback={null}>
-            <TrackSwitcher value={activeTrack} counts={trackCounts} syncUrl ariaLabel="转化分析招聘轨道切换" />
-          </Suspense>
-          {trackLabel && (
-            <p className="text-xs text-muted-foreground">
-              当前仅统计「<span className="font-medium text-foreground">{trackLabel}</span>」轨道（桑基图、漏斗与简历转化已独立隔离）
-            </p>
-          )}
+      {allApplications.length > 0 && trackLabel && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/35 px-3.5 py-2 text-xs text-muted-foreground">
+          <span>
+            当前仅统计「<span className="font-medium text-foreground">{trackLabel}</span>」轨道（桑基图、漏斗与简历转化已独立隔离，可在左侧栏顶部切换轨道）
+          </span>
+          <Link href="/insights?track=all" className="font-medium text-primary hover:underline">
+            切回全部轨道
+          </Link>
         </div>
       )}
 
