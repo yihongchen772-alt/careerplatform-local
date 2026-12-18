@@ -5142,6 +5142,15 @@ async function snapshotFrames(wc) {
   return frames;
 }
 
+function realAppVersion() {
+  const ver = app.getVersion();
+  if (ver && ver !== process.versions?.electron) return ver;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
+    if (pkg?.version) return String(pkg.version);
+  } catch { /* fallback below */ }
+  return ver;
+}
 async function captureSample(tab, note, { auto = false } = {}) {
   const wc = tab.view.webContents;
   let page;
@@ -5160,7 +5169,7 @@ async function captureSample(tab, note, { auto = false } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const file = path.join(dir, auto ? `auto-${day}-${host}-${key}.json` : `${host}-${stamp}.json`);
-  fs.writeFileSync(file, JSON.stringify({ app: app.getVersion(), page, title: wc.getTitle(), capturedAt: new Date().toISOString(), auto, state: before ? "before" : "after", note: typeof note === "string" ? note.slice(0, 1000) : "", missed: before ? tab.lastMissed || [] : undefined, frames }, null, 1));
+  fs.writeFileSync(file, JSON.stringify({ app: realAppVersion(), page, title: wc.getTitle(), capturedAt: new Date().toISOString(), auto, state: before ? "before" : "after", note: typeof note === "string" ? note.slice(0, 1000) : "", missed: before ? tab.lastMissed || [] : undefined, frames }, null, 1));
   if (auto) {
     const autos = fs.readdirSync(dir).filter((name) => name.startsWith("auto-")).sort();
     for (const name of autos.slice(0, Math.max(0, autos.length - AUTO_SAMPLE_LIMIT))) fs.rmSync(path.join(dir, name), { force: true });

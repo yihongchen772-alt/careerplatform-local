@@ -23,7 +23,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     : /(^|\.)(careers\.tencent\.com|join\.qq\.com)$/.test(host) ? { name: "腾讯", wrapper: /form-item|resume-item|field-item/i, label: "[class*='label'], [class*='title'], label" }
     : /(^|\.)career\.huawei\.com$/.test(host) ? { name: "华为", wrapper: /form-item|el-form-item|field/i, label: ".el-form-item__label, [class*='label'], label" }
     : /(^|\.)zhaopin\.meituan\.com$/.test(host) ? { name: "美团", wrapper: /mtd-form-item|form-item|field/i, label: ".mtd-form-item-label, [class*='label'], label" }
-    : /(^|\.)(feishu\.cn|larksuite\.com|jobs\.bytedance\.com|jobs\.toutiao\.com)$/.test(host) ? { name: "飞书", wrapper: /atsx-form-item|ud__form-item|form-item|field/i, label: ".atsx-form-item-label, .ud__form-item__label, [class*='label'], label" }
+    : /(^|\.)(feishu\.cn|larksuite\.com|jobs\.bytedance\.com|jobs\.toutiao\.com)$/.test(host) ? { name: "飞书", wrapper: /atsx-form-item|ud__form-item|ud-formily-item|form-item|field/i, label: ".atsx-form-item-label, .ud__form-item__label, .ud-formily-item-label, [data-form-field-i18n-name], [class*='label'], label" }
     : /(^|\.)(myworkdayjobs\.com|workdayjobs\.com|myworkdaysite\.com)$/.test(host) ? { name: "Workday", wrapper: /formField|css-|field/i, label: "[data-automation-id*='formLabel'], label" }
     : /(^|\.)greenhouse\.io$/.test(host) ? { name: "Greenhouse", wrapper: /field|application-field/i, label: "label, [class*='label']" }
     : /(^|\.)lever\.co$/.test(host) ? { name: "Lever", wrapper: /application-question|posting-field/i, label: ".application-label, label" }
@@ -140,7 +140,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
   }
 
   const NON_LABEL_TOKEN = /^(?:\+?\d{1,4}|中国大陆|中国香港|中国澳门|中国台湾|至|到|~|-|—|–|\/|\d{4}[-./年]\d{1,2}(?:[-./月]\d{1,2}日?)?|invalid\s*date)$/i;
-  const CONTROL_SLOT = ".ant-form-item-control, .ant-form-item-control-wrapper, .el-form-item__content, .atsx-form-item-control, .atsx-form-item-control-wrapper, .ud__form-item-control, .arco-form-item-wrapper, .semi-form-field-main, .t-form__controls, .next-form-item-control, .mtd-form-item-content, [class*='form-item__control'], [class*='form-control-wrap']";
+  const CONTROL_SLOT = ".ant-form-item-control, .ant-form-item-control-wrapper, .el-form-item__content, .atsx-form-item-control, .atsx-form-item-control-wrapper, .ud__form-item-control, .ud-formily-item-control, .arco-form-item-wrapper, .semi-form-field-main, .t-form__controls, .next-form-item-control, .mtd-form-item-content, [class*='form-item__control'], [class*='form-control-wrap']";
   function labelFromFormItem(el) {
     let container = parentOf(el);
     let depth = 0;
@@ -547,7 +547,7 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
     }
     return [];
   }
-  const FORM_ITEM_LABEL_WRAP = ".form-item__title, .ant-form-item-label, .atsx-form-item-label, .el-form-item__label, .semi-form-field-label, .arco-form-item-label-col, .t-form__label, .ud__form-item-label";
+  const FORM_ITEM_LABEL_WRAP = ".form-item__title, .ant-form-item-label, .atsx-form-item-label, .el-form-item__label, .semi-form-field-label, .arco-form-item-label-col, .t-form__label, .ud__form-item-label, .ud-formily-item-label";
   function sectionFor(el) {
     let node = el;
     let depth = 0;
@@ -1424,15 +1424,43 @@ async function fillFields(pairs, taskId) {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   // Fields inside open shadow roots carry the same data-cp-fill-id markers.
   const roots = [document];
-  for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
-  const collectRoots = () => {
-    const out = [document];
-    for (let i = 0; i < out.length; i++) Array.from(out[i].querySelectorAll ? out[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) out.push(node.shadowRoot); });
+  const refreshRoots = () => {
+    roots.length = 1;
+    for (let i = 0; i < roots.length; i++) {
+      const list = roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : [];
+      for (let j = 0; j < list.length; j++) if (list[j].shadowRoot) roots.push(list[j].shadowRoot);
+    }
+    return roots;
+  };
+  refreshRoots();
+  const hasShadowRoots = roots.length > 1;
+  const qAll = (selector) => {
+    if (roots.length === 1) return Array.from(document.querySelectorAll(selector));
+    const out = [];
+    for (const root of roots) if (root.querySelectorAll) out.push(...root.querySelectorAll(selector));
     return out;
   };
-  const qAll = (selector) => collectRoots().flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
-  const findById = (id) => { for (const root of collectRoots()) { const hit = root.getElementById ? root.getElementById(id) : root.querySelector?.(`#${CSS.escape(id)}`); if (hit) return hit; } return null; };
-  const find = (selector) => { for (const root of roots) { const hit = root.querySelector(selector); if (hit) return hit; } return null; };
+  const findById = (id) => {
+    for (const root of roots) {
+      const hit = root.getElementById ? root.getElementById(id) : root.querySelector?.(`#${CSS.escape(id)}`);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const find = (selector) => {
+    for (const root of roots) {
+      const hit = root.querySelector(selector);
+      if (hit) return hit;
+    }
+    if (hasShadowRoots) {
+      refreshRoots();
+      for (const root of roots) {
+        const hit = root.querySelector(selector);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
   const findAll = (selector) => roots.flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
   const clean = (text) => String(text || "").replace(/[​-‍﻿]/g, "").replace(/\s+/g, " ").replace(/([㐀-鿿]) (?=[㐀-鿿])/g, "$1").trim();
   // Same reading as scanPageFields, so a matched option text compares equal.
@@ -1860,9 +1888,11 @@ async function fillFields(pairs, taskId) {
       }
       continue;
     }
-    // A number box takes "3.8" from "3.8/4.0"; a date box only ISO.
+    // A number box takes "3.8" from "3.8/4.0"; a date box only ISO; YYYY / maxlength=4 boxes only the 4-digit year.
     const write = el.type === "number" ? (String(p.value).match(/-?\d+(?:\.\d+)?/) || [""])[0]
-      : el.type === "date" || el.type === "month" ? normalizeDate(p.value, el.type) : p.value;
+      : el.type === "date" || el.type === "month" ? normalizeDate(p.value, el.type)
+      : tag === "input" && (/^\s*YYYY\s*$/i.test(clean(el.getAttribute("placeholder") || "")) || Number(el.getAttribute("maxlength")) === 4) && /\d{4}/.test(String(p.value || "")) ? (String(p.value).match(/\d{4}/)?.[0] || p.value)
+      : p.value;
     if (!write) { failed.push(p.label || p.id); continue; }
     // AutoComplete 组件：必须点选下拉里的候选才会被网页保留，输入态会在失焦时被清空。
     if (tag === "input" && el.closest(".phoenix-auto-complete-container, .ant-select-auto-complete, .atsx-select-auto-complete, .el-autocomplete")) {
@@ -1924,24 +1954,31 @@ async function fillFields(pairs, taskId) {
     // the value on first write, retry with full focus -> select -> beforeinput -> input -> change -> blur sequence.
     if (clean(actual) !== clean(expected) && (tag === "input" || tag === "textarea")) {
       const retrySetter = tag === "textarea" ? nativeTextareaSetter : nativeInputSetter;
-      el.focus();
-      el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-      try { if (typeof el.select === "function") el.select(); } catch {}
-      setControlValue(el, write, retrySetter);
-      if (typeof InputEvent === "function") {
-        el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: String(write) }));
-        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: String(write) }));
-      } else {
-        el.dispatchEvent(new Event("input", { bubbles: true }));
+      const bareVal = String(write || "").replace(/[（(][^）)]*[）)]/g, "").trim();
+      const attempts = bareVal && bareVal !== String(write || "") && /学校|院校|专业|school|major/i.test(p.label || "")
+        ? [write, bareVal]
+        : [write];
+      for (const attempt of attempts) {
+        el.focus();
+        el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        try { if (typeof el.select === "function") el.select(); } catch {}
+        setControlValue(el, attempt, retrySetter);
+        if (typeof InputEvent === "function") {
+          el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: String(attempt) }));
+          el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: String(attempt) }));
+        } else {
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        if (p.spinbutton || el.getAttribute("role") === "spinbutton") {
+          el.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", code: "Tab", keyCode: 9, bubbles: true }));
+        }
+        el.blur();
+        el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        await sleep(90);
+        actual = String(el.value || "");
+        if (clean(actual) && (clean(actual) === clean(expected) || clean(actual) === clean(attempt))) break;
       }
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-      if (p.spinbutton || el.getAttribute("role") === "spinbutton") {
-        el.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", code: "Tab", keyCode: 9, bubbles: true }));
-      }
-      el.blur();
-      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-      await sleep(90);
-      actual = String(el.value || "");
     }
     const numericMatch = (p.spinbutton || el.getAttribute("role") === "spinbutton" || el.type === "number") && /^\d+$/.test(clean(actual)) && /^\d+$/.test(clean(expected)) && Number(clean(actual)) === Number(clean(expected));
     if (clean(actual) !== clean(expected) && !numericMatch) {
@@ -2170,7 +2207,10 @@ async function fillFields(pairs, taskId) {
     if (!m) return false;
     const dayStr = m[3] || (isDayPicker ? "1" : "");
     const box = el.closest("[class*='sd-Dropdown-container']");
-    const panel = () => box.querySelector("[class*='sd-panal-menu-wrapper']");
+    const panel = () =>
+      box?.querySelector("[class*='sd-panal-menu-wrapper']") ||
+      Array.from(document.querySelectorAll("[class*='sd-panal-menu-wrapper']")).find((n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) ||
+      null;
     el.focus();
     el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     el.click();
@@ -2266,6 +2306,33 @@ async function fillFields(pairs, taskId) {
       if (!btn) break;
       btn.click();
       await sleep(35);
+    }
+
+    const yearGrid = box.querySelector(
+      ".ant-picker-year-panel, .el-year-table, .arco-panel-year, .semi-datepicker-year-grid, .t-date-picker__panel-year, .next-calendar-year-table, .next-calendar2-year-table, .ud__picker__year-panel, .atsx-date-picker-year-panel, .ivu-date-picker-cells-year, .mtd-year-table"
+    );
+    if (!month && yearGrid) {
+      const wantYear = String(year);
+      const findYearCell = () =>
+        Array.from(
+          yearGrid.querySelectorAll(
+            "td.ant-picker-cell:not(.ant-picker-cell-disabled), td:not(.disabled):not(.is-disabled), .arco-picker-cell:not(.arco-picker-cell-disabled), .semi-datepicker-year-cell:not(.semi-datepicker-year-cell-disabled), .t-date-picker__cell:not(.t-is-disabled), .next-calendar-cell:not(.next-disabled), .next-calendar2-cell:not(.next-calendar2-cell-disabled), .ud__picker__cell:not([class*='disabled']), .ivu-date-picker-cells-cell:not(.ivu-date-picker-cells-cell-disabled)"
+          )
+        ).find((c) => c.getAttribute("title") === wantYear || clean(c.textContent).replace(/年$/, "") === wantYear);
+      for (let step = 0; step < 12; step++) {
+        const cell = findYearCell();
+        if (cell) {
+          (cell.querySelector(".ant-picker-cell-inner, .arco-picker-date-value, .cell, a, button, span, em") || cell).click();
+          await sleep(140);
+          return true;
+        }
+        const firstYear = Number(/\d{4}/.exec(clean(yearGrid.textContent))?.[0]);
+        const btn = box.querySelector(firstYear && firstYear > year ? prevYearSel : nextYearSel);
+        if (!btn) break;
+        btn.click();
+        await sleep(35);
+      }
+      return false;
     }
 
     const monthGrid = box.querySelector(
@@ -2436,12 +2503,24 @@ async function fillFields(pairs, taskId) {
       // 北森 shows a list at once (hot schools, or the last search) and the matches for what was typed
       // only after its server answers: keep reading for a while after the first list shows
       // (on a slow laptop 0.8s was not enough: 「列表里没有」 for 东南大学-like names).
+      let lastSig = "";
+      let stableMs = 0;
       for (let waited = 0, sawList = 0; waited < 5000 && !hit && sawList < 2600; waited += 100) {
         await sleep(100);
         const items = findAll(ITEM_SEL).filter(shown);
-        if (!items.length) continue;
+        if (!items.length) { stableMs = 0; lastSig = ""; continue; }
         sawList += 100;
         hit = items.find((item) => clean(item.textContent) === query) || items.find((item) => bare(clean(item.textContent)) === bareQ) || items.find((item) => clean(item.textContent).startsWith(bareQ)) || null;
+        if (hit) break;
+        // 列表稳定且 900ms 内没有新匹配结果时提前退出，避免多组查询反复空等 5s。
+        const sig = `${items.length}:${items.slice(0, 8).map((item) => clean(item.textContent)).join("|")}`;
+        if (sig === lastSig) {
+          stableMs += 100;
+          if (waited >= 1000 && stableMs >= 900) break;
+        } else {
+          lastSig = sig;
+          stableMs = 0;
+        }
       }
       if (hit) break;
     }
@@ -2490,15 +2569,43 @@ async function fillCustomSelects(pairs, taskId) {
   const failedOptions = {};
   const missing = [];
   const roots = [document];
-  for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
-  const collectRoots = () => {
-    const out = [document];
-    for (let i = 0; i < out.length; i++) Array.from(out[i].querySelectorAll ? out[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) out.push(node.shadowRoot); });
+  const refreshRoots = () => {
+    roots.length = 1;
+    for (let i = 0; i < roots.length; i++) {
+      const list = roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : [];
+      for (let j = 0; j < list.length; j++) if (list[j].shadowRoot) roots.push(list[j].shadowRoot);
+    }
+    return roots;
+  };
+  refreshRoots();
+  const hasShadowRoots = roots.length > 1;
+  const qAll = (selector) => {
+    if (roots.length === 1) return Array.from(document.querySelectorAll(selector));
+    const out = [];
+    for (const root of roots) if (root.querySelectorAll) out.push(...root.querySelectorAll(selector));
     return out;
   };
-  const qAll = (selector) => collectRoots().flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
-  const findById = (id) => { for (const root of collectRoots()) { const hit = root.getElementById ? root.getElementById(id) : root.querySelector?.(`#${CSS.escape(id)}`); if (hit) return hit; } return null; };
-  const find = (selector) => { for (const root of roots) { const hit = root.querySelector(selector); if (hit) return hit; } return null; };
+  const findById = (id) => {
+    for (const root of roots) {
+      const hit = root.getElementById ? root.getElementById(id) : root.querySelector?.(`#${CSS.escape(id)}`);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const find = (selector) => {
+    for (const root of roots) {
+      const hit = root.querySelector(selector);
+      if (hit) return hit;
+    }
+    if (hasShadowRoots) {
+      refreshRoots();
+      for (const root of roots) {
+        const hit = root.querySelector(selector);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
   const clean = (text) => String(text || "").replace(/[​-‍﻿]/g, "").replace(/\s+/g, " ").replace(/([㐀-鿿]) (?=[㐀-鿿])/g, "$1").trim();
   // Same reading as scanPageFields: what the dropdown currently shows.
   const PLACEHOLDER_TEXT = /^(?:请|点击|點擊)?(?:选择|选取|输入|填写|搜索)|^(?:select|choose|search|please (?:select|choose|enter))\b|^(?:--|—)|^(?:此项|该项|本项)?必填|未填写$|不能为空$|^(?:this field is )?required\b|^(?:invalid\s*date|nan)$/i;
@@ -2606,9 +2713,11 @@ async function fillCustomSelects(pairs, taskId) {
         ".mini-listbox-item"
     );
     let found = nodes.filter(isRealOption);
-    // 北森关掉的列表还留在页面上而且看得见：只认紧挨着这个框的那一层，不然点到的是上一个字段的列表。
-    const layer = container?.matches?.(".phoenix-select") ? nearestLayer(container) : null;
-    if (layer) found = found.filter((node) => layer.contains(node));
+    // 北森关掉的列表还留在页面上而且看得见：只认紧挨着这个框且确实包含当前选项的那一层，避免被旧日历/弹窗层清空。
+    if (found.length && container?.matches?.(".phoenix-select")) {
+      const layer = nearestLayer(container, found);
+      if (layer) found = found.filter((node) => layer.contains(node));
+    }
     // Moka 上一个下拉正在收起（sugar-popup-move-leave）时，只认离当前框最近的非退场菜单。
     if (found.length && container?.matches?.("[class*='sd-Select-container']")) {
       const activeMenus = qAll("[class*='sd-Dropdown-dropdown']:not([class*='leave'])")
@@ -2626,8 +2735,16 @@ async function fillCustomSelects(pairs, taskId) {
   }
   // 没见过的组件库：记下点开之前页面上看得见的东西，点开之后新冒出来、
   // 又是一排同样形状的，就是选项。
+  const KNOWN_WIDGET_SEL = ".phoenix-select, .ant-select, .atsx-select, .el-select, .ud__select__selector, .semi-select, .arco-select, .n-select, .t-select, .ivu-select, [data-uxi-widget-type='multiselect'], [class*='sd-Select-container']";
   let visibleBefore = null;
-  function rememberVisible() {
+  function rememberVisible(container) {
+    // 已知组件库不需要全页 qAll("*").filter(getClientRects) 强制回流；北森仅记录轻量弹窗层节点。
+    if (container?.matches?.(KNOWN_WIDGET_SEL)) {
+      visibleBefore = container.matches(".phoenix-select")
+        ? new Set(qAll(".common-unmodeled-layer, .phoenix-unmodeled-layer").filter(visible))
+        : null;
+      return;
+    }
     visibleBefore = new Set(qAll("*").filter((node) => node.getClientRects?.().length));
   }
   function discoveredOptions() {
@@ -2649,10 +2766,10 @@ async function fillCustomSelects(pairs, taskId) {
   function customEntryButton() {
     return qAll("[class*='sd-Select-menu'] button, [class*='sd-Dropdown-dropdown'] button").find((button) => visible(button) && /添加|新增|自定义|使用/.test(clean(button.textContent))) || null;
   }
-  const LAYER_POPUP_SELECTOR = ".phoenix-selectList, .phoenix-calendar, .phoenix-date-picker, .phoenix-popover, .area-selector-container, .constant-main-selector-container, [role='listbox']";
-  function nearestLayer(container) {
+  const LAYER_POPUP_SELECTOR = ".phoenix-selectList, .phoenix-selectList__list, [class*='phoenix-select-dropdown'], .phoenix-calendar, .phoenix-date-picker, .phoenix-popover, .area-selector-container, .constant-main-selector-container, [role='listbox']";
+  function nearestLayer(container, mustContain = null) {
     const layers = qAll(".common-unmodeled-layer, .phoenix-unmodeled-layer")
-      .filter((layer) => visible(layer) && (!container || !layer.contains(container)) && Array.from(layer.querySelectorAll(LAYER_POPUP_SELECTOR)).some(visible));
+      .filter((layer) => visible(layer) && (!container || !layer.contains(container)) && Array.from(layer.querySelectorAll(LAYER_POPUP_SELECTOR)).some(visible) && (!mustContain?.length || mustContain.some((node) => layer.contains(node))));
     if (layers.length < 2) return layers[0] || null;
     // 点开之后才出现的那一层就是它；紧贴上下的旧层可能离得一样近。
     const fresh = layers.filter((layer) => visibleBefore && !visibleBefore.has(layer));
@@ -2737,6 +2854,11 @@ async function fillCustomSelects(pairs, taskId) {
     const v = clean(value);
     const exact = options.find((o) => optionText(o) === v);
     if (exact) return exact;
+    const compactV = v.replace(/\s+/g, "");
+    if (compactV) {
+      const compactExact = options.find((o) => optionText(o).replace(/\s+/g, "") === compactV);
+      if (compactExact) return compactExact;
+    }
     const bareV = v.replace(/[市省]$/, "");
     if (bareV && bareV.length >= 2) {
       const adminExact = options.find((o) => {
@@ -2744,6 +2866,17 @@ async function fillCustomSelects(pairs, taskId) {
         return t === `${bareV}市` || t === `${bareV}省` || t.replace(/[市省]$/, "") === bareV;
       });
       if (adminExact) return adminExact;
+    }
+    // 民族（如「汉」↔「汉族」、「回」↔「回族」）精确匹配，避免被模糊匹配漏掉或撞到长选项。
+    const ethStem = v.replace(/族$/, "");
+    if (ethStem && ethStem.length >= 1 && ethStem.length <= 5 && options.some((o) => /族$/.test(optionText(o)))) {
+      const ethHit = options.find((o) => optionText(o) === ethStem || optionText(o) === `${ethStem}族`);
+      if (ethHit) return ethHit;
+    }
+    // 学历类型 / 学习形式同义词（飞书 anker-in 等：全日制 ↔ 统招全日制 / 普通高等教育全日制）。
+    if (/^(?:统招)?全日制$/.test(compactV)) {
+      const ftHit = options.find((o) => /全日制/.test(optionText(o)) && !/非全日制/.test(optionText(o)));
+      if (ftHit) return ftHit;
     }
     // 「前10%」 sits inside 「前10%-20%」 but is a narrower bucket: percentages never match backwards.
     const fuzzy = options.filter((o) => optionText(o).includes(v) || (v.includes(optionText(o)) && optionText(o).length >= 2 && !(/%/.test(v) && /%/.test(optionText(o)))));
@@ -2817,14 +2950,24 @@ async function fillCustomSelects(pairs, taskId) {
     el.style.setProperty("outline", (source === "ai" ? "2px solid #d946ef" : source === "remembered" ? "2px solid #16a34a" : "2px solid #8b5cf6"), "important");
     el.style.setProperty("outline-offset", "1px", "important");
   }
-  function open(container) {
+  function open(container, useInner = false) {
     openedBox = container;
-    rememberVisible();
+    rememberVisible(container);
     // Innermost first: a click on the inner input bubbles up through the
     // wrapper/selector, so every library's own handler sees it.
     // Exception: 北森 .phoenix-select's inner input (--unText) may not open its constant-selector modal unless the .phoenix-select wrapper itself receives mousedown/mouseup/click.
     if (container.matches(".phoenix-select")) {
+      const target = useInner
+        ? (container.querySelector(".phoenix-select__content, .phoenix-select__switchArrow, input:not([type='hidden'])") || container)
+        : container;
       container.querySelector("input:not([type='hidden'])")?.focus?.();
+      target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+      target.click();
+      return;
+    }
+    if (container.matches(".ud__select__selector-readOnly")) {
+      container.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
       container.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
       container.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
       container.click();
@@ -2950,12 +3093,12 @@ async function fillCustomSelects(pairs, taskId) {
   // nodes of one list, collapsed until opened. Type the value when the select
   // is searchable, else expand collapsed nodes a few at a time until a leaf
   // that reads like the wanted text shows up.
-  const TREE_NODES = ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-tree-treenode, .el-select-dropdown:not([style*='display: none']) .el-tree-node, [role='tree'] [role='treeitem'], .ud__select__dropdown .ud__tree__node";
-  const treeNodes = () => qAll(TREE_NODES).filter((node) => visible(node) && !node.closest(".ant-select-dropdown-hidden"));
-  const treeRow = (node) => node.querySelector(":scope > .el-tree-node__content") || node.querySelector(".ant-select-tree-node-content-wrapper, .ud__tree__node__label") || node;
-  const treeText = (node) => clean((node.querySelector(".ant-select-tree-title, .el-tree-node__label, .ud__tree__node__label") || treeRow(node)).textContent);
-  const treeCollapsed = (node) => node.querySelector(".ant-select-tree-switcher_close") || node.querySelector(":scope > .el-tree-node__content > .el-tree-node__expand-icon:not(.is-leaf):not(.expanded)") || (node.getAttribute("aria-expanded") === "false" ? treeRow(node) : null);
-  const treeIsLeaf = (node) => !node.querySelector(".ant-select-tree-switcher_close, .ant-select-tree-switcher_open, .ud__tree__node__expandIcon") && !node.querySelector(":scope > .el-tree-node__content > .el-tree-node__expand-icon:not(.is-leaf)") && !node.hasAttribute("aria-expanded");
+  const TREE_NODES = ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-tree-treenode, .atsx-select-dropdown:not(.atsx-select-dropdown-hidden) .atsx-select-tree-treenode, .el-select-dropdown:not([style*='display: none']) .el-tree-node, [role='tree'] [role='treeitem'], .ud__select__dropdown .ud__tree__node";
+  const treeNodes = () => qAll(TREE_NODES).filter((node) => visible(node) && !node.closest(".ant-select-dropdown-hidden, .atsx-select-dropdown-hidden"));
+  const treeRow = (node) => node.querySelector(":scope > .el-tree-node__content") || node.querySelector(".ant-select-tree-node-content-wrapper, .atsx-select-tree-node-content-wrapper, .ud__tree__node__label") || node;
+  const treeText = (node) => clean((node.querySelector(".ant-select-tree-title, .atsx-select-tree-title, .el-tree-node__label, .ud__tree__node__label") || treeRow(node)).textContent);
+  const treeCollapsed = (node) => node.querySelector(".ant-select-tree-switcher_close, .atsx-select-tree-switcher_close") || node.querySelector(":scope > .el-tree-node__content > .el-tree-node__expand-icon:not(.is-leaf):not(.expanded)") || (node.getAttribute("aria-expanded") === "false" ? treeRow(node) : null);
+  const treeIsLeaf = (node) => !node.querySelector(".ant-select-tree-switcher_close, .ant-select-tree-switcher_open, .atsx-select-tree-switcher_close, .atsx-select-tree-switcher_open, .ud__tree__node__expandIcon") && !node.querySelector(":scope > .el-tree-node__content > .el-tree-node__expand-icon:not(.is-leaf)") && !node.hasAttribute("aria-expanded");
   const AREA_SUFFIX = /(?:特别行政区|维吾尔自治区|壮族自治区|回族自治区|自治区|自治州|地区|省|市|盟|区|县)$/;
   const areaBase = (text) => text.replace(AREA_SUFFIX, "") || text;
   async function fillTree(container, p, searchInput, single = true) {
@@ -3512,6 +3655,18 @@ async function fillCustomSelects(pairs, taskId) {
       if (sDialogPanel() || (container.matches(".phoenix-select") && (constantPanel(container) || areaPanel() || calendarPanel()))) return ["__special_panel__"];
       return [];
     }, container.closest(".cascader-plugins-wrap") ? 2000 : OPTIONS_WAIT_MS + 600);
+    if (!options.length && container.matches(".phoenix-select")) {
+      // 部分北森可编辑下拉（如 genomics.zhiye.com）需要将点击落在内部 content/arrow/input 上才能展开浮层。
+      open(container, true);
+      await sleep(220);
+      assertActive();
+      options = await waitFor(() => {
+        const direct = visibleOptions(container);
+        if (direct.length) return direct;
+        if (sDialogPanel() || constantPanel(container) || areaPanel() || calendarPanel()) return ["__special_panel__"];
+        return [];
+      }, OPTIONS_WAIT_MS);
+    }
     if (options.length === 1 && options[0] === "__special_panel__") options = [];
     if (hasExistingValue(container) && !siteDefault()) { close(); skipped.push(p.id); continue; }
     if (!options.length && sDialogPanel()) {
@@ -3594,7 +3749,7 @@ async function fillCustomSelects(pairs, taskId) {
     // Searchable selects (and virtual lists that only render a screenful):
     // type the value to narrow the list, then look again.
     const searchInput = container.querySelector("input:not([readonly]):not([type='hidden'])");
-    const maySearch = !offeredAtFirst.length || offeredAtFirst.length > 20 || /学校|学院|院校|高校|专业|城市|地区|省市|国家|国籍|民族|地点|意向地|工作地|籍贯|生源|户口|school|major|city|college|country/i.test(p.label || "");
+    const maySearch = !offeredAtFirst.length || offeredAtFirst.length > 20 || /学校|学院|院校|高校|专业|城市|地区|省市|国家|国籍|民族|政治面貌|婚姻状况|学习形式|学历|学位|地点|意向地|工作地|籍贯|生源|户口|school|major|city|college|country|degree|marital|political/i.test(p.label || "");
     if (!target && searchInput && maySearch) {
       didSearch = true;
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
@@ -3738,6 +3893,8 @@ async function fillCustomSelects(pairs, taskId) {
       const isOptionSelected = (opt) =>
         opt.getAttribute?.("aria-selected") === "true" ||
         opt.classList?.contains("ant-select-item-option-selected") ||
+        opt.classList?.contains("phoenix-selectList__listItem--selected") ||
+        opt.classList?.contains("phoenix-selectList__listItem--active") ||
         opt.classList?.contains("selected") ||
         opt.classList?.contains("is-selected");
       let visibleValue = didSearch ? "" : selectedText(container);
@@ -4275,15 +4432,43 @@ function hasUserEditedFields() {
 function readFieldValues(ids) {
   const result = {};
   const roots = [document];
-  for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
-  const collectRoots = () => {
-    const out = [document];
-    for (let i = 0; i < out.length; i++) Array.from(out[i].querySelectorAll ? out[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) out.push(node.shadowRoot); });
+  const refreshRoots = () => {
+    roots.length = 1;
+    for (let i = 0; i < roots.length; i++) {
+      const list = roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : [];
+      for (let j = 0; j < list.length; j++) if (list[j].shadowRoot) roots.push(list[j].shadowRoot);
+    }
+    return roots;
+  };
+  refreshRoots();
+  const hasShadowRoots = roots.length > 1;
+  const qAll = (selector) => {
+    if (roots.length === 1) return Array.from(document.querySelectorAll(selector));
+    const out = [];
+    for (const root of roots) if (root.querySelectorAll) out.push(...root.querySelectorAll(selector));
     return out;
   };
-  const qAll = (selector) => collectRoots().flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
-  const findById = (id) => { for (const root of collectRoots()) { const hit = root.getElementById ? root.getElementById(id) : root.querySelector?.(`#${CSS.escape(id)}`); if (hit) return hit; } return null; };
-  const find = (selector) => { for (const root of roots) { const hit = root.querySelector(selector); if (hit) return hit; } return null; };
+  const findById = (id) => {
+    for (const root of roots) {
+      const hit = root.getElementById ? root.getElementById(id) : root.querySelector?.(`#${CSS.escape(id)}`);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const find = (selector) => {
+    for (const root of roots) {
+      const hit = root.querySelector(selector);
+      if (hit) return hit;
+    }
+    if (hasShadowRoots) {
+      refreshRoots();
+      for (const root of roots) {
+        const hit = root.querySelector(selector);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
   const findAll = (selector) => roots.flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
   const clean = (text) => String(text || "").replace(/[​-‍﻿]/g, "").replace(/\s+/g, " ").replace(/([㐀-鿿]) (?=[㐀-鿿])/g, "$1").trim();
   function optionLabel(radio) {
@@ -4356,15 +4541,43 @@ function readFieldValues(ids) {
 
 function clearSavedUserEdits(saved) {
   const roots = [document];
-  for (let i = 0; i < roots.length; i++) Array.from(roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) roots.push(node.shadowRoot); });
-  const collectRoots = () => {
-    const out = [document];
-    for (let i = 0; i < out.length; i++) Array.from(out[i].querySelectorAll ? out[i].querySelectorAll("*") : []).forEach((node) => { if (node.shadowRoot) out.push(node.shadowRoot); });
+  const refreshRoots = () => {
+    roots.length = 1;
+    for (let i = 0; i < roots.length; i++) {
+      const list = roots[i].querySelectorAll ? roots[i].querySelectorAll("*") : [];
+      for (let j = 0; j < list.length; j++) if (list[j].shadowRoot) roots.push(list[j].shadowRoot);
+    }
+    return roots;
+  };
+  refreshRoots();
+  const hasShadowRoots = roots.length > 1;
+  const qAll = (selector) => {
+    if (roots.length === 1) return Array.from(document.querySelectorAll(selector));
+    const out = [];
+    for (const root of roots) if (root.querySelectorAll) out.push(...root.querySelectorAll(selector));
     return out;
   };
-  const qAll = (selector) => collectRoots().flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
-  const findById = (id) => { for (const root of collectRoots()) { const hit = root.getElementById ? root.getElementById(id) : root.querySelector?.(`#${CSS.escape(id)}`); if (hit) return hit; } return null; };
-  const find = (selector) => { for (const root of roots) { const hit = root.querySelector(selector); if (hit) return hit; } return null; };
+  const findById = (id) => {
+    for (const root of roots) {
+      const hit = root.getElementById ? root.getElementById(id) : root.querySelector?.(`#${CSS.escape(id)}`);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const find = (selector) => {
+    for (const root of roots) {
+      const hit = root.querySelector(selector);
+      if (hit) return hit;
+    }
+    if (hasShadowRoots) {
+      refreshRoots();
+      for (const root of roots) {
+        const hit = root.querySelector(selector);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
   const findAll = (selector) => roots.flatMap((root) => Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
   const clean = (text) => String(text || "").replace(/[​-‍﻿]/g, "").replace(/\s+/g, " ").replace(/([㐀-鿿]) (?=[㐀-鿿])/g, "$1").trim();
   function optionLabel(radio) {
@@ -4787,7 +5000,7 @@ const BASIC_FIELD_RULES = [
   // 「最高学历院校所在城市」 (中兴): where that school is, not the school.
   { keys: ["院校所在城市", "学校所在城市", "院校所在省市", "学校所在省市", "院校城市", "学校城市", "毕业院校所在地", "毕业学校所在地"], not: /国家|国别|country|户口|户籍|生源|是否/, get: (p, field) => { const level = degreeLevel(field?.label || ""); const row = (level && educationRows(p).find((item) => degreeLevel(item.degree) === level)) || highestEducation(p); return row ? row.location || row.city || schoolPlace(row.school) : null; } },
   { keys: ["最高学历毕业院校", "最高学历毕业学校", "最高学历院校", "最高学历学校", "最高学历就读院校"], not: /地点|所在地|区域|地区|国家|城市|省市|省份|city|province/i, get: (p) => highestEducation(p)?.school },
-  { keys: ["最高学历专业", "最高学历所学专业"], get: (p) => highestEducation(p)?.major },
+  { keys: ["最高学历专业", "最高学历所学专业", "最近毕业专业"], get: (p) => highestEducation(p)?.major },
   { keys: ["教育部一级学科", "一级学科", "学科门类", "专业大类", "专业门类"], when: (field) => !/先选\S*?(?:后|再)/.test(field.placeholder || ""), get: (p, field) => deriveFirstLevelDiscipline(field, highestEducation(p)?.major || p.major), majorCategory: true },
   { keys: ["最高学历所在地", "最高学历所在区域", "最高学历所在地区", "最高学历院校地点", "最高学历学校地点", "最高学历国家", "最高学历所在国家"], get: (p) => schoolCountry(highestEducation(p)?.school) || (p.nationality || p.ethnicity || p.hometown ? "中国" : null) },
   { keys: ["最高学历", "最高学位", "全日制最高学历", "全日制最高学位", "highest degree", "highest education"], not: /形式|方式|类型|性质|学校|院校|专业|时间|日期|证书|编号|所在地|区域|地区|国家/, get: (p) => highestEducation(p)?.degree, degree: true },
@@ -5616,7 +5829,7 @@ function educationFieldKind(haystack, inSection, bare = "") {
   if (!/邮箱|邮件|e-?mail/i.test(haystack) && /学校|院校|school|university|college|institution/i.test(schoolText)) return /城市|所在地|地区|省份|类型|类别|性质|层次|分布|排名|city|type|rank/i.test(schoolText) ? null : "school";
   if (/专业|major|field of study|area of study/i.test(haystack)) {
     const cleanForCat = String(haystack || "").replace(/先选\S*?(?:后|再)/g, "");
-    return /技能|证书|资格|排名|方向|课程|实践|能力|第二专业|辅修|双学位|人数|规模|描述|介绍|简介|说明|概况/.test(haystack) || /专业门类|专业大类|学科门类|一级学科|专业代码|最高学历专业/.test(cleanForCat) ? null : "major";
+    return /技能|证书|资格|排名|方向|课程|实践|能力|第二专业|辅修|双学位|人数|规模|描述|介绍|简介|说明|概况/.test(haystack) || /专业门类|专业大类|学科门类|一级学科|专业代码|最高学历专业|最近毕业专业/.test(cleanForCat) ? null : "major";
   }
   // 「取得学位日期」「获得学位时间」: when the degree was conferred — that row's end, not a degree.
   if (/(?:取得|获得|授予|获)(?:的)?(?:学位|学历)|(?:学位|学历)(?:证书?)?(?:取得|获得|授予|获取)/.test(haystack) && /日期|时间|年月|date/i.test(haystack) && !/编号|证书号|类型|名称/.test(haystack)) return "end";
@@ -5942,8 +6155,11 @@ function resolveRepeatField(field, rowIndexes) {
   rowIndexes?.set("__last", { label: field.label, section, blockKey: field.blockKey || "", key: `${info.group}:${info.kind}`, choice: choice(field) });
   const continuesDate = field.datePart === "month" || field.datePart === "day" || cascade;
   // The degree field's own label ("学历（本科及以上）") is a requirement, not a row.
-  // 「硕士、博士学历需填写本科教育经历」是一句说明，不是「这一栏是硕士」。
+  // 「硕士、博士学历需填写本科教育经历」是一句说明，不是「这一栏是硕士」；但其中的「需填写本科…」指明该栏应填本科行。
   const degreeHeading = group === "education" && section.length <= 14 && !/需|须|请|填写|、/.test(section) ? section : "";
+  const instructedEduDegree = group === "education" && !degreeHeading
+    ? (/(?:需|须|请)(?:要)?填写\s*(本科|硕士|博士|大专|专科)(?:教育|学历|阶段)/.exec(section)?.[1] || "")
+    : "";
   // 国企 forms ask 第一学历 / 第二学历 (院校、专业、学历) as boxes of their own: the degrees in the
   // order they were earned. They name their row, so they use none of the counted rows.
   const nthMatch = info.group === "education" && !["firstDegree", "highest"].includes(info.kind)
@@ -5959,7 +6175,7 @@ function resolveRepeatField(field, rowIndexes) {
   const anchorKey = `${info.group}${pickTag}:anchor:${group === info.group ? "in" : "out"}`;
   if (info.kind === anchor && kindTag === anchor && !nthDegree) rowIndexes?.set(anchorKey, counted);
   const ordinal = sectionOrdinal(section);
-  const hint = info.group === "education" && !nthDegree ? degreeLevel(`${info.kind === "degree" ? "" : field.label || ""} ${degreeHeading}`) : 0;
+  const hint = info.group === "education" && !nthDegree ? degreeLevel(`${info.kind === "degree" ? "" : field.label || ""} ${degreeHeading || instructedEduDegree}`) : 0;
   let row = loose ? 0 : ordinal ?? (info.kind === "summary" ? counted : Math.max(counted, rowIndexes?.get(anchorKey) || 0));
   if (field.blockKey && rowIndexes) {
     const block = `block:${info.group}:${field.blockKey}`;
