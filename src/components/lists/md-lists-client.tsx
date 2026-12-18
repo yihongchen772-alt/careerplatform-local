@@ -1119,20 +1119,18 @@ export function MdListsPanel({
                       const canExpandJd = Boolean(
                         jdFull && (jdFull.length > jdSummary.length + 12 || jdFull.includes("\n") || jdFull.length > 95),
                       );
+                      // 公司、岗位、JD 卡片上都有，悬停提示只补卡片上看不到的，免得挡住下一张
                       const tooltip = [
-                        item.title,
-                        item.subtitle,
-                        item.tags.join(" · "),
                         match ? `投递记录：${match.name}（${match.count} 个岗位 · ${match.ended ? "已结束" : match.stageLabel}）` : "",
                         openedAt ? `上次打开：${when(openedAt)}` : "",
-                        matchedTab ? "点击切回已打开的标签页" : item.href,
+                        matchedTab ? "点击切回已打开的标签页" : "",
                       ].filter(Boolean).join("\n");
 
                       return (
                         <div
                           key={item.id}
                           data-list-href={item.href}
-                          title={tooltip}
+                          title={tooltip || undefined}
                           className={cn(
                             "group relative flex min-w-0 scroll-my-20 overflow-hidden rounded-lg border transition-colors",
                             isCurrent

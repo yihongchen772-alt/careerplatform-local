@@ -47,9 +47,13 @@ const ROLE_COL = /^(?:岗位|职位|方向|招聘岗位|目标岗位|角色|职�
 const LINK_COL = /^(?:链接|网址|网申|入口|投递|官网|申请|地址|投递链接|网申链接|官网链接|报名链接|投递入口|link|url|apply)$/i;
 const TAG_COL = /^(?:地点|城市|base|工作地点|区域|类型|批次|届别|截止|截止时间|时间|薪资|学历|行业|赛道|状态|优先级|推荐|标签|内推|性质|location|city|type|deadline|track)$/i;
 const NOTE_COL = /^(?:备注|说明|简介|要求|亮点|理由|笔记|详情|介绍|核心命中点|jd|note|notes|remark|desc|description)$/i;
+/** 「深圳真实在招岗位」「王牌在招岗位（深圳）」这类带修饰的表头；数量列不算 */
+const LOOSE_ROLE_COL = /(?:岗位|职位)(?:名称)?(?:[（(][^）)]*[）)])?$/;
+const LOOSE_LINK_COL = /(?:链接|网申入口|投递入口)$/;
+const LOOSE_NOTE_COL = /(?:亮点|命中点|理由)$/;
 const INDEX_COL = /^(?:#|序号|编号|顺位|投递|no\.?|index|id)$/i;
 
-const GENERIC_LINK_TEXT = /^(?:链接|网址|网申|网申链接|网申入口|网申地址|投递|投递链接|投递入口|官网投递|立即投递|点此投递|点击投递|点击申请|点击进入网申通道|申请|申请链接|申请入口|报名入口|报名链接|官网|官网链接|官网直达|官网直达链接|官方校招主页直达|官方校招主页|官方网申直达|官方岗位列表|招聘官网|入口|总入口|查看|详情|直达|apply|link|url|website|here|go)$/i;
+const GENERIC_LINK_TEXT = /^(?:链接|网址|网申|网申链接|网申入口|网申地址|投递|投递链接|投递入口|官网投递|立即投递|点此投递|点击投递|点击申请|点击进入网申通道|申请|申请链接|申请入口|报名入口|报名链接|官网|官网链接|官网直达|官网直达链接|官方校招主页直达|官方校招主页|官方网申直达|官方岗位列表|招聘官网|入口|总入口|查看|详情|直达|单岗直达|岗位直达|智联投递|apply|link|url|website|here|go)$/i;
 const EMPTY_CELL = /^[-—–/\\·•无暂无N\/A\[\]\s]+$/i;
 
 const PORTAL_LABEL_RE = /^(?:校招入口与规则|校招总入口|校招入口|校招官网|核验状态与入口|招聘入口|招聘官网|校园招聘入口|社招入口|投递入口|总入口|官方校招主页直达|官方校招主页|校招主页|官方网申直达|官方网申|网申入口|网申主页|网申通道|官网主页|官网入口|官网)$/;
@@ -59,8 +63,8 @@ const ROLE_LABEL_RE = /^(?:岗位名称|职位名称|岗位方向|招聘岗位|�
 const LOCATION_LABEL_RE = /^(?:工作地点|实测工作城市|工作城市|地点|城市|base|location)$/i;
 const SALARY_LABEL_RE = /^(?:参考薪酬档位|参考薪酬|参考薪资|薪资待遇|薪资标注|薪资|薪酬)$/;
 const INTRO_LABEL_RE = /^(?:公司简介|企业简介|简介|公司背景)$/;
-const JD_LABEL_RE = /^(?:实测\s*JD\s*核心原文要点|官网\s*JD\s*实测核心原文摘录|JD\s*核心要点|JD\s*原文|岗位职责与任职要求|岗位职责|职位描述|工作内容|任职要求|岗位要求|职位要求|核心要求|JD)(?:（[^）]*）|\([^)]*\))?$/i;
-const MATCH_LABEL_RE = /^(?:简历命中点|核心命中点|匹配点|亮点)$/;
+const JD_LABEL_RE = /^(?:真实\s*JD(?:\s*(?:原文|核心))?(?:\s*(?:要点|摘录))?|实测\s*JD\s*核心原文要点|官网\s*JD\s*实测核心原文摘录|JD\s*核心要点|JD\s*原文|岗位职责与任职要求|岗位职责|职位描述|工作内容|任职要求|岗位要求|职位要求|核心要求|JD)(?:（[^）]*）|\([^)]*\))?$/i;
+const MATCH_LABEL_RE = /^(?:简历命中点|核心命中点|匹配点|亮点|适配理由|适配拆解|适配点|匹配理由|推荐理由)$/;
 const WARNING_LABEL_RE = /^(?:面试短板提醒|短板提醒|投前提醒|注意事项|风险提示|提醒)$/;
 const META_FIELD_LABEL_RE = /^(?:核验状态|独立去重确认|Job\s*ID|发布日期|截止日|截止时间|学历|编号|子项|说明|备注)$/i;
 
@@ -299,6 +303,9 @@ function parseCompanyHeading(text: string): { name: string; salary: string; city
   const salary = extractSalaryTag(raw);
   let body = raw.replace(/^\s*(?:\d+|[一二三四五六七八九十]+)[.、)\s]+/, "").trim();
 
+  // 「某某集团（市属国企 · 深圳）— 98% (S+) · WLB ★★★★☆」：破折号后面是评分，先去掉再看括号
+  body = body.replace(/([）)])\s*[—–]+\s*(?:最高|评分|适配度|\d).*$/, "$1").trim();
+
   // Extract city hint from trailing parenthetical and strip verbose parenthetical BEFORE splitting on ｜
   let city = "";
   const parenMatch = /[（(]([^（）()]+)[）)]\s*$/.exec(body);
@@ -379,7 +386,7 @@ function buildJdPair(parts: string[]): { jdSummary: string; jdFull: string } {
   const flat = cleaned
     .join(" ")
     .replace(/\s+/g, " ")
-    .replace(/^(?:【[^】]+】|岗位职责(?:与任职要求)?|工作内容|职位描述|任职要求|岗位要求)[：:\s]*/g, "")
+    .replace(/^(?:【[^】]+】|(?:岗位)?职责(?:与任职要求)?|工作内容|职位描述|任职要求|岗位要求)[：:\s]*/g, "")
     .trim();
   const jdSummary = flat.length > 150 ? `${flat.slice(0, 148).trimEnd()}…` : flat;
   return { jdSummary, jdFull };
@@ -404,6 +411,45 @@ function parseParentJobItem(nodes: Inline[]): { role: string; city: string; extr
     if (cleaned && !classifyFieldLabel(cleaned)) role = cleaned;
   }
   return { role: cleanText(role), city, extraTags };
+}
+
+const ROLE_WORD_RE = /(?:岗|岗位|工程师|专员|经理|助理|顾问|管培生?|培训生|实习生|分析师|研究员|主管|代表|Analyst|Associate|Consultant|Engineer|Manager|Trainee|Intern)(?:\s*[（(【[].*)?$/i;
+
+/**
+ * 公司标题下面的「- **`岗位名`**（98% S+ · 深圳 · 本科）：[单岗直达](…)」：
+ * 加粗的是岗位，公司在上面的标题里。认不出是岗位时返回 null，按「加粗的是公司」处理。
+ */
+function parseCompanyRoleBullet(
+  nodes: Inline[],
+  children: Block[],
+  company: string,
+): { role: string; tags: string[]; note: string } | null {
+  // 岗位名是加粗的，或者开头直接就是 `代码格式`
+  const first = nodes.find((n) => n.t !== "text" || n.v.trim());
+  const roleNode = first?.t === "code" ? first : nodes.find((n) => n.t === "strong" && cleanText(plainText(n.c)));
+  if (!roleNode || (roleNode.t !== "strong" && roleNode.t !== "code")) return null;
+  const role = cleanText(plainText([roleNode]));
+  if (!role || role === company || isUrlLike(role) || classifyFieldLabel(role)) return null;
+  const isCode = roleNode.t === "code" || roleNode.c.some((n) => n.t === "code");
+  const hasJdChild = children.some(
+    (b) => b.t === "list" && b.items.some((it) => parseLabeledBullet(it.c).kind === "jd"),
+  );
+  if (!isCode && !hasJdChild && !ROLE_WORD_RE.test(role)) return null;
+
+  const tags: string[] = [];
+  const notes: string[] = [];
+  const rest = stripLinksFromInline(nodes.slice(nodes.indexOf(roleNode) + 1));
+  for (const raw of rest.split(/\s+[·•]\s+|\s*[|｜]\s*|\s+[—–-]\s+|[：:](?=\s|$)/)) {
+    let seg = raw.replace(/^[\s（(：:，,；;⏰]+/u, "").replace(/[\s：:，,；;]+$/, "").replace(/^适配度\s*/, "");
+    // 外层括号被拆开后会剩半个右括号；成对的括号保留
+    const opens = (seg.match(/[（(]/g) || []).length;
+    const closes = (seg.match(/[）)]/g) || []).length;
+    if (closes > opens) seg = seg.replace(/[）)]\s*$/, "").trim();
+    if (!seg || EMPTY_CELL.test(seg)) continue;
+    if (seg.length <= 24) pushUniqueTag(tags, seg, company, role);
+    else notes.push(seg);
+  }
+  return { role, tags, note: notes.join(" · ") };
 }
 
 type SiblingMeta = {
@@ -605,10 +651,14 @@ export function extractListItems(blocks: Block[]): ParsedListItem[] {
       if (block.t === "table") {
         const headers = block.header.map((cell) => cleanText(plainText(cell)));
         const normHeaders = headers.map((h) => h.replace(/\s+/g, ""));
+        const findCol = (exact: RegExp, loose: RegExp) => {
+          const hit = normHeaders.findIndex((h) => exact.test(h));
+          return hit >= 0 ? hit : normHeaders.findIndex((h) => loose.test(h));
+        };
         const companyCol = normHeaders.findIndex((h) => COMPANY_COL.test(h));
-        const roleCol = normHeaders.findIndex((h) => ROLE_COL.test(h));
-        const linkCol = normHeaders.findIndex((h) => LINK_COL.test(h));
-        const noteCol = normHeaders.findIndex((h) => NOTE_COL.test(h));
+        const roleCol = findCol(ROLE_COL, LOOSE_ROLE_COL);
+        const linkCol = findCol(LINK_COL, LOOSE_LINK_COL);
+        const noteCol = findCol(NOTE_COL, LOOSE_NOTE_COL);
         const { group, groupId } = currentGroup();
         const headingCtx = currentHeadingContext();
 
@@ -734,6 +784,7 @@ export function extractListItems(blocks: Block[]): ParsedListItem[] {
 
         for (const item of block.items) {
           const itemLinks = collectInlineLinks(item.c);
+          let ownJob: { role: string; city: string; extraTags: string[] } | null = null;
           const seenHref = new Set<string>();
           const uniqueLinks = itemLinks.filter((lk) => (seenHref.has(lk.href) ? false : (seenHref.add(lk.href), true)));
 
@@ -743,6 +794,9 @@ export function extractListItems(blocks: Block[]): ParsedListItem[] {
             const strong = firstStrongText(item.c);
             const strongKind = strong ? classifyFieldLabel(strong) : null;
             const fieldKind = labeled.kind || strongKind;
+            const roleBullet = !fieldKind && companyCtx
+              ? parseCompanyRoleBullet(item.c, item.children, companyCtx.name)
+              : null;
 
             // Case 1: Structured field-labeled bullet inside a company/job section (or any labeled link bullet)
             if (fieldKind && (companyCtx || jobCtx || parentJob || latestHeadingTitle())) {
@@ -853,6 +907,37 @@ export function extractListItems(blocks: Block[]): ParsedListItem[] {
                   source: "list",
                 });
               }
+            } else if (roleBullet && companyCtx) {
+              // Case 1b: 公司标题 + 加粗岗位 + 链接，JD 在下一层列表里
+              const companyName = companyCtx.name;
+              const childMeta: SiblingMeta[] = item.children.flatMap((b) => (b.t === "list" ? [scanListSiblingMeta(b.items)] : []));
+              const jdSections = childMeta
+                .flatMap((m) => m.jdParts)
+                .map((t) => t.replace(/\s*[；;]\s*(?=(?:任职|岗位)?要求[：:])/g, "\n"));
+              if (roleBullet.note) jdSections.push(roleBullet.note);
+              for (const m of childMeta) if (m.matchPoint) jdSections.push(`✅ 简历命中点：${m.matchPoint}`);
+              const { jdSummary, jdFull } = buildJdPair(jdSections);
+
+              for (const lk of uniqueLinks) {
+                const linkLabel = uniqueLinks.length > 1 && lk.text && !isUrlLike(lk.text) && !GENERIC_LINK_TEXT.test(lk.text) ? lk.text : "";
+                items.push({
+                  id: `item-${seq++}`,
+                  group,
+                  groupId,
+                  title: companyName,
+                  subtitle: linkLabel ? `${roleBullet.role} · ${linkLabel}` : roleBullet.role,
+                  tags: roleBullet.tags.filter((t) => t !== linkLabel),
+                  note: jdSummary,
+                  ...(jdSummary ? { jdSummary, jdFull } : {}),
+                  linkKind: "job",
+                  href: lk.href,
+                  linkText: lk.text || lk.href,
+                  mdLink: { href: lk.href, text: lk.text, heading: headingCtx, local, inTable: false, company: companyName },
+                  source: "list",
+                });
+              }
+              // 下一层的 JD、适配理由只属于这个岗位，别混进公司信息
+              ownJob = { role: roleBullet.role, city: "", extraTags: [] };
             } else {
               // Case 2: Standard flat bullet item (e.g. "- **星海创新** - 算法工程师 | 上海 | [网申入口](...)")
               const stripped = stripLinksFromInline(item.c);
@@ -915,7 +1000,7 @@ export function extractListItems(blocks: Block[]): ParsedListItem[] {
           if (item.children.length > 0) {
             // If this parent item had no direct link (e.g. Pattern B: "1. **`算法工程师（强化学习）`**｜城市：**北京**"),
             // pass its parsed role & city down to the child blocks!
-            const childParentJob = uniqueLinks.length === 0 ? parseParentJobItem(item.c) : parentJob;
+            const childParentJob = ownJob ?? (uniqueLinks.length === 0 ? parseParentJobItem(item.c) : parentJob);
             walk(item.children, childParentJob?.role ? childParentJob : parentJob);
           }
         }

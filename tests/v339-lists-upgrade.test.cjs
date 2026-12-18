@@ -237,3 +237,53 @@ test("v3.3.9 browser & lists integration: no auto-start on page open, unified on
   assert.match(lists, /收起 JD/);
   assert.match(lists, /item\.jdSummary/);
 });
+
+test("md-list-parse: 公司标题下加粗的是岗位——标题显示公司，副标题显示岗位，JD 取自下一层", () => {
+  const md = [
+    "# 校招岗位全集",
+    "## 2.3 工业制造私企（2 家 · 3 岗）",
+    "### 1. 星海激光 — 最高 **98% (S+)** （共 2 岗）",
+    "- **`人力资源专员（校招001）`**（**98% S+** · 广东省·深圳市 · 本科 · ⏰ 截止 `2027-06-30`）：[单岗直达](https://example.com/job/1)",
+    "  - **真实 JD 要点**：**职责**：1、负责招聘配置； 2、整理数据；**要求**：1、硕士学历",
+    "  - **适配理由**：HR 方向对口",
+    "- **`营销专员（校招002）`**（**86% A+** · 深圳）：[单岗直达](https://example.com/job/2)",
+    "  - **真实 JD 要点**：**职责**：协助开拓客户",
+    "### 2. 远山咨询（外资 · 深圳分所）— **97% (S+)** · WLB ★★★☆☆",
+    "- **`Strategy Associate`**（深圳 · 97% S+）：[单岗直达](https://example.com/job/3)",
+    "  - **真实 JD**：参与战略项目",
+    "- **附：冬季实习**：",
+    "  - `公司服务部 - 冬季实习生`（深圳）：[直达](https://example.com/job/4)",
+  ].join("\n");
+  // Windows 上存的清单是 CRLF 换行，结果要一样
+  for (const text of [md, md.replace(/\n/g, "\r\n")]) {
+    const items = listParse.extractListItems(mdLite.parseMarkdown(text));
+    assert.deepEqual(
+      items.map((i) => [i.title, i.subtitle, i.mdLink.company]),
+      [
+        ["星海激光", "人力资源专员（校招001）", "星海激光"],
+        ["星海激光", "营销专员（校招002）", "星海激光"],
+        ["远山咨询", "Strategy Associate", "远山咨询"],
+        ["远山咨询", "公司服务部 - 冬季实习生", "远山咨询"],
+      ],
+    );
+    assert.deepEqual(items[0].tags, ["98% S+", "广东省·深圳市", "本科", "截止 2027-06-30"]);
+    assert.match(items[0].jdSummary, /^1、负责招聘配置/);
+    assert.match(items[0].jdFull, /\n要求：1、硕士学历/);
+    assert.match(items[0].jdFull, /简历命中点：HR 方向对口/);
+    assert.doesNotMatch(items[1].jdFull, /HR 方向对口/);
+  }
+});
+
+test("md-list-parse: 加粗的是公司时保持原样，带修饰的岗位表头也能认", () => {
+  const md = [
+    "## 第一梯队",
+    "- **星海创新** - 算法工程师 | 上海 | [网申入口](https://example.com/a)",
+    "",
+    "| 企业名称 | 王牌在招岗位（深圳） | 命中核心亮点 | 真实单岗直达链接 |",
+    "| --- | --- | --- | --- |",
+    "| 远山科技 | 组织发展 | 专业对口 | [单岗直达](https://example.com/b) |",
+  ].join("\n");
+  const items = listParse.extractListItems(mdLite.parseMarkdown(md));
+  assert.deepEqual(items.map((i) => [i.title, i.subtitle]), [["星海创新", "算法工程师"], ["远山科技", "组织发展"]]);
+  assert.equal(items[1].note, "专业对口");
+});
