@@ -2713,9 +2713,22 @@ async function fillCustomSelects(pairs, taskId) {
         ".mini-listbox-item"
     );
     let found = nodes.filter(isRealOption);
+    // 北森 zhiye: 部分单选/多选意向城市等控件即使未标 data-cp-multi-active，选项行也包着 checkbox；全被过滤空时安全回退。
+    if (!found.length && container?.matches?.(".phoenix-select") && container.getAttribute("data-cp-multi-active") !== "1") {
+      found = qAll(".phoenix-selectList__listItem:not(.phoenix-selectList__listItem--disabled)").filter(isRealOption);
+    }
     // 北森关掉的列表还留在页面上而且看得见：只认紧挨着这个框且确实包含当前选项的那一层，避免被旧日历/弹窗层清空。
     if (found.length && container?.matches?.(".phoenix-select")) {
       const layer = nearestLayer(container, found);
+      // 这一层在点开之前就看得见，又不挨着这个框：是别的下拉留下的（「专硕 / 学硕」），不是这一题的选项。
+      // 不排除的话，刚打开的省市面板、还在加载的民族列表都会被它顶掉。
+      if (layer && openedBox === container && visibleBefore?.has(layer)) {
+        const box = container.getBoundingClientRect();
+        const r = layer.getBoundingClientRect();
+        const beside = Math.abs(r.left - box.left) < 40 && Math.min(Math.abs(r.top - box.bottom), Math.abs(r.bottom - box.top)) < 16;
+        const fresh = nearestLayer(container);
+        if (!beside || (fresh && fresh !== layer && !visibleBefore.has(fresh))) return [];
+      }
       if (layer) found = found.filter((node) => layer.contains(node));
     }
     // Moka 上一个下拉正在收起（sugar-popup-move-leave）时，只认离当前框最近的非退场菜单。
@@ -2958,7 +2971,7 @@ async function fillCustomSelects(pairs, taskId) {
     // Exception: 北森 .phoenix-select's inner input (--unText) may not open its constant-selector modal unless the .phoenix-select wrapper itself receives mousedown/mouseup/click.
     if (container.matches(".phoenix-select")) {
       const target = useInner
-        ? (container.querySelector(".phoenix-select__content, .phoenix-select__switchArrow, input:not([type='hidden'])") || container)
+        ? (container.querySelector(".phoenix-select__switchArrow") || container.querySelector("input:not([type='hidden'])") || container.querySelector(".phoenix-select__content") || container)
         : container;
       container.querySelector("input:not([type='hidden'])")?.focus?.();
       target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
@@ -3184,7 +3197,7 @@ async function fillCustomSelects(pairs, taskId) {
     if (!target) return;
     for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
   }
-  const areaPanel = () => qAll(".area-selector-container").find(visible) || qAll(".area-selector-container")[0] || null;
+  const areaPanel = () => qAll(".area-selector-container").find(visible) || null; // 关掉的面板只是藏起来，不能当成开着的
   const areaButton = (word) => Array.from(areaPanel()?.querySelectorAll(".area-footer-button .phoenix-button") || []).find((node) => clean(node.textContent) === word);
   async function fillArea(container, value) {
     const search = areaPanel()?.querySelector(".area-search-input input");
@@ -3204,22 +3217,26 @@ async function fillCustomSelects(pairs, taskId) {
       if (picked >= limit || !search) break;
       const stripped = place.replace(/^.+?(?:省|特别行政区|自治区)|^(?:江苏|浙江|安徽|福建|江西|山东|河南|河北|湖北|湖南|广东|广西|海南|四川|贵州|云南|陕西|甘肃|青海|山西|辽宁|吉林|黑龙江|内蒙古|宁夏|新疆|西藏)/, "");
       const queries = stripped && stripped !== place ? [place, stripped] : [place];
+      // 「四川泸县」写到县，面板只到省市：县搜不到时选它所在的省。
+      const province = PROVINCE_CITIES_RAW.split("|").map((seg) => seg.split(":")[0]).find((name) => place.startsWith(name) && base(place) !== name);
+      if (province) queries.push(province);
       for (const query of queries) {
         search.focus?.();
         const prev = search.value;
         setter.call(search, query);
         if (search._valueTracker && typeof search._valueTracker.setValue === "function") search._valueTracker.setValue(prev);
         search.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: query }) : new Event("input", { bubbles: true }));
-        await sleep(600);
-        assertActive();
-        const items = Array.from(areaPanel()?.querySelectorAll(".area-data-container .area-item-name") || []).filter(visible);
         // 只认名字对得上的：搜不到时列表里可能还是上一次的结果。兼容「江苏省/南京市」「江苏 - 南京」路径格式。
         const itemLabel = (item) => {
           const raw = clean(item.querySelector(".area-text-label")?.textContent || item.textContent);
           const leaf = raw.split(/[\/／\-－—>]/).map((s) => s.trim()).filter(Boolean).pop() || raw;
           return base(leaf);
         };
-        const hit = items.find((item) => itemLabel(item) === base(query)) || items.find((item) => itemLabel(item).length >= 2 && base(place).endsWith(itemLabel(item)));
+        const hit = (await waitFor(() => {
+          const items = Array.from(areaPanel()?.querySelectorAll(".area-data-container .area-item-name") || []).filter(visible);
+          const found = items.find((item) => itemLabel(item) === base(query)) || items.find((item) => itemLabel(item).length >= 2 && base(place).endsWith(itemLabel(item)));
+          return found ? [found] : [];
+        }, 900))[0];
         if (hit) { press(hit.querySelector("svg") || hit); picked++; await sleep(200); assertActive(); break; }
       }
       // 海外城市（如「新加坡」）在境内省市列表搜不到时，降级勾选面板中的「其他 / 海外」。
@@ -3749,7 +3766,7 @@ async function fillCustomSelects(pairs, taskId) {
     // Searchable selects (and virtual lists that only render a screenful):
     // type the value to narrow the list, then look again.
     const searchInput = container.querySelector("input:not([readonly]):not([type='hidden'])");
-    const maySearch = !offeredAtFirst.length || offeredAtFirst.length > 20 || /学校|学院|院校|高校|专业|城市|地区|省市|国家|国籍|民族|政治面貌|婚姻状况|学习形式|学历|学位|地点|意向地|工作地|籍贯|生源|户口|school|major|city|college|country|degree|marital|political/i.test(p.label || "");
+    const maySearch = !offeredAtFirst.length || offeredAtFirst.length > 20 || /学校|学院|院校|高校|专业|城市|地区|省市|国家|国籍|民族|政治面貌|婚姻状况|学习形式|学习方式|学历|学位|地点|意向地|工作地|籍贯|生源|户口|school|major|city|college|country|degree|marital|political/i.test(p.label || "");
     if (!target && searchInput && maySearch) {
       didSearch = true;
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
@@ -4924,6 +4941,12 @@ const SEMANTIC_SYNONYM_GROUPS = [
   ["院级", "院系级", "学院级", "系级"],
 ];
 
+// 「示例科技官网」这类带别家公司名的渠道，换到另一家公司的表单里选项只会叫「公司官网 / 企业官网」，不通用就会一直选不上。
+function genericJobSource(value) {
+  const v = String(value || "").trim();
+  if (/^.{2,}(?:官网|官方网站|官方网页|官方招聘网站)$/.test(v) && !/^(?:公司|企业|官方|招聘|学校|高校|校园)/.test(v)) return "公司官网";
+  return v;
+}
 function splitMultiValues(value) {
   if (Array.isArray(value)) return [...new Set(value.map((v) => String(v || "").trim()).filter(Boolean))];
   return [...new Set(String(value || "").split(/[,，、;；/|]+/).map((s) => s.trim()).filter(Boolean))];
@@ -4956,7 +4979,7 @@ function matchMultiChoiceField(field, profile) {
   }
   // Recruitment channel / job source
   if (/获知渠道|了解渠道|得知渠道|信息来源|招聘信息来源|how\s*did\s*you\s*hear/i.test(hay)) {
-    const vals = splitMultiValues(profile.jobSource);
+    const vals = splitMultiValues(profile.jobSource).map(genericJobSource);
     return vals.length ? { value: vals.join("、"), values: vals, ref: "jobSource" } : null;
   }
   // Hobbies
@@ -5121,14 +5144,14 @@ const BASIC_FIELD_RULES = [
   { keys: ["是否有论文/专利成果", "是否有论文", "有无论文", "有无发表论文", "是否有学术成果", "是否有论文发表", "是否发表过论文", "有无专利", "是否有专利"], get: (p) => { const rows = paperRows(p); if (rows.length > 0) return "是"; return Array.isArray(p.papers) ? "否" : null; }, yesNo: true },
   { keys: ["是否在核心期刊有论文发表", "是否发表核心期刊论文", "是否有核心期刊论文"], get: (p) => { const rows = paperRows(p); if (rows.some((r) => /核心|sci|ei|ccf|顶刊|顶会|ieee|nature|science|transactions|cvpr|icra|neurips|icml|acl|cssci|北大核心/i.test(`${r.journal || ""} ${r.type || ""} ${r.summary || ""}`))) return "是"; return Array.isArray(p.papers) && rows.length === 0 ? "否" : null; }, yesNo: true },
   { keys: ["是否获得校级及以上奖学金", "是否获得过奖学金", "有无奖学金"], get: (p) => (p.awards || []).some((a) => SCHOLARSHIP_AWARD.test(a?.name || "")) ? "是" : null, yesNo: true },
-  { keys: ["学习形式", "教育形式", "就读方式", "受教育类型", "教育类型", "教育方式", "培养方式", "招生类别"], studyForm: true, get: (p) => studyMode(p) },
-  { keys: ["学习形式", "教育形式", "就读方式", "学历类型", "学历性质", "培养方式", "受教育类型", "教育类型", "教育方式", "招生类别"], get: (p) => studyMode(p) },
+  { keys: ["学习形式", "学习方式", "教育形式", "就读方式", "受教育类型", "教育类型", "教育方式", "培养方式", "招生类别", "education type"], studyForm: true, get: (p) => studyMode(p) },
+  { keys: ["学习形式", "学习方式", "教育形式", "就读方式", "学历类型", "学历性质", "培养方式", "受教育类型", "教育类型", "教育方式", "招生类别", "education type"], get: (p) => studyMode(p) },
   // 国籍 is not the country of residence (studying in 新加坡 is still 中国): 民族 / 政治面貌 / 籍贯 say 中国.
   { keys: ["国籍"], not: /父|母|配偶|家庭|亲属|紧急|第二|双国籍|second/i, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
   { keys: ["是否专升本", "是否为专升本"], get: (p) => { const rows = educationRows(p); if (!rows.length) return null; if (rows.some((r) => /专升本|专科起点/.test(`${r.school || ""} ${r.degree || ""} ${r.major || ""} ${r.studyMode || ""}`))) return "是"; return rows.some((r) => degreeLevel(r.degree) === 1) ? null : "否"; }, yesNo: true },
   // 「出生国家」「永久居留权国家」「以上哪个是您最近取得的永久居留权国家」 (中兴): a mainland applicant's own country.
   { keys: ["出生国家", "出生国", "出生地国家", "country of birth", "birth country", "永久居留权国家", "永久居留国家", "永久居住权国家", "永久居留权所在国", "permanent residence country", "country of permanent residence"], not: /父|母|配偶|家庭|亲属|紧急|是否|有无|境外|海外|国外|其他/, get: (p) => p.nationality || (p.ethnicity || p.politics || p.hometown ? "中国" : null), nationality: true },
-  { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "何处得到", "从哪里得到", "得到招聘信息", "获取渠道", "渠道获得招聘信息", "获得招聘信息", "首次获知", "获知的渠道", "获知招聘信息", "how did you hear about us", "how did you hear", "where did you hear", "referral source", "source of application"], get: (p) => p.jobSource, learn: "jobSource" },
+  { keys: ["招聘信息来源", "招聘信息的来源", "信息来源", "获知渠道", "了解渠道", "得知渠道", "从何处得知", "从哪里获知", "职位信息的渠道", "获取职位信息", "职位信息渠道", "校招的途径", "校招途径", "招聘途径", "何处得到", "从哪里得到", "得到招聘信息", "获取渠道", "渠道获得招聘信息", "获得招聘信息", "首次获知", "获知的渠道", "获知招聘信息", "how did you hear about us", "how did you hear", "where did you hear", "referral source", "source of application"], get: (p) => (p.jobSource ? genericJobSource(p.jobSource) : p.jobSource), learn: "jobSource" },
   // LinkedIn: only fill when saved homepage is actually a LinkedIn URL (never put GitHub into LinkedIn).
   { keys: ["linkedin", "领英"], get: (p) => (/linkedin\.com/i.test(String(p.homepage || "")) ? p.homepage : null) },
   // Seen filled by hand on 腾讯、网易、歌尔、中国移动 after v1.20.
@@ -5803,7 +5826,7 @@ function educationFieldKind(haystack, inSection, bare = "") {
   if (/院系|所在学院|学院名称|系别|^学院$|^(?:所在)?学院[／/、]?(?:系|专业)$|^(?:所在)?(?:学部|系)(?:名称)?$|研究所/.test(bare || haystack) && !/学校|院校|大学|university|school/i.test(haystack)) return "department";
   // 「所在校区」, 北森's 「学硕/专硕」 and iTalent's 「海外学习经历时长」 sit in each education block.
   if (inSection && /^(?:所在)?校区(?:名称)?$/.test(bare)) return "campusZone";
-  if (inSection && /学硕|专硕|学术型硕士|专业型硕士|硕士类型|学位性质/.test(bare)) return "masterType";
+  if (inSection && /学硕|专硕|学术型硕士|专业型硕士|硕士(?:研究生)?(?:学位)?类[型别]|学位性质/.test(bare)) return "masterType";
   if (inSection && /海外|留学|境外|国外/.test(bare) && /时长|多久|月数|年限|时间长度/.test(bare)) return "abroadDuration";
   if (inSection && /^是否为?第一学历$/.test(bare)) return "firstDegree";
   if (/是否.*专升本|专升本/.test(bare || haystack) && !/说明|备注|学校|院校|专业/.test(bare || haystack)) return "isUpgrade";
@@ -5821,8 +5844,10 @@ function educationFieldKind(haystack, inSection, bare = "") {
   // 学校所在国家/地区: where that row's school is, not where the applicant lives.
   if (/国家|国别|country/i.test(haystack) && (inSection || /学校|院校|school|university|college/i.test(haystack)) && !/城市|省份|city|province|国籍|nationality|奖|证书|项目|级|重点|计划|专项|助学|scholarship|award/i.test(haystack)) return "country";
   if ((inSection || /学校|院校|school|university/i.test(haystack)) && /(?:学校|院校)所在地|school.?location/i.test(haystack)) return "location";
+  // 北森教育经历每段里光写「城市」：问的是这所学校在哪，不是人现在住哪。
+  if (inSection && /^(?:所在)?城市$|^(?:学校|院校)(?:所在)?城市$/.test(bare)) return "location";
   // Asked in 基本信息 it is one question about the applicant (studyFormValue), never a school box.
-  if (/^(?:学习形式|就读方式|教育形式|受教育类型|教育类型|教育方式)$/.test(bare)) return inSection ? "mode" : null;
+  if (/^(?:学习形式|学习方式|就读方式|教育形式|受教育类型|教育类型|教育方式)(?:\s*education\s*type)?$/i.test(bare)) return inSection ? "mode" : null;
   const schoolText = bare && !inSection
     ? bare
     : String(haystack || "").replace(/(?:不要|请勿|切勿|勿|禁止|不能|不可|不建议)(?:填写|输入|使用)[^，。,.\n]{0,20}/g, "");
@@ -7584,6 +7609,44 @@ async function openEditSection() {
 // facts (school, dates, company) only do when nothing is saved for that list
 // and it's the first block — the AI can't tell which row a second "学校" means
 // and would repeat the first one.
+// 交换 / 访学 / 暑校那一段没有学位：同一段里的每个框都只认这一行自己写了的内容。
+// 学历下拉里没有「其他」时留给本人，不让 AI 挑一个「硕士研究生」；论文、排名也不是这一段的。
+function nonDegreeBlockFields(fields, repeats, profile) {
+  const rows = educationRows(profile);
+  const ids = new Set();
+  const keys = new Set();
+  for (const field of fields) {
+    const info = repeats.get(field.id);
+    if (info?.group !== "education" || info.unmatched) continue;
+    const named = namedEducationRow(rows, info);
+    const row = info.record || (named === undefined ? rows[info.row] : named);
+    if (!row || !isNonDegreeRow(row)) continue;
+    ids.add(field.id);
+    if (field.blockKey) keys.add(field.blockKey);
+  }
+  for (const field of fields) if (field.blockKey && keys.has(field.blockKey)) ids.add(field.id);
+  return ids;
+}
+
+// 校验自愈用的取值：先看这一栏属于第几段经历，再取那一段的内容。只看栏目名的话，
+// 海外暑校那一段的「学历」会拿到最高学历「硕士」，「班级排名」会拿到研究生的排名。
+function blockAwareMatcher(fields, profile) {
+  if (!profile) return matchBasicField;
+  const { repeats } = classifyRepeatBlocks(fields, profile, "", []);
+  const noDegree = nonDegreeBlockFields(fields, repeats, profile);
+  return (field, source) => {
+    const info = repeats.get(field.id);
+    if (noDegree.has(field.id) && (!info || info.kind === "degree")) return null;
+    return info ? repeatFieldValue(field, info, source) : matchBasicField(field, source);
+  };
+}
+
+// 小欧一次补一批时不碰的框：没有学位的那一段，只能由本人填。
+function nonDegreeFieldIds(fields, profile) {
+  if (!profile) return new Set();
+  return nonDegreeBlockFields(fields, classifyRepeatBlocks(fields, profile, "", []).repeats, profile);
+}
+
 function repeatFieldGoesToAi(info, profile) {
   // A missing fact is not a prompt to invent an experience. Open questions
   // remain eligible for AI in their separate pass.
@@ -7612,7 +7675,8 @@ function customValueAlternatives(value, kind = "", field = null) {
   const v = String(value || "").trim();
   if (!v) return [];
   const out = [...(field ? degreeAlternatives(field, v) || [] : []), ...yesNoAlternatives(v)];
-  if (!kind && field && /^(?:学习形式|就读方式|教育形式|受教育类型|教育类型|教育方式|培养方式)$/.test(bareLabel(field))) kind = "mode";
+  if (/^(?:公司|企业)?官(?:网|方网站|方网页)$|^公司官方招聘网站$/.test(v)) for (const item of ["公司官网", "企业官网", "官网", "官方网站", "公司官方网站", "企业官方网站", "招聘官网", "公司官网校园招聘页面"]) if (item !== v && !out.includes(item)) out.push(item);
+  if (!kind && field && /^(?:学习形式|学习方式|就读方式|教育形式|受教育类型|教育类型|教育方式|培养方式)(?:\s*education\s*type)?$/i.test(bareLabel(field))) kind = "mode";
   // 「10000～15000」 saved, 「10000-15000」 listed: the same range.
   const range = /^(\d+(?:\.\d+)?\s*(?:k|千|w|万|元)?)\s*[-~～—–至到]\s*(\d+(?:\.\d+)?\s*(?:k|千|w|万|元)?)$/i.exec(v);
   if (range) for (const sep of ["-", "~", "～", "至", "—"]) { const item = `${range[1]}${sep}${range[2]}`; if (item !== v && !out.includes(item)) out.push(item); }
@@ -9813,6 +9877,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     const outside = new Set();
     const splitEmpty = new Set();
     const social = socialValues(fields, profile);
+    const noDegreeFields = nonDegreeBlockFields(fields, repeats, profile);
     for (const field of fields) {
       // Classify before skipping prefilled fields: a filled first education
       // block still occupies row one, so the next empty "学校" gets row two.
@@ -9948,7 +10013,8 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       const memKey = fieldMemoryKey(field);
       // 学硕/专硕 belongs to the 硕士 block, 所在校区 to the school one studies at now.
       const rowRecord = repeat?.group === "education" ? educationRows(profile)[repeat.row] : null;
-      const notThisRow = !!repeat && ((repeat.kind === "masterType" && !!rowRecord && degreeLevel(rowRecord.degree) !== degreeLevel("硕士")) || (repeat.kind === "campusZone" && repeat.row > 0) || (applicantKeys.has(memKey) && ["experience", "project", "campus", "education"].includes(repeat.group)));
+      if (noDegreeFields.has(field.id)) { if (atsAutoParsed) alreadyFilled++; continue; }
+      const notThisRow = !!repeat && ((repeat.group === "education" && repeat.kind === "thesis" && repeat.row > 0) || (repeat.kind === "masterType" && !!rowRecord && degreeLevel(rowRecord.degree) !== degreeLevel("硕士")) || (repeat.kind === "campusZone" && repeat.row > 0) || (applicantKeys.has(memKey) && ["experience", "project", "campus", "education"].includes(repeat.group)));
       const allowRepeatMemory = !notThisRow && (!repeat || (!repeat.unmatched && (
         (repeat.group === "education" && repeat.row === 0 && !repeat.degreeHint && !repeat.nthDegree) ||
         (["mode", "level", "category", "years", "firstDegree", "highest", "isUpgrade"].includes(repeat.kind)) ||
@@ -9977,7 +10043,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         const raw = repeatFieldValue({ ...field, options: null }, repeat, profile);
         const grouping = repeat.kind === "school" ? /省|市$|自治区|特别行政区|^(?:北京|上海|天津|重庆|香港|澳门|台湾|海外|国外|境外)/ : /类|门类|学科/;
         if (raw && field.options.filter((option) => grouping.test(option)).length >= field.options.length / 2) {
-          if (!atsAutoParsed) candidates.push({ id: field.id, label: field.label || field.placeholder || field.name, kind: "choice", options: field.options, section: String(field.section || "").trim().slice(0, 40) || undefined });
+          if (!atsAutoParsed && (field.label || field.placeholder || field.name)) candidates.push({ id: field.id, label: String(field.label || field.placeholder || field.name), kind: "choice", options: field.options, section: String(field.section || "").trim().slice(0, 40) || undefined });
           else alreadyFilled++;
           continue;
         }
@@ -10084,8 +10150,8 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         : null;
       const value = again ? matchFieldOption(known, again) : null;
       if (value && value !== pair.value) { pair.value = value; retries.push(pair); }
-      // 还是对不上：让 AI 从真实选项里挑，而不是留给用户。
-      else if (!candidates.some((q) => q.id === id)) candidates.push({ id, label: field.label || field.placeholder || field.name || "", kind: "choice", options: offered, section: field.section || undefined });
+      // 还是对不上：让 AI 从真实选项里挑，而不是留给用户。没有学位的那一段除外。
+      else if (!noDegreeFields.has(id) && !candidates.some((q) => q.id === id)) candidates.push({ id, label: field.label || field.placeholder || field.name || "", kind: "choice", options: offered, section: field.section || undefined });
     }
     if (retries.length) {
       const again = await fillFrames(adapter, retries.map(({ alternatives, ...pair }) => ({ ...pair, retry: true })), frameById, initialUrl);
@@ -10178,7 +10244,8 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            questions: candidates.map((q) => {
+            // 接口要求 label 必须是字符串：缺标题的字段不送去问 AI，否则整批题目都会被拒（"expected string, received null"）。
+            questions: candidates.filter((q) => typeof q.label === "string" && q.label.trim()).map((q) => {
               const field = fields.find((f) => f.id === q.id);
               const siblings = field
                 ? fields
@@ -11245,6 +11312,7 @@ module.exports = {
   insertIntoLastField,
   lastFieldFocusAt,
   pickPageRegion,
+  nonDegreeBlockFields, nonDegreeFieldIds, blockAwareMatcher,
   isThirdPartyField, displayLabel, basicRuleMatches, normalizePhone, englishValue, matchPhoneChoice,
   classifyRepeatBlocks, savedRecordsOnPage, repeatsSavedEntry, previewRecordBlocks, formSkeleton, rowsForGroup, recordReference, awardFieldKind,
   profileChoices, applyAutofillPlan, validatePageFields, suggestValidationRepair, focusFormField, highlightUnfilledFields, collectApplicationFields, readCurrentApplicationFields, readFormAnswers, watchApplicationFields,

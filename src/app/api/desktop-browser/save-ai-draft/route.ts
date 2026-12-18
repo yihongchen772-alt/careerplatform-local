@@ -24,6 +24,13 @@ const bodySchema = z.object({
 
 const SENSITIVE_LABEL = /密码|验证码|身份证|银行卡|护照|户口|家庭住址|紧急联系人|password|captcha|passport|social security|bank account/i;
 
+/**
+ * One entry's own answer (this school's 论文, that internship's 描述) is not a fact about the
+ * applicant: kept for the page, never for every future form. 「论文：无」 written for a summer
+ * school once replaced the real thesis title in the shared memory.
+ */
+const ENTRY_SECTION = /教育|实习|工作经|项目|在校|校园|获奖|奖励|荣誉|论文|专利|证书|education|experience|project|award/i;
+
 function normalizeLabelKey(label: string): string {
   return label.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ").replace(/[?？*＊:：]+$/, "");
 }
@@ -61,7 +68,9 @@ export async function POST(request: Request) {
   const contextKey = input.positionId
     ? `job:v1:${input.positionId}`
     : input.contextKey?.trim() || fallbackContextKey(input.url);
-  const anyGlobal = input.items.some((item) => item.rememberGlobally ?? input.rememberGlobally);
+  const keepsGlobally = (item: (typeof input.items)[number]) =>
+    !!(item.rememberGlobally ?? input.rememberGlobally) && !ENTRY_SECTION.test(item.section ?? "");
+  const anyGlobal = input.items.some(keepsGlobally);
   if (!contextKey && !anyGlobal) {
     return NextResponse.json({ saved: 0, savedGlobal: 0 });
   }
@@ -125,7 +134,7 @@ export async function POST(request: Request) {
       }
       saved++;
     }
-    if (item.rememberGlobally ?? input.rememberGlobally) {
+    if (keepsGlobally(item)) {
       const globalLabel = item.label.slice(0, 500);
       const globalKey = normalizeLabelKey(globalLabel);
       const globalHit = byGlobalKey.get(globalKey);

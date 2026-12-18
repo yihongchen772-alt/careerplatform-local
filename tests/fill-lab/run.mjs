@@ -828,6 +828,12 @@ Object.assign(suites, {
     { label: "在校开始时间", read: val("#zy-campus-start"), expect: "2024-09" },
     { label: "在校结束时间", read: val("#zy-campus-end"), expect: "2025-06" },
   ], { profile: (p) => { p.preferredCities = "江苏南京"; } }],
+  // 北森：残留列表盖过省市面板、隐藏的省市面板盖过慢加载的民族列表、籍贯写到县但面板只到省市。
+  "zhiye-v408": [[
+    { label: "现居住地(有残留列表)", read: tip("#city"), expect: "成都市" },
+    { label: "民族(慢加载+隐藏省市面板)", read: tip("#nation"), expect: "白族" },
+    { label: "籍贯(县→省)", read: tip("#home"), expect: "四川省" },
+  ], { profile: (p) => { p.currentCity = "成都"; p.ethnicity = "白族"; p.hometown = "四川泸县"; } }],
   "feishu-atsx": [[
     { label: "学校(.atsx-select异步搜索)", read: `(document.querySelector("#fx-school-wrap .atsx-select-selection-selected-value") || {}).textContent || ""`, expect: "复旦大学" },
     { label: "学历(.atsx-select学士学位匹配)", read: `(document.querySelector("#fx-deg-wrap .atsx-select-selection-selected-value") || {}).textContent || ""`, expect: "硕士研究生" },

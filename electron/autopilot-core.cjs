@@ -395,7 +395,7 @@ function planValidationRepairs({
 
       // If format cleanup couldn't fix it, check if profile has a different deterministic value (non-sensitive only).
       const profFix = safeProfileRepairForEmpty(field, issueMessage);
-      if (profFix && profFix.value !== currentVal) {
+      if (profFix && profFix.value !== currentVal && !sameValueIgnoringSuffix(profFix.value, currentVal)) {
         return {
           issue: {
             id: field.id,
@@ -476,6 +476,9 @@ function planValidationRepairs({
     const msg = String(raw.message || "内容未通过校验").trim();
     const kind = field?.agreement ? "agreement" : /必填项尚未填写/.test(msg) && !field?.hasValue ? "empty_required" : "validation_error";
     seenIds.add(raw.id);
+    // 页面上这一栏明明已经有值，网页却还留着一句空洞的「必填」：是页面没刷新的旧提示。再写一遍同样的值
+    // 页面不会变，反而让「连续相同操作」把整个领航暂停，所以不当作要修的问题。
+    if (field && field.hasValue && !field.agreement && isStaleRequiredHint(msg)) continue;
     if (!field) {
       collectedIssues.push({
         id: String(raw.id),
@@ -517,6 +520,29 @@ function planValidationRepairs({
     .map((item) => repairPairById.get(item.id));
 
   return { report, repairPairs };
+}
+
+/**
+ * 「哪个页面的第几步」：从页面指纹里去掉会被填表本身改变的部分（页面状态、控件数量、字段名）。
+ * 指纹格式见 autofill-core.js inspectPageState；多个 frame 用 "||" 相连，取第一个。
+ */
+function formStepKey(fingerprint) {
+  const [page, , step] = String(fingerprint || "").split("||")[0].split("|");
+  return page && step !== undefined ? `${page}|${step}` : "";
+}
+
+/** 网页只说一句「必填 / 请选择 / 不能为空」，没有格式、长度等具体要求。 */
+function isStaleRequiredHint(message) {
+  const text = String(message || "").replace(/[\s*＊:：。！!.]/g, "");
+  return /^(?:此项|该项|本项)?(?:必填(?:项)?|必选|不能为空|不可为空|不得为空|请(?:输入|选择|填写|选)[^，,;；]{0,14}|required)$/i.test(text);
+}
+
+/** 「天津」与「天津市」、「云南」与「云南省」只差行政区后缀，是同一个值。 */
+function sameValueIgnoringSuffix(a, b) {
+  const norm = (v) => String(v || "").replace(/\s+/g, "").replace(/(?:壮族自治区|回族自治区|维吾尔自治区|自治区|特别行政区|省|市|族)$/, "");
+  const x = norm(a);
+  const y = norm(b);
+  return !!x && !!y && x === y;
 }
 
 /**
@@ -954,6 +980,7 @@ module.exports = {
   formatValidationSummary,
   suggestSupplementaryFormatRepair,
   planValidationRepairs,
+  formStepKey,
   mergeFrameSnapshots,
   decideNextAutopilotAction,
 };

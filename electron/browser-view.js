@@ -10,6 +10,7 @@ const {
   summarizeValidationIssues,
   formatValidationSummary,
   planValidationRepairs,
+  formStepKey,
   mergeFrameSnapshots,
   decideNextAutopilotAction,
 } = require("./autopilot-core.cjs");
@@ -28,6 +29,8 @@ const {
   START_LABEL,
   UNTIL_NOW,
   bareLabel,
+  blockAwareMatcher,
+  nonDegreeFieldIds,
   capturePageText,
   readFormAnswers,
   clearFillMarks,
@@ -2918,7 +2921,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
   // Settings → 浏览器插件: put an unpacked copy of the extension in a stable,
   // visible folder Chrome can keep loading across app updates, and show it,
   // for chrome://extensions → 加载已解压的扩展程序.
-  async function fillSingleFieldByLabel(tab, label, value, overwrite = false, preScanned = null, { section = "", modules = null } = {}) {
+  async function fillSingleFieldByLabel(tab, label, value, overwrite = false, preScanned = null, { section = "", modules = null, profile = null } = {}) {
     const wc = tab.view.webContents;
     const { fields, frameById } = preScanned || (await scanAllFrames(wc));
     const norm = (text) => String(text || "").normalize("NFKC").replace(/[\s*＊:：?？。.，,、（）()「」“”"'【】\[\]]/g, "").toLowerCase();
@@ -2928,7 +2931,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     const want = norm(dotted.length > 1 ? dotted[dotted.length - 1] : label);
     // Modules left out of 填写范围 stay untouched, whoever drafted the answer.
     const allowed = Array.isArray(modules) && modules.length ? new Set(modules) : null;
-    const boxes = fields.filter((field) => field.type !== "file" && field.type !== "password" && (!allowed || allowed.has(fieldModule(field))));
+    const ownerOnly = nonDegreeFieldIds(fields, profile);
+    const boxes = fields.filter((field) => field.type !== "file" && field.type !== "password" && !ownerOnly.has(field.id) && (!allowed || allowed.has(fieldModule(field))));
     const matchesExact = boxes.filter((item) => norm(item.label) === want);
     const matchesLabel = matchesExact.length
       ? matchesExact
@@ -3000,6 +3004,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     const wc = tab.view.webContents;
     const contextKey = tab.positionId ? `job:v1:${tab.positionId}` : portalContext(tab.archiveUrl || wc.getURL());
     let scan = await scanAllFrames(wc);
+    // 一批补填只认栏目名，会把「学硕」「论文：无」写进交流 / 暑校那一段；要知道每一段是哪条经历才能避开。
+    const profile = await fetchTabProfileForRepair(tab, {}, null);
     const filled = [];
     const skipped = [];
     for (const raw of items.slice(0, 50)) {
@@ -3007,7 +3013,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       const value = typeof raw?.value === "string" ? raw.value.trim() : "";
       if (!label || !value || value.length > 20000) continue;
       const modules = Array.isArray(options?.modules) ? options.modules.filter((id) => typeof id === "string").slice(0, 20) : null;
-      const where = { section: typeof raw?.section === "string" ? raw.section.slice(0, 80) : "", modules };
+      const where = { section: typeof raw?.section === "string" ? raw.section.slice(0, 80) : "", modules, profile };
       const itemOverwrite = !!(raw?.overwrite ?? options?.overwrite);
       let res = await fillSingleFieldByLabel(tab, label, value, itemOverwrite, scan, where);
       // Another scan (自动填每一页 right after 领航 stopped) renumbers the boxes: look again once.
@@ -3905,7 +3911,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
       suggestValidationRepair,
       isNeverGuessField,
       isThirdPartyField,
-      matchBasicField,
+      matchBasicField: blockAwareMatcher(fields, profile),
       matchFieldOption,
     });
     return { report, repairPairs, fields, frameById };
@@ -4383,6 +4389,10 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
     let afterStepChange = false;
     let prevFingerprint = state.lastFingerprint || null;
     const maxLoopIterations = Math.max((state.maxSteps || MAX_AUTOPILOT_STEPS) * 2, 16);
+    // 填表会加段落、露出联动字段、冒出校验提示，页面指纹跟着变。只认指纹的话，同一步会被当成
+    // 没填过的新页面整页重填好几遍，最后被防循环拦下。这里记住「这一步填过 / 自愈过」，点了下一步才清掉。
+    let filledStepKey = null;
+    let healedStepKey = null;
 
     try {
       while (!signal.aborted && state.running && !tab.view.webContents.isDestroyed()) {
@@ -4402,6 +4412,11 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         if (signal.aborted || tab.view.webContents.isDestroyed()) break;
 
         const fp = snapshot.pageFingerprint || "";
+        const stepKey = formStepKey(fp);
+        if (stepKey && stepKey === filledStepKey && !state.filledFingerprints.includes(fp)) state.filledFingerprints.push(fp);
+        if (stepKey && stepKey === healedStepKey && !(state.healedFingerprints || []).includes(fp)) {
+          state.healedFingerprints = [...(state.healedFingerprints || []), fp];
+        }
         const alreadyFilledHere = !!fp && (state.filledFingerprints || []).includes(fp);
 
         // Run validatePageFields() & repairability classification before deciding to advance or submit.
@@ -4582,6 +4597,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           if (fp && !state.uploadedFingerprints.includes(fp)) state.uploadedFingerprints.push(fp);
           if (uploaded > 0) {
             appendAutopilotLog(state, "filling", snapshot.state, `已上传简历（${uploaded} 处），等待网页解析完成…`);
+            filledStepKey = null;
+            healedStepKey = null;
             await waitDomQuietOnTab(tab, 700, 4000, signal);
             if (signal.aborted) break;
             state.stepCount += 1;
@@ -4624,6 +4641,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
             state.manualCount = fillResult.summary.manual || 0;
           }
           if (fp && !state.filledFingerprints.includes(fp)) state.filledFingerprints.push(fp);
+          filledStepKey = stepKey;
           appendAutopilotLog(
             state,
             fillResult?.summary?.healed ? "healing" : "filling",
@@ -4657,6 +4675,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           if (fp && !(state.healedFingerprints || []).includes(fp)) {
             state.healedFingerprints = [...(state.healedFingerprints || []), fp];
           }
+          healedStepKey = stepKey;
           if (repairRes?.repaired > 0) {
             state.sameFingerprintCount = 0;
           }
@@ -4689,6 +4708,8 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           }
           state.stepCount += 1;
           afterStepChange = true;
+          filledStepKey = null;
+          healedStepKey = null;
           if (safeActionKind === "apply" && fp) {
             state.applyClickedFingerprints = [...new Set([...(state.applyClickedFingerprints || []), fp])].slice(-20);
           }

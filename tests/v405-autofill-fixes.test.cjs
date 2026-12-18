@@ -34,7 +34,7 @@ test("P0: phoenix-select layer filtering, inner-trigger retry, enum search, and 
   assert.match(coreSrc, /const layer = nearestLayer\(container, found\);/);
   assert.match(coreSrc, /function open\(container, useInner = false\)/);
   assert.match(coreSrc, /if \(!options\.length && container\.matches\("\.phoenix-select"\)\) \{/);
-  assert.match(coreSrc, /政治面貌\|婚姻状况\|学习形式\|学历\|学位/);
+  assert.match(coreSrc, /政治面貌\|婚姻状况\|学习形式\|学习方式\|学历\|学位/);
   assert.match(coreSrc, /phoenix-selectList__listItem--selected/);
 });
 

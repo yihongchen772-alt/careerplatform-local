@@ -33,7 +33,7 @@ test("飞书: the 「添加」 under a filled card belongs to the module named i
 
 test("小欧's drafts: matched by module + label, and never written into an unticked module", () => {
   const src = read("electron/browser-view.js");
-  assert.match(src, /fillSingleFieldByLabel\(tab, label, value, overwrite = false, preScanned = null, \{ section = "", modules = null \} = \{\}\)/);
+  assert.match(src, /fillSingleFieldByLabel\(tab, label, value, overwrite = false, preScanned = null, \{ section = "", modules = null, profile = null \} = \{\}\)/);
   assert.match(src, /allowed\.has\(fieldModule\(field\)\)/);
   assert.match(src, /inSection\.length \? inSection : matchesLabel/);
   assert.match(src, /不在你勾选的填写范围里/);

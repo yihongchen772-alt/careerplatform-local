@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>北森 zhiye：残留列表 / 隐藏省市面板 / 慢加载民族</title>
+<style>
+body{font:14px sans-serif;max-width:900px;margin:20px auto}
+.form-item{display:flex;gap:10px;margin:10px 0}.form-item__title{width:130px;text-align:right}.form-item__control{flex:1}
+.phoenix-select{border:1px solid #ccc;min-height:30px;padding:4px 8px}.phoenix-select__placeHolder{display:none}.phoenix-select__placeHolder--show{display:block}
+.phoenix-select__content{list-style:none;margin:0;padding:0}.phoenix-select__input{border:0;width:60%}
+.common-unmodeled-layer{position:absolute;background:#fff;border:1px solid #888;z-index:9;padding:4px}
+.phoenix-button{display:inline-block;border:1px solid #888;padding:2px 8px}
+</style></head><body>
+<!-- 一类北森站点的下拉结构（虚构数据）。北森的三个真实行为：关掉的列表仍看得见地留在页面上；
+     省市面板关掉后只是隐藏，不从 DOM 里拿走；民族列表点开后约一秒才从服务器回来。 -->
+<h3>个人信息</h3>
+<div id="rows"></div>
+<script>
+const CITIES = ["成都市", "上海市", "四川省", "南京市"];
+const FIELDS = { city: "现居住地", nation: "民族", home: "籍贯" };
+document.getElementById("rows").innerHTML = Object.entries(FIELDS).map(([id, label]) =>
+  `<div class="form-item form-item--phoenix"><div class="form-item__title"><a class="form-item__required"></a><label class="form-item__text">${label}</label></div>
+  <div class="form-item__control"><div class="phoenix-unmodeled-layer block"><div id="${id}" class="phoenix-select phoenix-select--editable">
+  <div class="phoenix-select__placeHolder phoenix-select__placeHolder--show">请选择</div>
+  <ul class="phoenix-select__content"><li class="phoenix-select__inputWrapper"><input class="phoenix-select__input phoenix-select__input--unText"></li></ul>
+  <span class="phoenix-select__tipWrapper"><span class="phoenix-select__tipEle"></span></span>
+  <div class="phoenix-select__switchArrow">v</div></div></div></div></div>`).join("");
+window.__opened = [];
+function layer(box, html) {
+  const l = document.createElement("div"); l.className = "common-unmodeled-layer";
+  const r = box.getBoundingClientRect(); l.style.left = r.left + scrollX + "px"; l.style.top = r.bottom + scrollY + "px";
+  l.innerHTML = html; document.body.append(l); return l;
+}
+function choose(box, text) {
+  box.querySelector(".phoenix-select__placeHolder").classList.remove("phoenix-select__placeHolder--show");
+  box.querySelector(".phoenix-select__tipEle").textContent = text;
+}
+// 别的下拉关掉后留下的列表，还看得见。
+const stale = layer(document.getElementById("home"), '<div class="phoenix-selectList"><div class="phoenix-selectList__listItem">专硕</div><div class="phoenix-selectList__listItem">学硕</div></div>');
+stale.style.top = "420px";
+let open = null;
+function openArea(box) {
+  const l = layer(box, '<div class="area-selector-container"><div class="area-search-input"><input></div><div class="area-data-container"></div><div>已选地区<b>0</b>/1</div><div class="area-footer-button"><div class="phoenix-button"><div class="phoenix-button__wraper">取消</div></div><div class="phoenix-button"><div class="phoenix-button__wraper">确定</div></div></div></div>');
+  const list = l.querySelector(".area-data-container"); let picked = "";
+  const draw = (q) => { list.innerHTML = CITIES.filter((c) => c.includes(q)).map((c) => `<div class="area-item-name"><svg width="10" height="10"></svg><span class="area-text-label">${c}</span></div>`).join(""); };
+  draw("");
+  l.querySelector("input").addEventListener("input", (e) => setTimeout(() => draw(e.target.value), 200));
+  list.addEventListener("click", (e) => { const item = e.target.closest(".area-item-name"); if (item) { picked = item.textContent.trim(); l.querySelector("b").textContent = "1"; } });
+  l.querySelectorAll(".phoenix-button").forEach((b, i) => b.addEventListener("click", () => { if (i && picked) choose(box, picked); l.style.display = "none"; open = null; }));
+  return l;
+}
+function openNation(box) {
+  const l = layer(box, '<div class="phoenix-selectList"><div class="phoenix-selectList__list"></div></div>');
+  setTimeout(() => {
+    const list = l.querySelector(".phoenix-selectList__list");
+    list.innerHTML = ["汉族", "白族", "壮族"].map((t) => `<div class="phoenix-selectList__listItem">${t}</div>`).join("");
+    list.addEventListener("click", (e) => { const item = e.target.closest(".phoenix-selectList__listItem"); if (item) { choose(box, item.textContent); l.remove(); open = null; } });
+  }, 900);
+  return l;
+}
+document.addEventListener("click", (e) => {
+  const box = e.target.closest(".phoenix-select");
+  if (!box || open) return;
+  open = box.id === "nation" ? openNation(box) : openArea(box);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) { open.style.display = "none"; open = null; } });
+</script>
+</body></html>
