@@ -2494,7 +2494,10 @@ async function fillFields(pairs, taskId) {
     let hit = null;
     for (const query of queries) {
       const bareQ = bare(query) || query;
+      const listSig = (list) => `${list.length}:${list.slice(0, 8).map((item) => clean(item.textContent)).join("|")}`;
       el.focus();
+      const preItems = findAll(ITEM_SEL).filter(shown);
+      const preSig = preItems.length ? listSig(preItems) : "";
       setControlValue(el, query, nativeInputSetter);
       el.dispatchEvent(typeof InputEvent === "function" ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: query }) : new Event("input", { bubbles: true }));
       // Some school boxes search on the end of IME input or on keyup, not on input.
@@ -2512,11 +2515,13 @@ async function fillFields(pairs, taskId) {
         sawList += 100;
         hit = items.find((item) => clean(item.textContent) === query) || items.find((item) => bare(clean(item.textContent)) === bareQ) || items.find((item) => clean(item.textContent).startsWith(bareQ)) || null;
         if (hit) break;
-        // 列表稳定且 900ms 内没有新匹配结果时提前退出，避免多组查询反复空等 5s。
-        const sig = `${items.length}:${items.slice(0, 8).map((item) => clean(item.textContent)).join("|")}`;
+        // 只有列表相对聚焦时的热门/旧列表发生了变化，才允许在稳定 900ms 后提前退出；
+        // 若列表仍未变化（仍在等慢接口返回），至少等到 2200ms 且稳定 1500ms 再放弃。
+        const sig = listSig(items);
         if (sig === lastSig) {
           stableMs += 100;
-          if (waited >= 1000 && stableMs >= 900) break;
+          const updatedFromPre = !!preSig && sig !== preSig;
+          if ((updatedFromPre && waited >= 1000 && stableMs >= 900) || (waited >= 2200 && stableMs >= 1500)) break;
         } else {
           lastSig = sig;
           stableMs = 0;
@@ -3671,7 +3676,7 @@ async function fillCustomSelects(pairs, taskId) {
       if (direct.length) return direct;
       if (sDialogPanel() || (container.matches(".phoenix-select") && (constantPanel(container) || areaPanel() || calendarPanel()))) return ["__special_panel__"];
       return [];
-    }, container.closest(".cascader-plugins-wrap") ? 2000 : OPTIONS_WAIT_MS + 600);
+    }, container.closest(".cascader-plugins-wrap") ? 2000 : OPTIONS_WAIT_MS);
     if (!options.length && container.matches(".phoenix-select")) {
       // 部分北森可编辑下拉（如 genomics.zhiye.com）需要将点击落在内部 content/arrow/input 上才能展开浮层。
       open(container, true);
@@ -3682,7 +3687,7 @@ async function fillCustomSelects(pairs, taskId) {
         if (direct.length) return direct;
         if (sDialogPanel() || constantPanel(container) || areaPanel() || calendarPanel()) return ["__special_panel__"];
         return [];
-      }, OPTIONS_WAIT_MS);
+      }, 600);
     }
     if (options.length === 1 && options[0] === "__special_panel__") options = [];
     if (hasExistingValue(container) && !siteDefault()) { close(); skipped.push(p.id); continue; }
@@ -3811,6 +3816,11 @@ async function fillCustomSelects(pairs, taskId) {
           const activeDrop = qAll("[class*='sd-Dropdown-dropdown']:not([class*='leave']) [class*='no-result']").find(visible);
           return !!activeDrop && LOADING_OR_EMPTY_OPT.test(clean(activeDrop.textContent)) && /加载|搜索|loading|searching/i.test(clean(activeDrop.textContent));
         };
+        const hasOpenPopup = () => {
+          if (container.matches(".phoenix-select") && nearestLayer(container)) return true;
+          return qAll(".ant-select-dropdown:not(.ant-select-dropdown-hidden), .atsx-select-dropdown:not(.atsx-select-dropdown-hidden), .el-select-dropdown:not([style*='display: none']), [class*='sd-Dropdown-dropdown']:not([class*='leave']), .ud__select__dropdown:not([class*='dropdown-hidden']), [role='listbox'], .phoenix-popover:not(.phoenix-popover-hidden)").some(visible);
+        };
+        let deadNoPopup = false;
         for (let waited = 0; waited < maxRemoteWait; waited += 150) {
           options = visibleOptions(container);
           const unchangedFromPre = preSearchTexts.size > 0 && options.length === preSearchTexts.size && options.every((o) => preSearchTexts.has(optionText(o)));
@@ -3818,11 +3828,16 @@ async function fillCustomSelects(pairs, taskId) {
             target = pick(options, { ...p, value: query });
             if (target) break;
           }
+          // 若点开与输入后都未出现任何浮层/选项/加载动画，说明控件无响应，提前结束避免空等。
+          if (!offeredAtFirst.length && !options.length && !hasOpenPopup() && !isRemoteLoading() && waited >= 600) {
+            deadNoPopup = true;
+            break;
+          }
           if (waited >= baseRemoteWait && !isRemoteLoading()) break;
           await sleep(150);
           assertActive();
         }
-        if (target) break;
+        if (target || deadNoPopup) break;
         // If the portal offers an explicit 「添加专业全称」 custom-entry button for the full value, try it first;
         // only fall back to degraded keywords if clicking the custom-entry button does not commit the value.
         if (query === searchQueries[0]) {

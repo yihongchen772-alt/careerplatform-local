@@ -87,7 +87,7 @@ test("P1: Moka calendar portal fallback and Hotjob bare school/major retry", () 
 });
 
 test("P2: pickSuggestion early exit and sample telemetry real app version", () => {
-  assert.match(coreSrc, /if \(waited >= 1000 && stableMs >= 900\) break;/);
+  assert.match(coreSrc, /updatedFromPre && waited >= 1000 && stableMs >= 900/);
   assert.match(browserViewSrc, /function realAppVersion\(\)/);
   assert.match(browserViewSrc, /app: realAppVersion\(\)/);
 });
