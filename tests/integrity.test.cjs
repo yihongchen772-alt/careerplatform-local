@@ -14,7 +14,19 @@ function loader(mocks = {}, globals = {}) {
     if (cache[file]) return cache[file].exports;
     const mod = { exports: {} }; cache[file] = mod;
     const source = ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
-    vm.runInNewContext(source, { module: mod, exports: mod.exports, require: (id) => mocks[id] ?? (id.startsWith('@/') ? load(`src/${id.slice(2)}.ts`) : require(id)), Buffer, URL, URLSearchParams, Date, Error, process, AbortSignal, console: { error() {} }, setTimeout, clearTimeout, ...globals }, { filename: file });
+    vm.runInNewContext(source, { module: mod, exports: mod.exports, require: (id) => {
+      if (mocks[id] !== undefined) return mocks[id];
+      if (id.startsWith('@/')) return load(`src/${id.slice(2)}.ts`);
+      if (id.startsWith('./') || id.startsWith('../')) {
+        const base = path.resolve(path.dirname(path.join(root, file)), id);
+        for (const cand of [base, `${base}.ts`, `${base}.cjs`]) {
+          if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+            return cand.endsWith('.ts') ? load(path.relative(root, cand)) : require(cand);
+          }
+        }
+      }
+      return require(id);
+    }, Buffer, URL, URLSearchParams, Date, Error, process, AbortSignal, console: { error() {} }, setTimeout, clearTimeout, ...globals }, { filename: file });
     return mod.exports;
   }
   return load;

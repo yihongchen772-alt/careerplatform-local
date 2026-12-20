@@ -170,7 +170,8 @@ export type DesktopBridgeAutofillStatus = {
       fieldKey?: string;
       label: string;
       suggestedProfileRef: string;
-      confidence?: "high" | "medium";
+      confidence?: "high" | "medium" | "low";
+      reason?: string;
     }[];
   };
   details?: { id?: string; mappingKey?: string; label: string; state: string; source?: DesktopBridgeFillSource; confidence?: "high" | "medium" | "low"; value?: string }[];

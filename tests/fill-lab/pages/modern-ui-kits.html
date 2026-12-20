@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>现代组件库集合：Radix/Base UI / MUI / Headless UI / 120项大列表 / 简洁 ATS</title>
+<style>
+  body{font:14px/1.5 sans-serif;max-width:900px;margin:20px auto;padding:0 16px}
+  h2{font-size:15px;margin:20px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+  .row{display:flex;align-items:center;gap:12px;margin:10px 0;position:relative}
+  .row label{width:170px;text-align:right;font-size:13px;color:#333;flex-shrink:0}
+  .trigger,.MuiSelect-select,.row input,.row select{min-width:240px;height:34px;border:1px solid #cbd5e1;border-radius:4px;padding:0 10px;background:#fff;font:inherit;box-sizing:border-box;display:inline-flex;align-items:center;cursor:pointer}
+  .row input{cursor:text}
+  .popup-list{position:absolute;z-index:1000;background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.14);list-style:none;margin:0;padding:4px 0;min-width:240px;max-height:240px;overflow:auto}
+  .popup-item{padding:6px 12px;cursor:pointer;font-size:13px}
+  .popup-item:hover,.popup-item[data-highlighted]{background:#eff6ff;color:#1d4ed8}
+  .ats-card{border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;background:#f8fafc;display:grid;grid-template-columns:1fr 1fr;gap:10px 16px}
+  .ats-field label{display:block;font-size:12px;color:#475569;margin-bottom:3px;font-weight:600}
+  .ats-field input,.ats-field select{width:100%;height:34px;border:1px solid #cbd5e1;border-radius:4px;padding:0 8px;box-sizing:border-box;font:inherit;background:#fff}
+</style>
+</head>
+<body>
+<!-- 虚构现代组件库测试台：Radix/Base UI、MUI、Headless UI、120项大列表（突破旧 80 项截断上限）
+     以及 Greenhouse/Lever/BOSS/牛客/猎聘风格简洁 ATS 表单。无真实隐私数据。 -->
+
+<h2>1. Radix UI / Base UI</h2>
+<div class="row">
+  <label for="radix-pol-btn">政治面貌</label>
+  <button type="button" id="radix-pol-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="radix-pol-list" data-state="closed" class="trigger">请选择</button>
+</div>
+
+<h2>2. MUI (Material UI)</h2>
+<div class="row MuiFormControl-root">
+  <label class="MuiInputLabel-root" id="mui-gender-lbl">性别</label>
+  <div class="MuiSelect-select" id="mui-gender" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="mui-gender-lbl" tabindex="0">请选择</div>
+</div>
+<div class="row MuiAutocomplete-root">
+  <label for="mui-city">意向城市</label>
+  <input id="mui-city" class="MuiAutocomplete-input" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="请输入或选择城市">
+</div>
+
+<h2>3. Headless UI</h2>
+<div class="row">
+  <label for="hl-deg-btn">最高学历</label>
+  <button type="button" id="hl-deg-btn" aria-haspopup="listbox" aria-expanded="false" data-headlessui-state="" class="trigger">请选择</button>
+</div>
+
+<h2>4. 大列表（120 项，检验突破 80 项截断）</h2>
+<div class="row">
+  <label for="big-country">国籍/国家</label>
+  <select id="big-country"></select>
+</div>
+<div class="row">
+  <label for="big-major-btn">学科专业（120项）</label>
+  <button type="button" id="big-major-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false" class="trigger">请选择</button>
+</div>
+
+<h2>5. 简洁 ATS 卡片（Greenhouse / Lever / 牛客 / 猎聘式）</h2>
+<section class="ats-card" data-ats="greenhouse-lever">
+  <div class="ats-field"><label for="ats-name">Full Name</label><input id="ats-name" name="name" type="text"></div>
+  <div class="ats-field"><label for="ats-email">Email</label><input id="ats-email" name="email" type="email"></div>
+  <div class="ats-field"><label for="ats-phone">Phone</label><input id="ats-phone" name="phone" type="tel"></div>
+  <div class="ats-field"><label for="ats-company">Current Company</label><input id="ats-company" name="org" type="text"></div>
+  <div class="ats-field"><label for="ats-loc">Current Location</label><input id="ats-loc" name="location" type="text"></div>
+  <div class="ats-field"><label for="ats-school">School</label><input id="ats-school" name="school" type="text"></div>
+  <div class="ats-field"><label for="ats-major">Major</label><input id="ats-major" name="major" type="text"></div>
+  <div class="ats-field"><label for="ats-degree">Degree</label>
+    <select id="ats-degree" name="degree"><option value="">Select...</option><option>Bachelor</option><option>Master</option><option>PhD</option></select>
+  </div>
+</section>
+
+<script>
+const state = { radixPol: "", muiGender: "", muiCity: "", hlDeg: "", bigMajor: "" };
+window.__modernState = state;
+let activePop = null;
+let activeBtn = null;
+
+function closePop() {
+  if (activePop) { activePop.remove(); activePop = null; }
+  if (activeBtn) {
+    activeBtn.setAttribute("aria-expanded", "false");
+    if (activeBtn.hasAttribute("data-state")) activeBtn.setAttribute("data-state", "closed");
+    if (activeBtn.hasAttribute("data-headlessui-state")) activeBtn.setAttribute("data-headlessui-state", "");
+    activeBtn = null;
+  }
+}
+
+function positionPop(anchor, el) {
+  const r = anchor.getBoundingClientRect();
+  el.style.left = (r.left + scrollX) + "px";
+  el.style.top = (r.bottom + scrollY + 2) + "px";
+  document.body.append(el);
+  activePop = el;
+  activeBtn = anchor;
+  anchor.setAttribute("aria-expanded", "true");
+}
+
+// 1. Radix / Base UI
+document.getElementById("radix-pol-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const btn = e.currentTarget;
+  if (activeBtn === btn) { closePop(); return; }
+  closePop();
+  btn.setAttribute("data-state", "open");
+  const pop = document.createElement("div");
+  pop.id = "radix-pol-list";
+  pop.setAttribute("data-slot", "select-content");
+  pop.setAttribute("data-state", "open");
+  pop.setAttribute("role", "listbox");
+  pop.className = "popup-list";
+  for (const opt of ["中共党员", "共青团员", "群众", "其他"]) {
+    const item = document.createElement("div");
+    item.setAttribute("role", "option");
+    item.setAttribute("data-slot", "select-item");
+    item.className = "popup-item";
+    item.textContent = opt;
+    item.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      btn.textContent = opt;
+      state.radixPol = opt;
+      closePop();
+    });
+    pop.append(item);
+  }
+  positionPop(btn, pop);
+});
+
+// 2a. MUI Select
+document.getElementById("mui-gender").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const trigger = e.currentTarget;
+  if (activeBtn === trigger) { closePop(); return; }
+  closePop();
+  const root = document.createElement("div");
+  root.className = "MuiPopover-root";
+  const ul = document.createElement("ul");
+  ul.className = "MuiMenu-list popup-list";
+  ul.setAttribute("role", "listbox");
+  for (const opt of ["男", "女"]) {
+    const li = document.createElement("li");
+    li.className = "MuiMenuItem-root popup-item";
+    li.setAttribute("role", "option");
+    li.textContent = opt;
+    li.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      trigger.textContent = opt;
+      state.muiGender = opt;
+      closePop();
+    });
+    ul.append(li);
+  }
+  root.append(ul);
+  const r = trigger.getBoundingClientRect();
+  ul.style.left = (r.left + scrollX) + "px";
+  ul.style.top = (r.bottom + scrollY + 2) + "px";
+  document.body.append(root);
+  activePop = root;
+  activeBtn = trigger;
+  trigger.setAttribute("aria-expanded", "true");
+});
+
+// 2b. MUI Autocomplete
+const muiCityInput = document.getElementById("mui-city");
+const MUI_CITIES = ["北京", "上海", "深圳", "杭州", "南京", "成都"];
+const openMuiAc = () => {
+  closePop();
+  const pop = document.createElement("div");
+  pop.className = "MuiAutocomplete-popper";
+  const ul = document.createElement("ul");
+  ul.className = "MuiAutocomplete-listbox popup-list";
+  ul.setAttribute("role", "listbox");
+  const q = muiCityInput.value.trim();
+  const list = q ? MUI_CITIES.filter((c) => c.includes(q)) : MUI_CITIES;
+  for (const opt of list) {
+    const li = document.createElement("li");
+    li.className = "MuiAutocomplete-option popup-item";
+    li.setAttribute("role", "option");
+    li.textContent = opt;
+    li.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      muiCityInput.value = opt;
+      state.muiCity = opt;
+      closePop();
+    });
+    ul.append(li);
+  }
+  pop.append(ul);
+  const r = muiCityInput.getBoundingClientRect();
+  ul.style.left = (r.left + scrollX) + "px";
+  ul.style.top = (r.bottom + scrollY + 2) + "px";
+  document.body.append(pop);
+  activePop = pop;
+  activeBtn = muiCityInput;
+  muiCityInput.setAttribute("aria-expanded", "true");
+};
+muiCityInput.addEventListener("click", (e) => { e.stopPropagation(); openMuiAc(); });
+muiCityInput.addEventListener("input", openMuiAc);
+
+// 3. Headless UI
+document.getElementById("hl-deg-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const btn = e.currentTarget;
+  if (activeBtn === btn) { closePop(); return; }
+  closePop();
+  btn.setAttribute("data-headlessui-state", "open");
+  const ul = document.createElement("ul");
+  ul.setAttribute("role", "listbox");
+  ul.setAttribute("data-headlessui-state", "open");
+  ul.className = "popup-list";
+  for (const opt of ["本科", "硕士", "博士"]) {
+    const li = document.createElement("li");
+    li.setAttribute("role", "option");
+    li.setAttribute("data-headlessui-state", "");
+    li.className = "popup-item";
+    li.textContent = opt;
+    li.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      btn.textContent = opt;
+      state.hlDeg = opt;
+      closePop();
+    });
+    ul.append(li);
+  }
+  positionPop(btn, ul);
+});
+
+// 4a. 120-option native <select> (中国 placed at index 105 > 80)
+const bigCountry = document.getElementById("big-country");
+bigCountry.innerHTML = `<option value="">请选择</option>` +
+  Array.from({ length: 120 }, (_, i) => {
+    const name = i === 104 ? "中国" : `示例国家-${String(i + 1).padStart(3, "0")}`;
+    return `<option value="${name}">${name}</option>`;
+  }).join("");
+
+// 4b. 120-option custom listbox (统计学 placed at index 110 > 80)
+const BIG_MAJORS = Array.from({ length: 120 }, (_, i) => i === 109 ? "统计学" : `示例专业-${String(i + 1).padStart(3, "0")}`);
+document.getElementById("big-major-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const btn = e.currentTarget;
+  if (activeBtn === btn) { closePop(); return; }
+  closePop();
+  const ul = document.createElement("ul");
+  ul.setAttribute("role", "listbox");
+  ul.className = "popup-list";
+  for (const opt of BIG_MAJORS) {
+    const li = document.createElement("li");
+    li.setAttribute("role", "option");
+    li.className = "popup-item";
+    li.textContent = opt;
+    li.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      btn.textContent = opt;
+      state.bigMajor = opt;
+      closePop();
+    });
+    ul.append(li);
+  }
+  positionPop(btn, ul);
+});
+
+document.addEventListener("mousedown", (e) => {
+  if (activePop && !activePop.contains(e.target) && (!activeBtn || !activeBtn.contains(e.target))) closePop();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); });
+</script>
+</body>
+</html>

@@ -11,6 +11,36 @@ export const educationSchema = z.object({
   /** 本科 / 硕士 / 博士 / 大专 … free text. */
   degree: z.string().trim().max(40).default(""),
   gpa: z.string().trim().max(40).default(""),
+  /** 绩点满分制，如 4.0 / 5.0 / 100。 */
+  gpaScale: z.string().trim().max(20).optional(),
+  /** 成绩 / 专业排名，如 前 10% / 5/120。 */
+  rank: z.string().trim().max(40).optional(),
+  /** 学科门类 / 专业类别，如 工学 / 理学。 */
+  majorCategory: z.string().trim().max(60).optional(),
+  /** 学习方式，如 全日制 / 非全日制 / 在职。 */
+  studyMode: z.string().trim().max(40).optional(),
+  /** 学制，如 4年 / 3年 / 2年。 */
+  duration: z.string().trim().max(20).optional(),
+  /** 学位类型，如 学士 / 学术型硕士 / 专业型硕士。 */
+  degreeType: z.string().trim().max(40).optional(),
+  /** 学位/学籍状态，如 在读 / 已毕业 / 预计毕业。 */
+  degreeStatus: z.string().trim().max(40).optional(),
+  /** 是否直博 / 硕博连读。 */
+  isDirectPhd: z.string().trim().max(10).optional(),
+  /** 是否为交换生。 */
+  isExchange: z.string().trim().max(10).optional(),
+  /** 海外学习 / 交换时长。 */
+  overseasDuration: z.string().trim().max(40).optional(),
+  /** 所在校区。 */
+  campusZone: z.string().trim().max(80).optional(),
+  /** 导师姓名（仅存本机用于填表，不发给 AI）。 */
+  advisor: z.string().trim().max(60).optional(),
+  /** 学校所在城市。 */
+  schoolCity: z.string().trim().max(60).optional(),
+  /** 校内职务。 */
+  schoolRole: z.string().trim().max(80).optional(),
+  /** 主修课程。 */
+  courses: z.string().trim().max(4000).optional(),
   /** yyyy-MM, whatever the user typed is kept; the filler normalises. */
   start: z.string().trim().max(20).default(""),
   end: z.string().trim().max(20).default(""),
@@ -21,6 +51,22 @@ export const experienceSchema = z.object({
   role: z.string().trim().max(80).default(""),
   /** 所在部门, asked beside the employer on 国企 / 运营商 forms. */
   department: z.string().trim().max(80).default(""),
+  /** 工作地点 / 城市。 */
+  location: z.string().trim().max(80).optional(),
+  /** 所属行业。 */
+  industry: z.string().trim().max(80).optional(),
+  /** 汇报对象 / 直属上级（仅存本机用于填表，不发给 AI）。 */
+  supervisor: z.string().trim().max(60).optional(),
+  /** 薪资（仅存本机用于填表，不发给 AI）。 */
+  salary: z.string().trim().max(60).optional(),
+  /** 离职原因。 */
+  leaveReason: z.string().trim().max(200).optional(),
+  /** 证明人姓名（仅存本机用于填表，不发给 AI）。 */
+  referenceName: z.string().trim().max(60).optional(),
+  /** 证明人联系方式（仅存本机用于填表，不发给 AI）。 */
+  referenceContact: z.string().trim().max(80).optional(),
+  /** 工作业绩 / 自我评价 / 考核。 */
+  assessment: z.string().trim().max(2000).optional(),
   start: z.string().trim().max(20).default(""),
   end: z.string().trim().max(20).default(""),
   description: z.string().trim().max(5000).default(""),
@@ -33,6 +79,8 @@ export const projectSchema = z.object({
   end: z.string().trim().max(20).default(""),
   description: z.string().trim().max(5000).default(""),
   responsibilities: z.string().trim().max(5000).default(""),
+  /** 项目成果。 */
+  outcome: z.string().trim().max(3000).optional(),
   link: z.string().trim().max(500).default(""),
   teamSize: z.string().trim().max(20).default(""),
 });
@@ -48,6 +96,8 @@ export const awardSchema = z.object({
 /** 校园经历 / 学生工作: a club, student union or class role (组织、职务、级别). */
 export const campusSchema = z.object({
   name: z.string().trim().max(120).default(""),
+  /** 所属部门。 */
+  department: z.string().trim().max(80).optional(),
   role: z.string().trim().max(80).default(""),
   level: z.string().trim().max(40).default(""),
   start: z.string().trim().max(20).default(""),
@@ -72,6 +122,14 @@ export const languageSchema = z.object({
   language: z.string().trim().max(20).default(""),
   score: z.string().trim().max(20).default(""),
   date: z.string().trim().max(20).default(""),
+  /** 熟练程度（如 熟练 / 精通 / 母语）。 */
+  proficiency: z.string().trim().max(40).optional(),
+  /** 听说能力 / 分数。 */
+  listeningSpeaking: z.string().trim().max(40).optional(),
+  /** 读写能力 / 分数。 */
+  readingWriting: z.string().trim().max(40).optional(),
+  /** 证书名称。 */
+  certificateName: z.string().trim().max(80).optional(),
 });
 
 /** 家庭成员: 央国企 / 银行的表几乎都要，一位一条。 */
@@ -81,6 +139,8 @@ export const familyMemberSchema = z.object({
   birthDate: z.string().trim().max(20).default(""),
   politics: z.string().trim().max(20).default(""),
   employer: z.string().trim().max(120).default(""),
+  /** 所在部门。 */
+  department: z.string().trim().max(80).optional(),
   position: z.string().trim().max(60).default(""),
   phone: z.string().trim().max(30).default(""),
 });
@@ -92,6 +152,12 @@ export const paperSchema = z.object({
   type: z.string().trim().max(40).default(""),
   /** 期刊 / 会议 / 出版社 / 专利号或公开号 */
   journal: z.string().trim().max(160).default(""),
+  /** 期刊 / 会议级别，如 SCI Q1 / CCF-A / 核心。 */
+  academicLevel: z.string().trim().max(60).optional(),
+  /** 专利号 / 公开号。 */
+  patentNo: z.string().trim().max(80).optional(),
+  /** 是否第一作者 / 通讯作者。 */
+  isFirstOrCorresponding: z.string().trim().max(20).optional(),
   /** 发表 / 公开时间 yyyy-MM */
   publishDate: z.string().trim().max(20).default(""),
   /** 第一作者 / 共同第一作者 / 第二作者 / 通讯作者 … */
@@ -103,14 +169,20 @@ export const paperSchema = z.object({
 /** 资格 / 技能证书: 一本证书一条，与旧单行文本 extras.certificates 完全向后兼容。 */
 export const certificationSchema = z.object({
   name: z.string().trim().max(120).default(""),
+  /** 证书类别。 */
+  category: z.string().trim().max(60).optional(),
   /** 颁发 / 发证机构 */
   issuer: z.string().trim().max(120).default(""),
   /** 获得 / 发证时间 yyyy-MM */
   date: z.string().trim().max(20).default(""),
+  /** 有效期至 yyyy-MM */
+  expiryDate: z.string().trim().max(20).optional(),
   /** 等级 / 成绩（如 二级 / 优秀 / 85） */
   score: z.string().trim().max(60).default(""),
   /** 证书编号（仅存本机用于填表，不发给 AI） */
   number: z.string().trim().max(80).default(""),
+  /** 证书补充说明。 */
+  description: z.string().trim().max(1000).optional(),
 });
 
 /**
@@ -145,6 +217,22 @@ export const PERSONAL_FIELDS = [
   { key: "emergencyName", label: "紧急联系人姓名", hint: "", private: true },
   { key: "emergencyRelation", label: "与紧急联系人关系", hint: "父亲 / 母亲", private: true },
   { key: "emergencyPhone", label: "紧急联系人电话", hint: "", private: true },
+  { key: "nationality", label: "国籍", hint: "中国" },
+  { key: "idIssueCountry", label: "证件签发国家/地区", hint: "中国" },
+  { key: "postalCode", label: "邮编", hint: "210000" },
+  { key: "landline", label: "固定电话", hint: "区号-号码（仅本机填表）", private: true },
+  { key: "homeAddress", label: "家庭地址", hint: "省 市 区 街道（仅本机填表）", private: true },
+  { key: "householdAddress", label: "户籍地址", hint: "身份证详细地址（仅本机填表）", private: true },
+  { key: "homeCity", label: "家庭所在城市", hint: "省 市" },
+  { key: "gaokaoScore", label: "高考成绩", hint: "650" },
+  { key: "gaokaoTotal", label: "高考总分", hint: "750" },
+  { key: "gaokaoRank", label: "高考省排名", hint: "5000 / 前 1%" },
+  { key: "certificateNo", label: "证书编号", hint: "仅存本机用于填表，不发给 AI", private: true },
+  { key: "disciplineRecord", label: "是否有违纪处分或解雇记录", hint: "否 / 无（仅本机填表）", private: true },
+  { key: "legalRecord", label: "是否有违法犯罪记录", hint: "否 / 无（仅本机填表）", private: true },
+  { key: "medicalHistory", label: "是否有重大病史", hint: "否 / 无（仅本机填表）", private: true },
+  { key: "appliedBefore", label: "是否曾申请本公司职位", hint: "否" },
+  { key: "relativeInIndustry", label: "亲友是否经营或从事本行业", hint: "否 / 无（仅本机填表）", private: true },
 ] as const;
 
 export const SOCIAL_FIELDS = [
@@ -155,6 +243,9 @@ export const SOCIAL_FIELDS = [
   { key: "leaveReason", label: "离职原因", hint: "寻求更大发展空间 / 业务调整" },
   { key: "managementScale", label: "管理团队规模", hint: "如 无 / 带过3人小组" },
   { key: "nonCompete", label: "竞业协议", hint: "如 无竞业协议 / 已解除", private: true },
+  { key: "professionalTitle", label: "职称", hint: "无 / 助理工程师 / 工程师" },
+  { key: "currentIndustry", label: "现从事行业", hint: "如 互联网 / 半导体 / 智能制造" },
+  { key: "currentOccupation", label: "现从事职业", hint: "如 软件工程师 / 产品经理" },
 ] as const;
 
 export const EXTRA_FIELDS = [
@@ -196,7 +287,34 @@ export const EXTRA_FIELDS = [
   { key: "thesis", label: "毕业论文", hint: "题目，可加一两句简介", multiline: true },
   // Long text: most forms ask for it, and each direction wants its own version.
   { key: "selfIntro", label: "自我评价", hint: "3-5 句，突出与目标岗位相关的能力", multiline: true },
+  // Wave 2: canonical intent, expatriation, split salary, and global portal fields.
+  { key: "acceptConvert", label: "是否接受转正", hint: "是 / 否" },
+  { key: "roleTransfer", label: "是否服从岗位调配", hint: "是 / 否" },
+  { key: "needHukou", label: "是否落户", hint: "是 / 否" },
+  { key: "expatriationWilling", label: "是否接受海外外派", hint: "是 / 否" },
+  { key: "expatriationDuration", label: "可接受外派时长", hint: "如 1年 / 2年 / 不接受" },
+  { key: "expatriationRegions", label: "外派意向地区", hint: "如 东南亚 / 欧洲 / 不限" },
+  { key: "secondTargetRole", label: "第二意向岗位", hint: "备选投递岗位" },
+  { key: "secondTargetCity", label: "第二意向工作地", hint: "备选城市" },
+  { key: "expectedIndustry", label: "期望从事行业", hint: "如 人工智能 / 机器人 / 金融科技" },
+  { key: "expectedOccupation", label: "期望从事职业", hint: "如 算法工程师 / 产品经理" },
+  { key: "expectedSalaryMonthly", label: "期望税前月薪", hint: "如 20k / 15000-20000" },
+  { key: "expectedSalaryAnnual", label: "期望税前年薪（万元）", hint: "如 30 / 25-35" },
+  { key: "linkedin", label: "LinkedIn主页", hint: "https://www.linkedin.com/in/..." },
+  { key: "workAuthorization", label: "工作许可/签证状态", hint: "如 中国公民无需签证 / OPT / H-1B" },
+  { key: "requiresSponsorship", label: "是否需要签证赞助", hint: "否 / 是" },
 ] as const;
+
+const extrasRecordSchema = z
+  .record(z.string().max(80), z.string().trim().max(4000))
+  .refine((rec) => {
+    const keys = Object.keys(rec);
+    if (keys.length > 150) return false;
+    let total = 0;
+    for (const k of keys) total += rec[k].length;
+    return total <= 60_000;
+  }, "扩展字段总长度超出限制")
+  .default({});
 
 /**
  * One fact the 网申浏览器 learned from a page the applicant filled by hand:
@@ -239,7 +357,7 @@ export const profileVariantSchema = z.object({
   languages: z.array(languageSchema).max(10).optional(),
   papers: z.array(paperSchema).max(30).optional(),
   certifications: z.array(certificationSchema).max(30).optional(),
-  extras: z.record(z.string(), z.string().trim().max(1000)).default({}),
+  extras: extrasRecordSchema,
 });
 
 export const customFieldSchema = z.object({
@@ -268,7 +386,7 @@ export const applicationProfileSchema = z.object({
   papers: z.array(paperSchema).max(30).default([]),
   certifications: z.array(certificationSchema).max(30).default([]),
   family: z.array(familyMemberSchema).max(10).default([]),
-  extras: z.record(z.string(), z.string().trim().max(1000)).default({}),
+  extras: extrasRecordSchema,
   /** User-defined personal slots (e.g. 银行卡号, 学号, 开户行), local-only and never sent to AI. */
   customFields: customFieldsArraySchema,
   variants: z.array(profileVariantSchema).max(100).default([]),
@@ -375,6 +493,9 @@ export function resolvePaperRows(profile: Pick<ApplicationProfile, "papers" | "e
       title,
       type: "论文",
       journal: "",
+      academicLevel: "",
+      patentNo: "",
+      isFirstOrCorresponding: "",
       publishDate: "",
       authorOrder: "",
       summary: rest || (legacyThesis.length > title.length ? legacyThesis : ""),
@@ -396,7 +517,7 @@ export function resolveCertificationRows(profile: Pick<ApplicationProfile, "cert
     .map((part) => part.trim())
     .filter((part) => part.length > 0 && !EMPTY_PLACEHOLDER_RE.test(part))
     .slice(0, 30)
-    .map((name) => ({ name: name.slice(0, 120), issuer: "", date: "", score: "", number: "" }));
+    .map((name) => ({ name: name.slice(0, 120), category: "", issuer: "", date: "", expiryDate: "", score: "", number: "", description: "" }));
 }
 
 /** Fallback text for a single 毕业论文 / 学术成果 box when `extras.thesis` is blank. */
@@ -433,6 +554,7 @@ export function mergeProjectRows(current: ProjectRow[], extracted: ProjectRow[])
         end: saved.end || project.end,
         description: saved.description || project.description,
         responsibilities: saved.responsibilities || project.responsibilities,
+        outcome: saved.outcome || project.outcome || "",
         link: saved.link || project.link,
         teamSize: saved.teamSize || project.teamSize,
       };
@@ -445,17 +567,32 @@ export function mergeProjectRows(current: ProjectRow[], extracted: ProjectRow[])
 export function describeApplicationProfile(p: ApplicationProfile): string {
   const lines: string[] = [];
   p.education.forEach((e, i) => {
-    const bits = [e.school, e.department, e.major, e.degree, e.gpa && `GPA ${e.gpa}`, [e.start, e.end].filter(Boolean).join("~")].filter(Boolean);
-    if (bits.length) lines.push(`教育经历${i + 1}：${bits.join(" / ")}`);
+    const gpaText = e.gpa ? `GPA ${e.gpa}${e.gpaScale && !e.gpa.includes("/") ? `/${e.gpaScale}` : ""}` : "";
+    const bits = [
+      e.school,
+      e.schoolCity,
+      e.department,
+      e.majorCategory,
+      e.major,
+      e.degree,
+      e.degreeType,
+      e.studyMode,
+      e.duration,
+      e.degreeStatus,
+      gpaText,
+      e.rank && `排名 ${e.rank}`,
+      [e.start, e.end].filter(Boolean).join("~"),
+    ].filter(Boolean);
+    if (bits.length) lines.push(`教育经历${i + 1}：${bits.join(" / ")}${e.courses ? `；主修课程：${e.courses}` : ""}`);
   });
   p.experiences.forEach((x, i) => {
-    const bits = [x.company, x.department, x.role, [x.start, x.end].filter(Boolean).join("~")].filter(Boolean);
-    if (bits.length) lines.push(`实习/工作经历${i + 1}：${bits.join(" / ")}${x.description ? `——${x.description}` : ""}`);
+    const bits = [x.company, x.industry, x.department, x.location, x.role, [x.start, x.end].filter(Boolean).join("~")].filter(Boolean);
+    if (bits.length) lines.push(`实习/工作经历${i + 1}：${bits.join(" / ")}${x.description ? `——${x.description}` : ""}${x.assessment ? `；业绩评价：${x.assessment}` : ""}`);
   });
   p.projects.forEach((project, i) => {
     const bits = [project.name, project.role, [project.start, project.end].filter(Boolean).join("~")].filter(Boolean);
-    if (bits.length || project.description || project.responsibilities) {
-      lines.push(`项目经历${i + 1}：${bits.join(" / ")}${project.description ? `；项目描述：${project.description}` : ""}${project.responsibilities ? `；个人职责与成果：${project.responsibilities}` : ""}`);
+    if (bits.length || project.description || project.responsibilities || project.outcome) {
+      lines.push(`项目经历${i + 1}：${bits.join(" / ")}${project.description ? `；项目描述：${project.description}` : ""}${project.responsibilities ? `；个人职责与成果：${project.responsibilities}` : ""}${project.outcome ? `；项目成果：${project.outcome}` : ""}`);
     }
   });
   (p.awards || []).forEach((award, i) => {
@@ -463,7 +600,7 @@ export function describeApplicationProfile(p: ApplicationProfile): string {
     if (bits.length) lines.push(`获奖情况${i + 1}：${bits.join(" / ")}`);
   });
   (p.campus || []).forEach((row, i) => {
-    const bits = [row.name, row.role, row.level, [row.start, row.end].filter(Boolean).join("~")].filter(Boolean);
+    const bits = [row.name, row.department, row.role, row.level, [row.start, row.end].filter(Boolean).join("~")].filter(Boolean);
     if (bits.length) lines.push(`校园经历${i + 1}：${bits.join(" / ")}${row.description ? `——${row.description}` : ""}`);
   });
   const skills = (p.skills || []).filter((row) => row.name).map((row) => [row.name, row.level && `（${row.level}）`].filter(Boolean).join(""));
@@ -471,10 +608,10 @@ export function describeApplicationProfile(p: ApplicationProfile): string {
   const languages = (p.languages || []).filter((row) => row.name).map(languageLine);
   if (languages.length) lines.push(`语言成绩：${languages.join("、")}`);
   (p.papers || []).forEach((row, i) => {
-    const bits = [row.type, row.title, row.journal, row.publishDate, row.authorOrder].filter(Boolean);
+    const bits = [row.type, row.title, row.academicLevel, row.journal, row.patentNo, row.publishDate, row.authorOrder, row.isFirstOrCorresponding].filter(Boolean);
     if (bits.length || row.summary) lines.push(`学术成果${i + 1}：${bits.join(" / ")}${row.summary ? `——${row.summary}` : ""}`);
   });
-  const certs = (p.certifications || []).filter((row) => row.name).map((row) => [row.name, row.score, row.issuer, row.date].filter(Boolean).join(" / "));
+  const certs = (p.certifications || []).filter((row) => row.name).map((row) => [row.name, row.category, row.score, row.issuer, row.date, row.expiryDate && `有效期至 ${row.expiryDate}`, row.description].filter(Boolean).join(" / "));
   if (certs.length) lines.push(`资格/技能证书：${certs.join("；")}`);
   for (const f of [...EXTRA_FIELDS, ...SOCIAL_FIELDS.filter((field) => !("private" in field)), ...PERSONAL_FIELDS.filter((field) => !("private" in field))]) {
     const v = p.extras[f.key];
@@ -485,7 +622,7 @@ export function describeApplicationProfile(p: ApplicationProfile): string {
 
 /** "CET-6 580（2023-06）" — one exam as forms and the AI read it. */
 export function languageLine(row: LanguageRow): string {
-  return [row.language && !/英语|english/i.test(row.language) && !row.name.includes(row.language) ? row.language : "", row.name, row.score].filter(Boolean).join(" ") + (row.date ? `（${row.date}）` : "");
+  return [row.language && !/英语|english/i.test(row.language) && !row.name.includes(row.language) ? row.language : "", row.name, row.score, row.proficiency].filter(Boolean).join(" ") + (row.date ? `（${row.date}）` : "");
 }
 
 /** What the single 英语水平 box shows when it was left blank: the English exams. */

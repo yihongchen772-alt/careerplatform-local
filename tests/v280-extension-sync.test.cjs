@@ -40,7 +40,17 @@ async function createExtensionRouteFixture(t) {
     vm.runInNewContext(source, {
       module: mod,
       exports: mod.exports,
-      require: (id) => mocks[id] || (id.startsWith("@/") ? load(`src/${id.slice(2)}.ts`) : require(id)),
+      require: (id) => {
+        if (mocks[id]) return mocks[id];
+        if (id.startsWith("@/")) return load(`src/${id.slice(2)}.ts`);
+        if (id.startsWith("./") || id.startsWith("../")) {
+          const base = path.resolve(path.dirname(path.join(root, relFile)), id);
+          for (const cand of [base, `${base}.ts`, `${base}.cjs`]) {
+            if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return cand.endsWith(".ts") ? load(path.relative(root, cand)) : require(cand);
+          }
+        }
+        return require(id);
+      },
       console,
       Date,
       Error,

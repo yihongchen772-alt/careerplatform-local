@@ -13,9 +13,21 @@ const core = require("../electron/autofill-core.js");
 // 经历 when the saved ones are cards.
 
 function load(file, mocks = {}) {
+  const abs = path.resolve(__dirname, "..", file);
+  if (abs.endsWith(".cjs")) return require(abs);
   const mod = { exports: {} };
-  const compiled = ts.transpileModule(fs.readFileSync(path.resolve(__dirname, "..", file), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
-  vm.runInNewContext(compiled, { exports: mod.exports, module: mod, require: (id) => mocks[id] || (id.startsWith("@/") ? load(`src/${id.slice(2)}.ts`, mocks) : require(id)), console, Date, Error, Buffer, URL, process, setTimeout, clearTimeout, Response, Request, Headers });
+  const compiled = ts.transpileModule(fs.readFileSync(abs, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
+  vm.runInNewContext(compiled, { exports: mod.exports, module: mod, require: (id) => {
+    if (mocks[id]) return mocks[id];
+    if (id.startsWith("@/")) return load(`src/${id.slice(2)}.ts`, mocks);
+    if (id.startsWith("./") || id.startsWith("../")) {
+      const base = path.resolve(path.dirname(abs), id);
+      for (const cand of [base, `${base}.ts`, `${base}.cjs`]) {
+        if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return load(path.relative(path.resolve(__dirname, ".."), cand), mocks);
+      }
+    }
+    return require(id);
+  }, console, Date, Error, Buffer, URL, process, setTimeout, clearTimeout, Response, Request, Headers });
   return mod.exports;
 }
 const noDb = { "@/lib/db": { db: {} } };

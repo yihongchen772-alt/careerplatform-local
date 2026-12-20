@@ -9,7 +9,15 @@ import { getFileSearchKey, getImageSearchKey, generateStructuredWithFile } from 
 import { callTextAi, getUserAiConfig } from "@/lib/ai-providers";
 import { extractResumeContent } from "@/lib/resume-extract";
 import { extractPdfTextFromFileUrl } from "@/lib/pdf-local-extract";
-import { companySpecificQuestion, fitAnswerToLimit, matchChoiceOption } from "@/lib/autofill-answer-scope";
+import { companySpecificQuestion, fitAnswerToLimit } from "@/lib/autofill-answer-scope";
+import {
+  calibrateAnswerConfidence,
+  pickBestOption,
+  rankProfileChoices,
+  scoreMemoryMatch,
+  type ConfidenceLevel,
+  type OptionPickResult,
+} from "@/lib/autofill-semantics";
 
 // Mirrors the shape /api/desktop-browser/profile returns — passed through
 // so the AI has known facts (e.g. the saved name) available alongside the
@@ -86,7 +94,7 @@ const bodySchema = z.object({
         label: z.string().max(200),
       })
     )
-    .max(80)
+    .max(300)
     .optional(),
   jdContext: z.object({
     title: z.string().max(300).optional(),
@@ -132,12 +140,6 @@ function alreadySaved(answer: string, saved: string[] | undefined): boolean {
   const key = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
   const value = key(answer).slice(0, 40);
   return !!saved?.length && value.length >= 2 && saved.some((entry) => key(entry).includes(value));
-}
-
-// Only typography may differ. Similarity cannot establish that negation,
-// dates, quantities or the subject of a question have the same meaning.
-function questionKey(label: string): string {
-  return label.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ").replace(/[?？]+$/, "");
 }
 
 // Consumed by electron/browser-view.js's autofill handler. One AI call
@@ -204,16 +206,67 @@ export async function POST(request: Request) {
     },
     orderBy: { updatedAt: "desc" },
   });
-  const answers: { id: string; answer: string; values?: string[]; reused: boolean; remembered?: boolean; answerId?: string; suggestedProfileRef?: string }[] = [];
-  const schemaSuggestions: { id: string; fieldKey?: string; label: string; suggestedProfileRef: string; confidence: "high" | "medium" }[] = [];
-  const validProfileRefs = new Set((parsed.data.profileChoices || []).map((c) => c.ref));
+  const answers: {
+    id: string;
+    answer: string;
+    values?: string[];
+    reused: boolean;
+    remembered?: boolean;
+    answerId?: string;
+    suggestedProfileRef?: string;
+    confidence?: ConfidenceLevel;
+    reason?: string;
+  }[] = [];
+  const schemaSuggestions: {
+    id: string;
+    fieldKey?: string;
+    label: string;
+    suggestedProfileRef: string;
+    confidence: ConfidenceLevel;
+    reason?: string;
+  }[] = [];
   const activeTrack = parsed.data.recruitmentType || profile?.recruitmentType || (position as { recruitmentType?: string | null } | null)?.recruitmentType || null;
   const needsGeneration: typeof questions = [];
+  const OPTION_REASON_RANK: Record<string, number> = {
+    exact: 5,
+    normalized_exact: 4,
+    admin_normalized: 3,
+    synonym: 3,
+    containment_prefix: 2,
+    containment: 2,
+    synonym_containment: 2,
+    fuzzy: 1,
+    ambiguous: 0,
+  };
+  const pickMultiOptions = (rawItems: string[], options?: string[]) => {
+    const matchedOpts: string[] = [];
+    const seenOpts = new Set<string>();
+    let weakest: OptionPickResult | undefined;
+    for (const part of rawItems) {
+      const pick = pickBestOption(part, options, { minScore: 0.75 });
+      if (!pick.option) continue;
+      if (!seenOpts.has(pick.option)) {
+        seenOpts.add(pick.option);
+        matchedOpts.push(pick.option);
+      }
+      if (!weakest || (OPTION_REASON_RANK[pick.reason] ?? 0) < (OPTION_REASON_RANK[weakest.reason] ?? 0)) {
+        weakest = pick;
+      }
+    }
+    return { matchedOpts, weakest };
+  };
+
   for (const q of questions) {
-    let best: { answer: string; values?: string[]; score: number; id: string; confirmed: boolean } | null = null;
+    let best: {
+      answer: string;
+      values?: string[];
+      score: number;
+      id: string;
+      confirmed: boolean;
+      memoryReason: string;
+      optionMatch?: OptionPickResult;
+    } | null = null;
     const isCompanySpecific = companySpecificQuestion(q.label);
-    const plainKey = questionKey(q.label);
-    const sectionedKey = q.section ? questionKey(`${q.section.trim()} · ${q.label}`) : plainKey;
     for (const c of cached) {
       if (c.kind !== q.kind && !(c.confirmed && c.kind === "field" && q.kind !== "essay")) continue;
       if (!c.confirmed) {
@@ -226,32 +279,59 @@ export async function POST(request: Request) {
       if (isCompanySpecific && !c.contextKey && !c.confirmed) continue;
       let resolvedAnswer = c.answer;
       let resolvedValues: string[] | undefined;
+      let optionMatch: OptionPickResult | undefined;
       if (q.kind === "choice") {
-        const matchedOpt = matchChoiceOption(c.answer, q.options);
-        if (!matchedOpt) continue;
-        resolvedAnswer = matchedOpt;
+        const pick = pickBestOption(c.answer, q.options, { minScore: 0.75 });
+        if (!pick.option) continue;
+        resolvedAnswer = pick.option;
+        optionMatch = pick;
       } else if (q.kind === "multi-choice") {
         const parts = c.answer.split(/[,，、;；/|]+/).map((s) => s.trim()).filter(Boolean);
-        const matchedOpts = [...new Set(parts.map((p) => matchChoiceOption(p, q.options)).filter((v): v is string => !!v))];
+        const { matchedOpts, weakest } = pickMultiOptions(parts, q.options);
         if (!matchedOpts.length) continue;
         resolvedValues = matchedOpts;
         resolvedAnswer = matchedOpts.join("、");
+        optionMatch = weakest;
       }
-      const cKey = questionKey(c.questionLabel);
-      const hasSectionPrefix = c.questionLabel.includes(" · ");
-      const score = cKey === sectionedKey ? (q.section ? 2 : 1) : !hasSectionPrefix && cKey === plainKey ? 1 : 0;
-      const threshold = 1;
-      const rank = score + (c.confirmed ? 2 : 0) + (c.contextKey && c.contextKey === contextKey ? 1 : 0);
-      if (score >= threshold && (!best || rank > best.score)) {
-        best = { answer: resolvedAnswer, values: resolvedValues, score: rank, id: c.id, confirmed: c.confirmed };
+      const match = scoreMemoryMatch(q, { questionLabel: c.questionLabel, confirmed: c.confirmed, kind: c.kind });
+      if (match.rejected || match.score <= 0) continue;
+      const rank = match.score + (c.confirmed ? 2 : 0) + (c.contextKey && c.contextKey === contextKey ? 1 : 0);
+      if (!best || rank > best.score) {
+        best = {
+          answer: resolvedAnswer,
+          values: resolvedValues,
+          score: rank,
+          id: c.id,
+          confirmed: c.confirmed,
+          memoryReason: match.reason,
+          optionMatch,
+        };
       }
     }
     if (best && !q.validationError && !parsed.data.regenerate && (!q.maxLength || best.answer.length <= q.maxLength) && !alreadySaved(best.answer, q.saved)) {
-      answers.push({ id: q.id, answer: best.answer, ...(best.values ? { values: best.values } : {}), reused: true, remembered: best.confirmed, answerId: best.id });
+      const calibrated = calibrateAnswerConfidence({
+        kind: q.kind,
+        reused: true,
+        remembered: best.confirmed,
+        memoryReason: best.memoryReason,
+        optionMatch: best.optionMatch,
+      });
+      answers.push({
+        id: q.id,
+        answer: best.answer,
+        ...(best.values ? { values: best.values } : {}),
+        reused: true,
+        remembered: best.confirmed,
+        answerId: best.id,
+        confidence: calibrated.confidence,
+        reason: calibrated.reason,
+      });
     } else {
       needsGeneration.push(q);
     }
   }
+  const rankedProfileChoices = rankProfileChoices(parsed.data.profileChoices, needsGeneration, 60);
+  const validProfileRefs = new Set(rankedProfileChoices.map((c) => c.ref));
 
   if (needsGeneration.length > 0) {
     const isPdf = resume.fileUrl.toLowerCase().endsWith(".pdf");
@@ -355,10 +435,9 @@ export async function POST(request: Request) {
         }
         if (shortFields.length > 0) {
           const schemaHint =
-            parsed.data.profileChoices && parsed.data.profileChoices.length > 0
+            rankedProfileChoices.length > 0
               ? `\n- 如果某字段与用户已有资料项完全对应，可在 suggestedProfileRef 中填入下方列表里最准确的 ref（必须是列表原值；不确定或开放题则留空，严禁编造 ref）：\n  ` +
-                parsed.data.profileChoices
-                  .slice(0, 60)
+                rankedProfileChoices
                   .map((c) => `${c.ref}(${c.label})`)
                   .join("、")
               : "";
@@ -367,7 +446,8 @@ export async function POST(request: Request) {
               `- 【精准第一红线】严禁编造或猜测简历与已知信息中不存在的公司、时间、成绩、薪资、证件号、推荐码、家庭成员、导师姓名、验证码或具体数字；遇到没有可靠依据或私有合规字段，一律输出 ${NEEDS_MANUAL_INPUT}\n` +
               `- 是"从选项里选"的题，只能原样输出给出的可选项之一；能由真实简历/已知信息确定推出时选最贴切的一项（例如简历里有学生会职务，"是否担任过学生干部"选"是"），无法确定时输出 ${NEEDS_MANUAL_INPUT}\n` +
               `- 若标注【多选】，可在 values 数组（或用顿号「、」拼接在 answer 中）输出 1 个或多个原样来自可选项的匹配项；无法确定时输出 ${NEEDS_MANUAL_INPUT}\n` +
-              `- 日期字段请按标准年月/年月日格式输出（如 2026-06 或 2002-05-15），且必须来自真实经历${schemaHint}\n\n` +
+              `- 日期字段请按标准年月/年月日格式输出（如 2026-06 或 2002-05-15），且必须来自真实经历\n` +
+              `- 可在 confidence 中给出置信度（high/medium/low），并在 reason 中用不超过 20 字简要说明依据（如「简历直接提取」「由实习经历推断」等）${schemaHint}\n\n` +
               shortFields
                 .map(
                   (q) =>
@@ -395,6 +475,8 @@ export async function POST(request: Request) {
                   answer: { type: "STRING" },
                   ...(hasMultiChoice ? { values: { type: "ARRAY", items: { type: "STRING" } } } : {}),
                   ...(validProfileRefs.size > 0 ? { suggestedProfileRef: { type: "STRING" } } : {}),
+                  confidence: { type: "STRING" },
+                  reason: { type: "STRING" },
                 },
                 required: ["id", "answer"],
               },
@@ -429,13 +511,23 @@ export async function POST(request: Request) {
               answer: z.union([z.string(), z.array(z.string())]),
               values: z.array(z.string()).optional(),
               suggestedProfileRef: z.string().optional(),
+              confidence: z.string().optional(),
+              reason: z.string().max(200).optional(),
             })
           ),
         });
         const result = resultSchema.safeParse(raw);
         if (result.success) {
           const questionById = new Map(needsGeneration.map((q) => [q.id, q]));
-          const prepared: { id: string; value: string; values?: string[]; suggestedProfileRef?: string; save?: { userId: string; resumeVersionId: string; questionLabel: string; answer: string; kind: string; contextKey: string | null; contextDigest: string } }[] = [];
+          const prepared: {
+            id: string;
+            value: string;
+            values?: string[];
+            suggestedProfileRef?: string;
+            confidence: ConfidenceLevel;
+            reason: string;
+            save?: { userId: string; resumeVersionId: string; questionLabel: string; answer: string; kind: string; contextKey: string | null; contextDigest: string };
+          }[] = [];
           for (const a of result.data.answers) {
             const question = questionById.get(a.id);
             if (!question) continue;
@@ -445,45 +537,59 @@ export async function POST(request: Request) {
             const rawRef = typeof a.suggestedProfileRef === "string" ? a.suggestedProfileRef.trim() : "";
             const suggestedProfileRef =
               rawRef && validProfileRefs.has(rawRef) && question.kind !== "essay" ? rawRef : undefined;
+            let value = rawAnswerText.trim();
+            let multiValues: string[] | undefined;
+            let optionMatch: OptionPickResult | undefined;
+            if (!isSentinel && question.kind === "choice") {
+              const pick = pickBestOption(value, question.options, { minScore: 0.75 });
+              if (!pick.option) continue;
+              value = pick.option;
+              optionMatch = pick;
+            } else if (!isSentinel && question.kind === "multi-choice") {
+              const rawItems = (Array.isArray(a.values) && a.values.length
+                ? a.values
+                : Array.isArray(a.answer)
+                  ? a.answer
+                  : value.split(/[,，、;；/|]+/)
+              )
+                .map((item) => String(item || "").trim())
+                .filter((item) => item && item.toUpperCase() !== NEEDS_MANUAL_INPUT);
+              const { matchedOpts, weakest } = pickMultiOptions(rawItems, question.options);
+              if (!matchedOpts.length) continue;
+              multiValues = matchedOpts;
+              value = matchedOpts.join("、");
+              optionMatch = weakest;
+            }
+            let wasTrimmed = false;
+            if (!isSentinel && question.maxLength && value.length > question.maxLength) {
+              if (question.kind === "essay") {
+                value = fitAnswerToLimit(value, question.maxLength);
+                if (!value) continue;
+                wasTrimmed = true;
+              } else {
+                continue;
+              }
+            }
+            const calibrated = calibrateAnswerConfidence({
+              kind: question.kind,
+              reused: false,
+              llmConfidence: a.confidence,
+              llmReason: a.reason,
+              optionMatch,
+              suggestedProfileRef,
+              validationError: question.validationError,
+              wasTrimmed,
+              isFallback: isSentinel,
+            });
             if (suggestedProfileRef && !isSentinel) {
               schemaSuggestions.push({
                 id: question.id,
                 fieldKey: question.fieldKey,
                 label: question.label,
                 suggestedProfileRef,
-                confidence: question.kind === "short" ? "high" : "medium",
+                confidence: calibrated.confidence,
+                reason: calibrated.reason,
               });
-            }
-            let value = rawAnswerText.trim();
-            let multiValues: string[] | undefined;
-            if (!isSentinel && question.kind === "choice") {
-              const matched = matchChoiceOption(value, question.options);
-              if (!matched) continue;
-              value = matched;
-            } else if (!isSentinel && question.kind === "multi-choice") {
-              const rawItems = Array.isArray(a.values) && a.values.length
-                ? a.values
-                : Array.isArray(a.answer)
-                  ? a.answer
-                  : value.split(/[,，、;；/|]+/);
-              const matched = [...new Set(
-                rawItems
-                  .map((item) => String(item || "").trim())
-                  .filter((item) => item && item.toUpperCase() !== NEEDS_MANUAL_INPUT)
-                  .map((item) => matchChoiceOption(item, question.options))
-                  .filter((v): v is string => !!v)
-              )];
-              if (!matched.length) continue;
-              multiValues = matched;
-              value = matched.join("、");
-            }
-            if (!isSentinel && question.maxLength && value.length > question.maxLength) {
-              if (question.kind === "essay") {
-                value = fitAnswerToLimit(value, question.maxLength);
-                if (!value) continue;
-              } else {
-                continue;
-              }
             }
             const scopedLabel = question.section ? `${question.section.trim()} · ${question.label}` : question.label;
             const shouldSave = !isSentinel && !(question.validationError && !contextKey);
@@ -493,6 +599,8 @@ export async function POST(request: Request) {
               value,
               ...(multiValues ? { values: multiValues } : {}),
               suggestedProfileRef,
+              confidence: calibrated.confidence,
+              reason: calibrated.reason,
               save: shouldSave
                 ? {
                     userId: user.id,
@@ -522,6 +630,8 @@ export async function POST(request: Request) {
               reused: false,
               answerId,
               ...(item.suggestedProfileRef ? { suggestedProfileRef: item.suggestedProfileRef } : {}),
+              confidence: item.confidence,
+              reason: item.reason,
             });
           }
         } else if (answers.length === 0) {

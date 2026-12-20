@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>国企银行式（BOSC）：薪资单位 / 高考与绩点 / 户籍生源 / 汇报对象与证明人 / 否定陷阱 / JD含前司</title>
+<style>
+  body{font:14px/1.5 sans-serif;max-width:920px;margin:20px auto;padding:0 16px}
+  .job-banner{background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;padding:12px 16px;margin-bottom:16px;color:#0c4a6e}
+  .job-banner h1{margin:0 0 4px;font-size:18px}
+  h2{font-size:15px;margin:18px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 20px}
+  .form-item{display:flex;align-items:center;gap:8px}
+  .form-item label.lbl{width:150px;text-align:right;font-size:13px;color:#374151;flex-shrink:0}
+  .form-item input[type=text],.form-item select{flex:1;min-width:0;height:32px;border:1px solid #cbd5e1;border-radius:4px;padding:4px 8px;box-sizing:border-box;font:inherit}
+  .check-group{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+  .check-group label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+</style>
+</head>
+<body>
+<!-- 虚构国企/银行高密度表单（仿 bosc.zhiye.com）：薪资单位、高考成绩与绩点、民族籍贯户口生源地、
+     汇报对象/薪酬/证明人、证书种类与有效期、多选框否定陷阱，以及页头 JD 文案包含前司名称
+     （检验 savedRecordsOnPage 不会误跳过空白实习卡）。无真实隐私数据。 -->
+
+<header class="job-banner">
+  <h1>2027 届数据分析师（总部金融科技部）</h1>
+  <p>岗位说明：欢迎曾在字节跳动、腾讯等科技企业实习、熟悉 Python/SQL 与统计建模的同学投递。</p>
+</header>
+
+<section id="sec-basic">
+  <h2>个人信息</h2>
+  <div class="grid">
+    <div class="form-item"><label class="lbl" for="b-name">姓名</label><input id="b-name" type="text"></div>
+    <div class="form-item"><label class="lbl" for="b-nation">民族</label>
+      <select id="b-nation"><option value="">请选择</option><option>汉族</option><option>回族</option><option>满族</option><option>白族</option></select>
+    </div>
+    <div class="form-item"><label class="lbl" for="b-hometown">籍贯</label><input id="b-hometown" type="text"></div>
+    <div class="form-item"><label class="lbl" for="b-hukou-type">户口性质</label>
+      <select id="b-hukou-type"><option value="">请选择</option><option>城镇户口</option><option>农村户口</option><option>非农业户口</option><option>农业户口</option></select>
+    </div>
+    <div class="form-item"><label class="lbl" for="b-origin">生源地</label><input id="b-origin" type="text"></div>
+    <div class="form-item"><label class="lbl" for="b-annual">期望税前年薪（万元）</label><input id="b-annual" type="text" placeholder="请输入万元数字"></div>
+    <div class="form-item"><label class="lbl" for="b-monthly">期望月薪（税前）</label><input id="b-monthly" type="text" placeholder="请输入元/月"></div>
+    <div class="form-item"><label class="lbl">学习形式</label>
+      <div class="check-group" id="cg-mode">
+        <label><input type="checkbox" name="mode" value="非全日制">非全日制</label>
+        <label><input type="checkbox" name="mode" value="全日制">全日制</label>
+      </div>
+    </div>
+    <div class="form-item"><label class="lbl">调剂意愿</label>
+      <div class="check-group" id="cg-adjust">
+        <label><input type="checkbox" name="adj" value="不接受调剂">不接受调剂</label>
+        <label><input type="checkbox" name="adj" value="接受调剂">接受调剂</label>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="sec-edu">
+  <h2>教育经历</h2>
+  <div class="grid">
+    <div class="form-item"><label class="lbl" for="e-school">学校名称</label><input id="e-school" type="text"></div>
+    <div class="form-item"><label class="lbl" for="e-major">专业名称</label><input id="e-major" type="text"></div>
+    <div class="form-item"><label class="lbl" for="e-gpa">绩点(GPA)</label><input id="e-gpa" type="text"></div>
+    <div class="form-item"><label class="lbl" for="e-gpa-max">绩点满分</label><input id="e-gpa-max" type="text"></div>
+    <div class="form-item"><label class="lbl" for="e-gk-score">高考成绩</label><input id="e-gk-score" type="text"></div>
+    <div class="form-item"><label class="lbl" for="e-gk-total">高考总分</label><input id="e-gk-total" type="text"></div>
+    <div class="form-item"><label class="lbl" for="e-gk-rank">高考省排名</label>
+      <select id="e-gk-rank"><option value="">请选择</option><option>前1%</option><option>前5%</option><option>前10%</option><option>前20%</option></select>
+    </div>
+  </div>
+</section>
+
+<section id="sec-work">
+  <h2>工作/实习经历</h2>
+  <div class="grid">
+    <div class="form-item"><label class="lbl" for="w-company">单位名称</label><input id="w-company" type="text"></div>
+    <div class="form-item"><label class="lbl" for="w-role">职位名称</label><input id="w-role" type="text"></div>
+    <div class="form-item"><label class="lbl" for="w-boss">汇报对象</label><input id="w-boss" type="text"></div>
+    <div class="form-item"><label class="lbl" for="w-pay">薪酬水平</label><input id="w-pay" type="text"></div>
+    <div class="form-item"><label class="lbl" for="w-ref">证明人</label><input id="w-ref" type="text"></div>
+  </div>
+</section>
+
+<section id="sec-cert">
+  <h2>资格证书</h2>
+  <div class="grid">
+    <div class="form-item"><label class="lbl" for="c-kind">证书种类</label>
+      <select id="c-kind"><option value="">请选择</option><option>语言类</option><option>计算机类</option><option>专业资格类</option><option>其他</option></select>
+    </div>
+    <div class="form-item"><label class="lbl" for="c-name">证书名称</label><input id="c-name" type="text"></div>
+    <div class="form-item"><label class="lbl" for="c-valid">有效日期至</label><input id="c-valid" type="text" placeholder="YYYY-MM-DD"></div>
+  </div>
+</section>
+</body>
+</html>

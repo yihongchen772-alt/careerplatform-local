@@ -7,10 +7,23 @@ const ts = require("typescript");
 const core = require("../electron/autofill-core.js");
 
 function load(file, mocks = {}) {
-  const mod = { exports: {} };
-  const source = ts.transpileModule(fs.readFileSync(path.resolve(__dirname, "..", file), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
-  vm.runInNewContext(source, { module: mod, exports: mod.exports, require: (id) => mocks[id] || (id.startsWith("@/") ? load(`src/${id.slice(2)}.ts`, mocks) : require(id)), console, Date, Error, Buffer, URL, Intl, process });
-  return mod.exports;
+  const loadRel = (file, m) => {
+    const abs = path.resolve(__dirname, "..", file);
+    if (abs.endsWith(".cjs")) return require(abs);
+    const mod = { exports: {} };
+    const source = ts.transpileModule(fs.readFileSync(abs, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
+    vm.runInNewContext(source, { module: mod, exports: mod.exports, require: (id) => {
+      if (m[id]) return m[id];
+      if (id.startsWith("@/")) return loadRel(`src/${id.slice(2)}.ts`, m);
+      if (id.startsWith("./") || id.startsWith("../")) {
+        const base = path.resolve(path.dirname(abs), id);
+        for (const cand of [base, `${base}.ts`, `${base}.cjs`]) if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return loadRel(path.relative(path.resolve(__dirname, ".."), cand), m);
+      }
+      return require(id);
+    }, console, Date, Error, Buffer, URL, Intl, process });
+    return mod.exports;
+  };
+  return loadRel(file, mocks);
 }
 
 const field = (label, extra = {}) => ({ id: `f-${label}`, label, placeholder: "", name: "", tag: "input", type: "text", section: "", ...extra });

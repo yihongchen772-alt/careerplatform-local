@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>阿里 Fusion Next：.deep-select / .cpo-phone-select / .deep-range-picker / 论文与协议</title>
+<style>
+  body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:920px;margin:20px auto;padding:0 16px;color:#222}
+  h2{font-size:16px;margin:20px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+  .next-row{display:flex;flex-wrap:wrap;gap:12px}
+  .next-col{box-sizing:border-box;width:calc(50% - 6px)}
+  .next-form-item{display:flex;flex-direction:column;gap:4px;margin:6px 0}
+  .next-form-item-label label{font-size:13px;color:#333;font-weight:500}
+  .next-form-item-label label[required]::before{content:"* ";color:#dc2626}
+  .next-input{display:inline-flex;align-items:center;border:1px solid #c4c6cf;border-radius:3px;min-height:32px;padding:0 8px;background:#fff;box-sizing:border-box;width:100%;position:relative}
+  .next-input input{border:0;outline:0;flex:1;min-width:0;height:30px;font:inherit;background:transparent}
+  .next-select{display:inline-block;width:100%;cursor:pointer}
+  .next-select-values{display:inline-flex;align-items:center;gap:4px;flex:1;min-width:0}
+  .next-select-values em{font-style:normal;color:#111;white-space:nowrap}
+  .next-select-values em.placeholder{color:#9ca3af}
+  .next-select-trigger-search{display:inline-flex;align-items:center;flex:1;min-width:4px}
+  .next-select-trigger-search input{width:100%;min-width:4px}
+  .next-select-arrow{color:#666;font-size:12px;margin-left:4px;user-select:none}
+  .next-select-clear{display:none}
+  .cpo-phone-select{display:flex;gap:8px;align-items:center}
+  .cpo-phone-select-inner{width:110px;flex:0 0 110px}
+  .next-number-picker{flex:1}
+  .next-range-picker-trigger{display:inline-flex;align-items:center;border:1px solid #c4c6cf;border-radius:3px;height:32px;padding:0 8px;background:#fff;width:100%;box-sizing:border-box;cursor:pointer}
+  .next-range-picker-trigger .next-input{border:0;width:45%;padding:0}
+  .next-range-picker-trigger-separator{padding:0 6px;color:#888}
+  .next-overlay-wrapper{position:absolute;z-index:1000}
+  .next-select-menu,.next-calendar-panel{background:#fff;border:1px solid #c4c6cf;border-radius:3px;box-shadow:0 4px 12px rgba(0,0,0,.12);min-width:180px}
+  .next-menu{list-style:none;margin:0;padding:4px 0;max-height:220px;overflow:auto}
+  .next-menu-item{padding:6px 12px;cursor:pointer;font-size:13px}
+  .next-menu-item:hover,.next-menu-item.next-selected{background:#eff6ff;color:#1d4ed8}
+  .next-calendar-panel{padding:8px;width:270px}
+  .next-cal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:600}
+  .next-cal-head button{border:1px solid #d1d5db;background:#fff;border-radius:3px;padding:2px 8px;cursor:pointer}
+  .next-cal-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+  .next-cal-cell{padding:6px 2px;text-align:center;border-radius:3px;cursor:pointer;font-size:12px}
+  .next-cal-cell:hover{background:#dbeafe}
+  .next-cal-cell.active{background:#2563eb;color:#fff}
+  .next-cal-foot{margin-top:6px;display:flex;justify-content:space-between;align-items:center;font-size:12px}
+  .next-cal-foot button{background:#2563eb;color:#fff;border:0;border-radius:3px;padding:4px 10px;cursor:pointer}
+  .consent-box{margin-top:16px;padding:12px;border:1px solid #fde68a;background:#fffbeb;border-radius:4px}
+  .next-checkbox-wrapper{display:flex;align-items:center;gap:6px;margin:6px 0;cursor:pointer}
+  .next-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+</style>
+</head>
+<body>
+<!-- 虚构校招表单：还原阿里 Fusion Next 真实 DOM（.deep-select + <em> + readonly combobox，
+     .next-overlay-wrapper / .next-select-menu 弹层，.cpo-phone-select +86 区号，
+     .deep-range-picker 成对起始/结束日期，论文字段，以及强制协议勾选框）。无真实隐私数据。 -->
+<form id="ali-form" role="form">
+  <section id="sec-basic">
+    <h2>个人信息</h2>
+    <div class="next-row">
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-text-form-field">
+          <div class="next-form-item-label"><label for="tfitem_1.name" required="">姓名</label></div>
+          <div class="next-form-item-control"><span class="next-input next-medium"><input id="tfitem_1.name" name="tfitem_1.name" placeholder="请输入"></span></div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-select-form-field deep-table-field-item">
+          <div class="next-form-item-label"><label for="tfitem_1.country" required="">国家/地区</label></div>
+          <div class="next-form-item-control" id="slot-country"></div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-text-form-field">
+          <div class="next-form-item-label"><label for="mobile" required="">手机</label></div>
+          <div class="next-form-item-control">
+            <div class="cpo-phone-select">
+              <span data-meta="Field" id="phone-area-trigger" class="next-select next-select-trigger next-select-single next-medium cpo-phone-select-inner next-inactive next-has-search next-has-clear" aria-haspopup="true">
+                <span class="next-input next-medium next-select-inner">
+                  <span class="next-select-values next-input-text-field">
+                    <em id="phone-area-em">+86</em>
+                    <span class="next-select-trigger-search">
+                      <input aria-label="select" id="mobile" role="combobox" tabindex="0" aria-expanded="false" size="1" autocomplete="off">
+                    </span>
+                  </span>
+                  <span class="next-input-control">
+                    <span aria-hidden="true" class="next-select-arrow"><i class="next-icon next-icon-arrow-down next-medium next-select-symbol-fold">▾</i></span>
+                    <span aria-hidden="true" class="next-select-clear"><i class="next-icon next-icon-delete-filling next-medium"></i></span>
+                  </span>
+                </span>
+                <span class="next-sr-only" aria-live="polite"></span>
+              </span>
+              <span class="next-number-picker next-number-picker-normal next-medium">
+                <span class="next-input next-medium"><input id="mobile-number" name="mobileNumber" type="tel" placeholder="请输入手机号" autocomplete="off"></span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-select-form-field deep-table-field-item">
+          <div class="next-form-item-label"><label for="tfitem_1.homeCity">家庭所在城市</label></div>
+          <div class="next-form-item-control" id="slot-homeCity"></div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-select-form-field deep-table-field-item">
+          <div class="next-form-item-label"><label for="tfitem_1.schoolCity">学校所在城市</label></div>
+          <div class="next-form-item-control" id="slot-schoolCity"></div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-select-form-field deep-table-field-item">
+          <div class="next-form-item-label"><label for="tfitem_1.topDegree" required="">最高学历</label></div>
+          <div class="next-form-item-control" id="slot-topDegree"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="sec-edu">
+    <h2>教育情况</h2>
+    <div class="next-row">
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-select-form-field deep-table-field-item">
+          <div class="next-form-item-label"><label for="tfitem_2.school" required="">学校全称</label></div>
+          <div class="next-form-item-control" id="slot-eduSchool"></div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-select-form-field deep-table-field-item">
+          <div class="next-form-item-label"><label for="tfitem_2.degree" required="">学历</label></div>
+          <div class="next-form-item-control" id="slot-eduDegree"></div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-text-form-field">
+          <div class="next-form-item-label"><label for="tfitem_2.major" required="">专业</label></div>
+          <div class="next-form-item-control"><span class="next-input next-medium"><input id="tfitem_2.major" name="tfitem_2.major" placeholder="请输入"></span></div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-range-form-field">
+          <div class="next-form-item-label"><label for="tfitem_1.timeRange" required="">起止时间</label></div>
+          <div class="next-form-item-control">
+            <div class="next-range-picker next-medium deep-range-picker is-desktop" data-meta="Field" id="tfitem_1.timeRange" behavior="NORMAL">
+              <div class="next-range-picker-trigger" aria-haspopup="true" aria-expanded="false">
+                <span class="next-input next-medium next-noborder next-range-picker-trigger-input">
+                  <input id="edu-start" role="combobox" aria-expanded="false" placeholder="起始日期" readonly="" autocomplete="off">
+                </span>
+                <span class="next-range-picker-trigger-separator">-</span>
+                <span class="next-input next-medium next-noborder next-range-picker-trigger-input">
+                  <input id="edu-end" role="combobox" aria-expanded="false" placeholder="结束日期" readonly="" autocomplete="off">
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-text-form-field">
+          <div class="next-form-item-label"><label for="tfitem_10.paperTitle">论文名称</label></div>
+          <div class="next-form-item-control"><span class="next-input next-medium"><input id="tfitem_10.paperTitle" name="tfitem_10.paperTitle" placeholder="请输入"></span></div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-select-form-field deep-table-field-item">
+          <div class="next-form-item-label"><label for="tfitem_10.paper">会议/期刊</label></div>
+          <div class="next-form-item-control" id="slot-paperVenue"></div>
+        </div>
+      </div>
+      <div role="gridcell" class="next-col next-col-12">
+        <div class="next-form-item next-medium deep-form-field deep-select-form-field deep-table-field-item">
+          <div class="next-form-item-label"><label for="tfitem_10.isMainAuthor">是否第一、二或通讯作者</label></div>
+          <div class="next-form-item-control" id="slot-mainAuthor"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="consent-box">
+    <label class="next-checkbox-wrapper">
+      <input type="checkbox" id="agree-notice" required>
+      <span>阅读并同意《申请工作需知》</span>
+    </label>
+    <label class="next-checkbox-wrapper">
+      <input type="checkbox" id="agree-privacy" required>
+      <span>我已阅读并同意个人信息处理及隐私保护声明</span>
+    </label>
+  </section>
+</form>
+
+<script>
+const state = { phoneArea: "+86", eduStart: "", eduEnd: "" };
+window.__aliState = state;
+let activeOverlay = null;
+let activeTrigger = null;
+
+function closeOverlay() {
+  if (activeOverlay) { activeOverlay.remove(); activeOverlay = null; }
+  if (activeTrigger) {
+    activeTrigger.setAttribute("aria-expanded", "false");
+    activeTrigger.classList.add("next-inactive");
+    activeTrigger = null;
+  }
+}
+
+function mountOverlay(anchor, node) {
+  closeOverlay();
+  const wrapper = document.createElement("div");
+  wrapper.className = "next-overlay-wrapper opened";
+  const r = anchor.getBoundingClientRect();
+  wrapper.style.left = (r.left + window.scrollX) + "px";
+  wrapper.style.top = (r.bottom + window.scrollY + 2) + "px";
+  wrapper.appendChild(node);
+  document.body.appendChild(wrapper);
+  activeOverlay = wrapper;
+  activeTrigger = anchor;
+  anchor.setAttribute("aria-expanded", "true");
+  anchor.classList.remove("next-inactive");
+}
+
+function createDeepSelect(slotId, cfg) {
+  const host = document.getElementById(slotId);
+  const outer = document.createElement("span");
+  outer.className = "deep-select is-desktop";
+  const trigger = document.createElement("span");
+  trigger.setAttribute("data-meta", "Field");
+  trigger.setAttribute("aria-haspopup", "true");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.className = `next-select next-select-trigger next-select-single next-medium next-inactive ${cfg.searchable ? "next-has-search" : "next-no-search"}`;
+  trigger.innerHTML = `<span class="next-input next-medium next-select-inner">
+    <span class="next-select-values next-input-text-field">
+      <em class="${cfg.initial ? "" : "placeholder"}">${cfg.initial || "请选择"}</em>
+      <span class="next-select-trigger-search">
+        <input aria-label="select" id="${cfg.id}" name="${cfg.id}" behavior="NORMAL" role="combobox" tabindex="0" aria-expanded="false" aria-disabled="false" ${cfg.searchable ? "" : 'readonly=""'} size="1" autocomplete="off">
+      </span>
+    </span>
+    <span class="next-input-control"><span aria-hidden="true" class="next-select-arrow"><i class="next-icon next-icon-arrow-down next-medium next-select-symbol-fold">▾</i></span></span>
+  </span><span class="next-sr-only" aria-live="polite"></span>`;
+  outer.appendChild(trigger);
+  host.appendChild(outer);
+
+  const em = trigger.querySelector("em");
+  const input = trigger.querySelector("input");
+  state[cfg.key] = cfg.initial || "";
+
+  const drawMenu = (query = "") => {
+    const panel = document.createElement("div");
+    panel.className = "next-select-menu next-overlay-inner";
+    const ul = document.createElement("ul");
+    ul.className = "next-menu next-ver";
+    ul.setAttribute("role", "listbox");
+    const list = query ? cfg.options.filter((o) => o.toLowerCase().includes(query.toLowerCase())) : cfg.options;
+    for (const opt of list) {
+      const li = document.createElement("li");
+      li.className = "next-menu-item" + (state[cfg.key] === opt ? " next-selected" : "");
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(state[cfg.key] === opt));
+      li.textContent = opt;
+      li.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        state[cfg.key] = opt;
+        em.textContent = opt;
+        em.classList.remove("placeholder");
+        input.value = "";
+        input.setAttribute("aria-expanded", "false");
+        closeOverlay();
+      });
+      ul.appendChild(li);
+    }
+    panel.appendChild(ul);
+    mountOverlay(trigger, panel);
+    input.setAttribute("aria-expanded", "true");
+  };
+
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (activeTrigger === trigger) { closeOverlay(); input.setAttribute("aria-expanded", "false"); return; }
+    drawMenu("");
+    if (cfg.searchable) input.focus();
+  });
+  if (cfg.searchable) {
+    input.addEventListener("input", () => { drawMenu(input.value.trim()); });
+  }
+}
+
+createDeepSelect("slot-country", { id: "tfitem_1.country", key: "country", options: ["中国大陆", "中国香港", "新加坡", "美国"] });
+createDeepSelect("slot-homeCity", { id: "tfitem_1.homeCity", key: "homeCity", searchable: true, options: ["江苏南京", "上海", "北京", "浙江杭州"] });
+createDeepSelect("slot-schoolCity", { id: "tfitem_1.schoolCity", key: "schoolCity", searchable: true, options: ["上海", "北京", "南京", "杭州"] });
+createDeepSelect("slot-topDegree", { id: "tfitem_1.topDegree", key: "topDegree", options: ["本科", "硕士", "博士"] });
+createDeepSelect("slot-eduSchool", { id: "tfitem_2.school", key: "eduSchool", searchable: true, options: ["复旦大学", "南京大学", "清华大学", "浙江大学"] });
+createDeepSelect("slot-eduDegree", { id: "tfitem_2.degree", key: "eduDegree", options: ["本科", "硕士", "博士"] });
+createDeepSelect("slot-paperVenue", { id: "tfitem_10.paper", key: "paperVenue", searchable: true, options: ["Journal of Data Science", "NeurIPS", "ICML", "其他"] });
+createDeepSelect("slot-mainAuthor", { id: "tfitem_10.isMainAuthor", key: "mainAuthor", options: ["是", "否"] });
+
+// .cpo-phone-select area code dropdown
+(() => {
+  const trigger = document.getElementById("phone-area-trigger");
+  const em = document.getElementById("phone-area-em");
+  const input = document.getElementById("mobile");
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (activeTrigger === trigger) { closeOverlay(); return; }
+    const panel = document.createElement("div");
+    panel.className = "next-select-menu next-overlay-inner";
+    const ul = document.createElement("ul");
+    ul.className = "next-menu next-ver";
+    ul.setAttribute("role", "listbox");
+    for (const code of ["+86", "+852", "+1", "+44", "+65"]) {
+      const li = document.createElement("li");
+      li.className = "next-menu-item";
+      li.setAttribute("role", "option");
+      li.textContent = code;
+      li.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.phoneArea = code;
+        em.textContent = code;
+        input.value = "";
+        closeOverlay();
+      });
+      ul.appendChild(li);
+    }
+    panel.appendChild(ul);
+    mountOverlay(trigger, panel);
+  });
+})();
+
+// .deep-range-picker popup (month grid selecting start then end)
+(() => {
+  const rangeBox = document.getElementById("tfitem_1.timeRange");
+  const trig = rangeBox.querySelector(".next-range-picker-trigger");
+  const startIn = document.getElementById("edu-start");
+  const endIn = document.getElementById("edu-end");
+  let viewYear = 2024;
+  let stage = "start";
+  let pickedStart = "";
+  let pickedEnd = "";
+
+  const drawCal = () => {
+    const panel = document.createElement("div");
+    panel.className = "next-calendar-panel";
+    panel.innerHTML = `<div class="next-cal-head"><button type="button" data-nav="-1">‹</button><span>${viewYear}年 (${stage === "start" ? "选起始" : "选结束"})</span><button type="button" data-nav="1">›</button></div><div class="next-cal-grid"></div><div class="next-cal-foot"><span>${pickedStart || "-"} 至 ${pickedEnd || "-"}</span><button type="button" class="next-cal-ok">确定</button></div>`;
+    const grid = panel.querySelector(".next-cal-grid");
+    for (let m = 1; m <= 12; m++) {
+      const ym = `${viewYear}-${String(m).padStart(2, "0")}`;
+      const cell = document.createElement("div");
+      cell.className = "next-cal-cell" + (ym === pickedStart || ym === pickedEnd ? " active" : "");
+      cell.textContent = `${m}月`;
+      cell.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (stage === "start") {
+          pickedStart = ym;
+          startIn.value = ym;
+          state.eduStart = ym;
+          stage = "end";
+          drawCal();
+        } else {
+          pickedEnd = ym;
+          endIn.value = ym;
+          state.eduEnd = ym;
+          closeOverlay();
+        }
+      });
+      grid.appendChild(cell);
+    }
+    panel.querySelectorAll("[data-nav]").forEach((btn) => btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      viewYear += Number(btn.getAttribute("data-nav"));
+      drawCal();
+    }));
+    panel.querySelector(".next-cal-ok").addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeOverlay();
+    });
+    mountOverlay(trig, panel);
+  };
+
+  startIn.addEventListener("click", (e) => { e.stopPropagation(); stage = "start"; viewYear = 2024; drawCal(); });
+  endIn.addEventListener("click", (e) => { e.stopPropagation(); stage = "end"; viewYear = 2026; drawCal(); });
+})();
+
+document.addEventListener("mousedown", (e) => {
+  if (activeOverlay && !activeOverlay.contains(e.target) && (!activeTrigger || !activeTrigger.contains(e.target))) {
+    closeOverlay();
+  }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeOverlay(); });
+</script>
+</body>
+</html>

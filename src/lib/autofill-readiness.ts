@@ -3,7 +3,17 @@ import {
   EXTRA_FIELDS,
   PERSONAL_FIELDS,
   SOCIAL_FIELDS,
+  awardSchema,
+  campusSchema,
+  certificationSchema,
+  educationSchema,
+  experienceSchema,
+  familyMemberSchema,
+  languageSchema,
+  paperSchema,
   parseApplicationProfile,
+  projectSchema,
+  skillSchema,
   type ApplicationProfile,
   type AwardRow,
   type CertificationRow,
@@ -21,12 +31,65 @@ import { semanticMemoryLabel } from "./autofill-answer-scope";
 // Shared validation & display helpers (pure, zero Node built-ins)
 // ============================================================================
 
-export const PROFILE_REF_REGEX =
-  /^(?:name|phone|email|gender|birthDate|currentCity|preferredCities|country|nationality|englishName|exchange|targetRole|recruitmentType|acceptConvert|selfIntro|politics|hometown|ethnicity|english|wechat|qq|expectedSalary|availableFrom|internshipDuration|address|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|idType|idNumber|passportNumber|custom:[^:]{1,120}|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|relativeInCompany|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|emergencyName|emergencyRelation|emergencyPhone|employmentStatus|workYears|currentSalary|noticePeriod|leaveReason|managementScale|nonCompete|summary:(?:education|experience|project|award|campus|skill|language|paper|certification)(?::memory:[^:]+:[^:]+)?|row:(?:education|experience|project|award|campus|skill|language|paper|certification):(?:memory:[^:]+:[^:]+|[^:]+):(?:school|major|department|degree|gpa|start|end|company|role|name|title|type|journal|publishDate|authorOrder|number|description|responsibilities|link|teamSize|issuer|level|category|date|language|score|range|summary))$/;
+const SCALAR_REF_KEYS = Array.from(
+  new Set<string>([
+    "name",
+    "phone",
+    "email",
+    "gender",
+    "birthDate",
+    "currentCity",
+    "preferredCities",
+    "country",
+    "nationality",
+    "recruitmentType",
+    "acceptConvert",
+    ...EXTRA_FIELDS.map((f) => f.key),
+    ...PERSONAL_FIELDS.map((f) => f.key),
+    ...SOCIAL_FIELDS.map((f) => f.key),
+  ])
+);
+
+const ROW_REF_CATEGORIES_LIST = [
+  "education",
+  "experience",
+  "project",
+  "award",
+  "campus",
+  "skill",
+  "language",
+  "paper",
+  "certification",
+  "family",
+] as const;
+const ROW_REF_CATEGORIES = `(?:${ROW_REF_CATEGORIES_LIST.join("|")})`;
+
+const ROW_REF_FIELD_LIST = Array.from(
+  new Set<string>([
+    ...Object.keys(educationSchema.shape),
+    ...Object.keys(experienceSchema.shape),
+    ...Object.keys(projectSchema.shape),
+    ...Object.keys(awardSchema.shape),
+    ...Object.keys(campusSchema.shape),
+    ...Object.keys(skillSchema.shape),
+    ...Object.keys(languageSchema.shape),
+    ...Object.keys(paperSchema.shape),
+    ...Object.keys(certificationSchema.shape),
+    ...Object.keys(familyMemberSchema.shape),
+    "range",
+    "summary",
+  ])
+);
+const ROW_REF_FIELDS = `(?:${ROW_REF_FIELD_LIST.join("|")})`;
+
+export const PROFILE_REF_REGEX = new RegExp(
+  `^(?:${SCALAR_REF_KEYS.join("|")}|custom:[^:]{1,120}|summary:${ROW_REF_CATEGORIES}(?::memory:[^:]+:[^:]+)?|row:${ROW_REF_CATEGORIES}:(?:memory:[^:]+:[^:]+|[^:]+):${ROW_REF_FIELDS})$`
+);
 
 /** Canonical profile slots safe for portable packs / multi-profile mapping sync (excludes custom:* and memory:* IDs). */
-export const PORTABLE_MAPPING_REF_REGEX =
-  /^(?:name|phone|email|gender|birthDate|currentCity|preferredCities|country|nationality|englishName|exchange|targetRole|recruitmentType|acceptConvert|selfIntro|politics|hometown|ethnicity|english|wechat|qq|expectedSalary|availableFrom|internshipDuration|address|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|idType|idNumber|passportNumber|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|relativeInCompany|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|emergencyName|emergencyRelation|emergencyPhone|employmentStatus|workYears|currentSalary|noticePeriod|leaveReason|managementScale|nonCompete|summary:(?:education|experience|project|award|campus|skill|language|paper|certification)|row:(?:education|experience|project|award|campus|skill|language|paper|certification):\d+:(?:school|major|department|degree|gpa|start|end|company|role|name|title|type|journal|publishDate|authorOrder|number|description|responsibilities|link|teamSize|issuer|level|category|date|language|score|range|summary))$/;
+export const PORTABLE_MAPPING_REF_REGEX = new RegExp(
+  `^(?:${SCALAR_REF_KEYS.join("|")}|summary:${ROW_REF_CATEGORIES}|row:${ROW_REF_CATEGORIES}:\\d+:${ROW_REF_FIELDS})$`
+);
 
 export const FORBIDDEN_MEMORY_LABEL_RE =
   /密码|验证码|口令|动态码|password|passcode|captcha|one.?time.?code|\botp\b|\bpin\b/i;
@@ -78,6 +141,7 @@ const ROW_CATEGORY_LABELS: Record<string, string> = {
   language: "语言成绩",
   paper: "学术成果",
   certification: "技能证书",
+  family: "家庭成员",
 };
 
 const ROW_FIELD_LABELS: Record<string, string> = {
@@ -86,19 +150,47 @@ const ROW_FIELD_LABELS: Record<string, string> = {
   department: "院系/部门",
   degree: "学历",
   gpa: "GPA",
+  gpaScale: "绩点制",
+  rank: "排名",
+  majorCategory: "专业类别",
+  studyMode: "学习方式",
+  duration: "学制",
+  degreeType: "学位类型",
+  degreeStatus: "学位状态",
+  isDirectPhd: "是否直博",
+  isExchange: "是否交换生",
+  overseasDuration: "海外时长",
+  campusZone: "所在校区",
+  advisor: "导师姓名",
+  schoolCity: "学校城市",
+  schoolRole: "校内职务",
+  courses: "主修课程",
   start: "开始时间",
   end: "结束时间",
   company: "公司",
   role: "岗位/角色",
+  location: "工作地点",
+  industry: "所属行业",
+  supervisor: "汇报对象",
+  salary: "薪资",
+  leaveReason: "离职原因",
+  referenceName: "证明人姓名",
+  referenceContact: "证明人联系方式",
+  assessment: "业绩/评价",
   name: "名称",
   title: "题目/名称",
   type: "类型",
   journal: "期刊/公开号",
+  academicLevel: "期刊/会议级别",
+  patentNo: "专利号",
+  isFirstOrCorresponding: "是否一作/通讯",
   publishDate: "发表时间",
   authorOrder: "作者顺序",
   number: "证书编号",
+  expiryDate: "有效期至",
   description: "描述",
   responsibilities: "职责",
+  outcome: "项目成果",
   link: "链接",
   teamSize: "团队规模",
   issuer: "颁发机构",
@@ -107,6 +199,16 @@ const ROW_FIELD_LABELS: Record<string, string> = {
   date: "日期",
   language: "语种",
   score: "分数",
+  proficiency: "熟练程度",
+  listeningSpeaking: "听说能力",
+  readingWriting: "读写能力",
+  certificateName: "证书名称",
+  relation: "关系",
+  birthDate: "出生年月",
+  politics: "政治面貌",
+  employer: "工作单位",
+  position: "职务",
+  phone: "联系电话",
   range: "起止时间",
   summary: "整段摘要",
 };

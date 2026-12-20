@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>北森 zhiye：多选 / 可编辑日期弹窗 / 获奖重复行 / 海外校名 / 李克特量表 / 合规问答</title>
+<style>
+  body{font:14px/1.5 sans-serif;max-width:920px;margin:20px auto;padding:0 16px}
+  .sec{font-weight:700;font-size:16px;margin:20px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+  .form-item{display:flex;gap:10px;align-items:flex-start;margin:10px 0}
+  .form-item__title{width:220px;text-align:right;color:#444;font-size:13px;padding-top:6px;flex-shrink:0}
+  .form-item__control{flex:1;min-width:0}
+  .form-item__required::before{content:"* ";color:#dc2626}
+  .phoenix-select{position:relative;border:1px solid #ccc;border-radius:4px;min-height:32px;padding:4px 8px;cursor:pointer;background:#fff}
+  .phoenix-select__placeHolder{display:none;color:#999}.phoenix-select__placeHolder--show{display:block}
+  .phoenix-select__content{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px}
+  .phoenix-select__input{border:0;outline:0;width:100px;background:transparent}
+  .phoenix-select__tag{display:inline-block;background:#eff6ff;color:#1d4ed8;border-radius:3px;padding:1px 6px;font-size:12px}
+  .phoenix-select__tipWrapper{display:none}.phoenix-select__tipWrapper--visible{display:inline}
+  .phoenix-input__input,.phoenix-textarea__realTextarea{border:1px solid #ccc;border-radius:4px;padding:6px 8px;width:100%;box-sizing:border-box;font:inherit}
+  .phoenix-textarea__realTextarea{min-height:54px}
+  .common-unmodeled-layer{position:absolute;z-index:1000;background:#fff;border:1px solid #bbb;border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,.15);min-width:200px}
+  .phoenix-selectList__listItem{padding:6px 10px;cursor:pointer;font-size:13px}
+  .phoenix-selectList__listItem:hover{background:#eff6ff}
+  .phoenix-calendar{padding:8px}
+  .phoenix-calendar-input{border:1px solid #ccc;border-radius:3px;padding:4px 6px;width:160px}
+  .phoenix-calendar-ok-btn{display:inline-block;margin-left:6px;padding:4px 10px;background:#2563eb;color:#fff;border-radius:3px;cursor:pointer;font-size:12px}
+  .phoenix-radio-group{display:flex;gap:14px;flex-wrap:wrap;padding-top:6px}
+  .phoenix-radio{display:flex;align-items:center;gap:4px;cursor:pointer}
+  .phoenix-radio__circle{width:14px;height:14px;border:1px solid #999;border-radius:50%;display:inline-block;position:relative}
+  .phoenix-radio--checked .phoenix-radio__circle{border-color:#2563eb;background:#2563eb}
+  .award-row{border:1px dashed #d1d5db;padding:8px 12px;border-radius:4px;margin:8px 0}
+</style>
+</head>
+<body>
+<!-- 虚构北森 zhiye 表单：phoenix-select--multi、可编辑日期弹层、获奖重复行、海外校名选项、
+     longsys 式李克特单选量表（必须故意跳过）及 dobot 式合规问答。无真实隐私数据。 -->
+
+<div class="sec">个人信息</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">姓名</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="zy-name" class="phoenix-input__input" placeholder="请输入"></div></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">政治面貌</label></div>
+  <div class="form-item__control" id="slot-politics"></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">政治面貌参加年月</label></div>
+  <div class="form-item__control" id="slot-politics-date"></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">可接受外派时长</label></div>
+  <div class="form-item__control" id="slot-expat-duration"></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text">意向工作地点（多选）</label></div>
+  <div class="form-item__control" id="slot-pref-cities"></div>
+</div>
+
+<div class="sec">教育经历</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">学校名称</label></div>
+  <div class="form-item__control" id="slot-edu-school"></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">专业名称</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="zy-major" class="phoenix-input__input" placeholder="请输入"></div></div>
+</div>
+
+<div class="sec">实习经历</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">单位名称</label></div>
+  <div class="form-item__control"><div class="phoenix-input"><input id="zy-company" class="phoenix-input__input" placeholder="请输入"></div></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">开始时间</label></div>
+  <div class="form-item__control" id="slot-exp-start"></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">结束时间</label></div>
+  <div class="form-item__control" id="slot-exp-end"></div>
+</div>
+
+<div class="sec">获奖情况</div>
+<div class="award-row">
+  <div class="form-item form-item--phoenix">
+    <div class="form-item__title form-item__title--right"><label class="form-item__text">获奖项</label></div>
+    <div class="form-item__control"><div class="phoenix-input"><input id="aw0-name" class="phoenix-input__input" placeholder="请输入"></div></div>
+  </div>
+  <div class="form-item form-item--phoenix">
+    <div class="form-item__title form-item__title--right"><label class="form-item__text">获奖级别</label></div>
+    <div class="form-item__control" id="slot-aw0-level"></div>
+  </div>
+  <div class="form-item form-item--phoenix">
+    <div class="form-item__title form-item__title--right"><label class="form-item__text">获奖描述</label></div>
+    <div class="form-item__control"><textarea id="aw0-desc" class="phoenix-textarea__realTextarea" placeholder="请输入"></textarea></div>
+  </div>
+</div>
+<div class="award-row">
+  <div class="form-item form-item--phoenix">
+    <div class="form-item__title form-item__title--right"><label class="form-item__text">获奖项</label></div>
+    <div class="form-item__control"><div class="phoenix-input"><input id="aw1-name" class="phoenix-input__input" placeholder="请输入"></div></div>
+  </div>
+  <div class="form-item form-item--phoenix">
+    <div class="form-item__title form-item__title--right"><label class="form-item__text">获奖级别</label></div>
+    <div class="form-item__control" id="slot-aw1-level"></div>
+  </div>
+  <div class="form-item form-item--phoenix">
+    <div class="form-item__title form-item__title--right"><label class="form-item__text">获奖描述</label></div>
+    <div class="form-item__control"><textarea id="aw1-desc" class="phoenix-textarea__realTextarea" placeholder="请输入"></textarea></div>
+  </div>
+</div>
+
+<div class="sec">自我评价量表</div>
+<div id="likert-host"></div>
+
+<div class="sec">补充与合规信息</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">你是否曾因违纪受到学校处分或被公司解雇？如有请说明原因。</label></div>
+  <div class="form-item__control"><textarea id="comp-discipline" class="phoenix-textarea__realTextarea" placeholder="请输入"></textarea></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">除了轻微交通违例外，您是否有违法记录？如有，请说明原因。</label></div>
+  <div class="form-item__control"><textarea id="comp-law" class="phoenix-textarea__realTextarea" placeholder="请输入"></textarea></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">你是否有重大病史</label></div>
+  <div class="form-item__control" id="slot-illness"></div>
+</div>
+<div class="form-item form-item--phoenix">
+  <div class="form-item__title form-item__title--right"><label class="form-item__text form-item__required">你是否有亲友经营或从事本行业工作</label></div>
+  <div class="form-item__control" id="slot-relative"></div>
+</div>
+
+<script>
+const state = { likert: {} };
+window.__zyState = state;
+let popup = null;
+let popupBox = null;
+
+function closePopup() {
+  if (popup) { popup.remove(); popup = null; popupBox = null; }
+}
+
+function makeSelect(slotId, cfg) {
+  const host = document.getElementById(slotId);
+  const multiCls = cfg.multi ? " phoenix-select--multi" : "";
+  host.innerHTML = `<div class="phoenix-unmodeled-layer block"><div class="phoenix-unmodeled-layer__inner"><div class="phoenix-unmodeled-layer__protect"><div class="phoenix-unmodeled-layer__content phoenix-unmodeled-layer__content--block">
+    <div id="${cfg.id}" class="phoenix-select phoenix-select--editable phoenix-select--borderColorable${multiCls} phoenix-select--large">
+      <span class="phoenix-select__calcEle"></span>
+      <div class="phoenix-select__placeHolder phoenix-select__placeHolder--large phoenix-select__placeHolder--show">请选择</div>
+      <ul class="phoenix-select__content"><li class="phoenix-select__inputWrapper phoenix-select__inputWrapper--emptyMultiValue"><input placeholder="" class="phoenix-select__input phoenix-select__input--large phoenix-select__input--unText"></li></ul>
+      <span class="phoenix-select__tipWrapper phoenix-select__tipWrapper--large"><span class="phoenix-select__tipEle"></span></span>
+      <div class="phoenix-select__switchArrow"></div><div class="phoenix-select__clearIcon"></div>
+    </div></div></div></div></div>`;
+  const box = host.querySelector(".phoenix-select");
+  const ph = box.querySelector(".phoenix-select__placeHolder");
+  const tipWrap = box.querySelector(".phoenix-select__tipWrapper");
+  const tip = box.querySelector(".phoenix-select__tipEle");
+  const content = box.querySelector(".phoenix-select__content");
+  const input = box.querySelector("input");
+  const selected = new Set();
+  state[cfg.key] = cfg.multi ? [] : "";
+
+  const syncSingle = (val) => {
+    state[cfg.key] = val;
+    ph.classList.toggle("phoenix-select__placeHolder--show", !val);
+    tipWrap.classList.toggle("phoenix-select__tipWrapper--visible", !!val);
+    tip.textContent = val;
+  };
+
+  const syncMulti = () => {
+    const arr = [...selected];
+    state[cfg.key] = arr;
+    content.querySelectorAll(".phoenix-select__tag").forEach((n) => n.remove());
+    const inputLi = content.querySelector(".phoenix-select__inputWrapper");
+    for (const item of arr) {
+      const tag = document.createElement("li");
+      tag.className = "phoenix-select__tag";
+      tag.textContent = item;
+      content.insertBefore(tag, inputLi);
+    }
+    ph.classList.toggle("phoenix-select__placeHolder--show", arr.length === 0);
+    tipWrap.classList.toggle("phoenix-select__tipWrapper--visible", arr.length > 0);
+    tip.textContent = arr.join("、");
+  };
+
+  const open = () => {
+    if (popupBox === box) { closePopup(); return; }
+    closePopup();
+    const l = document.createElement("div");
+    l.className = "common-unmodeled-layer";
+    const r = box.getBoundingClientRect();
+    l.style.left = (r.left + scrollX) + "px";
+    l.style.top = (r.bottom + scrollY + 2) + "px";
+    if (cfg.date) {
+      l.innerHTML = `<div class="phoenix-calendar"><div class="phoenix-calendar-input-wrap"><input class="phoenix-calendar-input" placeholder="请选择年月"></div><a class="phoenix-calendar-ok-btn">确定</a></div>`;
+      const dIn = l.querySelector("input");
+      const commit = () => {
+        const v = dIn.value.trim();
+        if (/^\d{4}-\d{2}$/.test(v)) { syncSingle(v); closePopup(); }
+      };
+      dIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } });
+      l.querySelector(".phoenix-calendar-ok-btn").addEventListener("click", (e) => { e.stopPropagation(); commit(); });
+    } else if (cfg.multi) {
+      l.innerHTML = `<div class="phoenix-selectList"><div class="phoenix-selectList__list">` +
+        cfg.options.map((o) => `<div class="phoenix-selectList__listItem"><label><input type="checkbox" ${selected.has(o) ? "checked" : ""} value="${o}"> ${o}</label></div>`).join("") +
+        `</div></div>`;
+      l.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          if (cb.checked) selected.add(cb.value); else selected.delete(cb.value);
+          syncMulti();
+        });
+      });
+    } else {
+      const renderList = (q = "") => {
+        const items = q ? cfg.options.filter((o) => o.toLowerCase().includes(q.toLowerCase())) : cfg.options;
+        l.innerHTML = `<div class="phoenix-selectList"><div class="phoenix-selectList__list">` +
+          items.map((o) => `<div class="phoenix-selectList__listItem">${o}</div>`).join("") +
+          `</div></div>`;
+        l.querySelectorAll(".phoenix-selectList__listItem").forEach((el) => {
+          el.addEventListener("click", (e) => {
+            e.stopPropagation();
+            syncSingle(el.textContent.trim());
+            input.value = "";
+            closePopup();
+          });
+        });
+      };
+      renderList("");
+      input.oninput = () => renderList(input.value.trim());
+    }
+    document.body.appendChild(l);
+    popup = l;
+    popupBox = box;
+  };
+
+  box.addEventListener("click", (e) => { e.stopPropagation(); open(); });
+}
+
+makeSelect("slot-politics", { id: "politics", key: "politics", options: ["中共党员", "共青团员", "群众", "民主党派"] });
+makeSelect("slot-politics-date", { id: "politics-date", key: "politicsDate", date: "month" });
+makeSelect("slot-expat-duration", { id: "expat-duration", key: "expatDuration", multi: true, options: ["3个月以内", "3-6个月", "6-12个月", "1年以上"] });
+makeSelect("slot-pref-cities", { id: "pref-cities", key: "prefCities", multi: true, options: ["上海", "北京", "深圳", "杭州", "南京"] });
+makeSelect("slot-edu-school", { id: "edu-school", key: "eduSchool", options: ["University of Cambridge", "剑桥大学", "University of Oxford", "牛津大学", "清华大学", "复旦大学"] });
+makeSelect("slot-exp-start", { id: "exp-start", key: "expStart", date: "month" });
+makeSelect("slot-exp-end", { id: "exp-end", key: "expEnd", date: "month" });
+makeSelect("slot-aw0-level", { id: "aw0-level", key: "aw0Level", options: ["校级", "省级", "国家级", "国际级"] });
+makeSelect("slot-aw1-level", { id: "aw1-level", key: "aw1Level", options: ["校级", "省级", "国家级", "国际级"] });
+makeSelect("slot-illness", { id: "comp-illness", key: "illness", options: ["是", "否"] });
+makeSelect("slot-relative", { id: "comp-relative", key: "relative", options: ["是", "否"] });
+
+// Likert matrix (.phoenix-radio-group matching real longsys DOM)
+const LIKERT = ["自信心", "事业心", "沟通协调能力", "抗压能力"];
+const likertHost = document.getElementById("likert-host");
+LIKERT.forEach((dim, idx) => {
+  const row = document.createElement("div");
+  row.className = "form-item form-item--phoenix";
+  row.innerHTML = `<div class="form-item__title form-item__title--right"><label class="form-item__text">${dim}</label></div>
+    <div class="form-item__control"><div class="phoenix-radio-group" data-dim="${dim}">` +
+    [1, 2, 3, 4, 5].map((s) => `<div class="phoenix-radio-group__radioItem"><div class="phoenix-radio phoenix-radio--withLabel phoenix-radio-group__radio animation" data-score="${s}分"><div class="phoenix-radio__wrapper"><div class="phoenix-radio__circle-wrapper"><div class="phoenix-radio__circle"></div><div class="phoenix-radio__dot"></div></div><span class="phoenix-radio__radio-text phoenix-radio__radio-text--appear phoenix-radio__radio-text--fontMiddle">${s}分</span></div></div></div>`).join("") +
+    `</div></div>`;
+  row.querySelectorAll(".phoenix-radio").forEach((rad) => {
+    rad.addEventListener("click", () => {
+      row.querySelectorAll(".phoenix-radio").forEach((n) => n.classList.remove("phoenix-radio--checked"));
+      rad.classList.add("phoenix-radio--checked");
+      state.likert[dim] = rad.getAttribute("data-score");
+    });
+  });
+  likertHost.appendChild(row);
+});
+
+document.addEventListener("mousedown", (e) => {
+  if (popup && !popup.contains(e.target) && (!popupBox || !popupBox.contains(e.target))) closePopup();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopup(); });
+</script>
+</body>
+</html>

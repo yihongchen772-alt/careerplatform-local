@@ -8,10 +8,8 @@ import { atsFamilyFor } from "@/lib/ats-family";
 import { normalizeMemoryText } from "@/lib/application-memory";
 import { parseApplicationProfile } from "@/lib/application-profile";
 import { semanticMemoryLabel } from "@/lib/autofill-answer-scope";
+import { PROFILE_REF_REGEX } from "@/lib/autofill-readiness";
 import { LEARNABLE_FACTS, profileKeyForLabel } from "@/lib/profile-learning";
-
-const PROFILE_REF_REGEX =
-  /^(?:name|phone|email|gender|birthDate|currentCity|preferredCities|country|nationality|englishName|exchange|targetRole|recruitmentType|acceptConvert|selfIntro|politics|hometown|ethnicity|english|wechat|qq|expectedSalary|availableFrom|internshipDuration|address|researchDirection|researchTopic|rank|acceptAdjust|jobSource|courses|homepage|lab|hobbies|thesis|idType|idNumber|passportNumber|custom:[^:]{1,120}|partyDate|birthplace|householdPlace|householdType|sourcePlace|archivePlace|marital|health|height|weight|colorVision|onlyChild|religion|relativeInCompany|firstWorkDate|computerLevel|certificates|campusZone|failedCourses|advisor|emergencyName|emergencyRelation|emergencyPhone|employmentStatus|workYears|currentSalary|noticePeriod|leaveReason|managementScale|nonCompete|summary:(?:education|experience|project|award|campus|skill|language)(?::memory:[^:]+:[^:]+)?|row:(?:education|experience|project|award|campus|skill|language):(?:memory:[^:]+:[^:]+|[^:]+):(?:school|major|department|degree|gpa|start|end|company|role|name|description|responsibilities|link|teamSize|issuer|level|category|date|language|score|range|summary))$/;
 
 const FORBIDDEN_LABEL_RE = /密码|验证码|口令|password|captcha|one.?time.?code|pin\b/i;
 

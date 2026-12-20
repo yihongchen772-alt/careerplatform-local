@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>北森 zhiye 4.10.0 回归：0086手机 / 民族下拉 / 单位介绍漏实习</title>
+<style>
+body{font:14px sans-serif;max-width:960px;margin:20px auto}
+.sec-title{font-weight:700;font-size:15px;margin:18px 0 8px}
+.form-item{display:flex;gap:10px;margin:8px 0;align-items:flex-start}
+.form-item__title{width:130px;text-align:right;padding-top:6px}
+.form-item__control{flex:1;position:relative}
+.phoenix-input__input,.phoenix-textarea__realTextarea{border:1px solid #ccc;padding:4px 8px;width:280px}
+.phoenix-select{position:relative;border:1px solid #ccc;min-height:30px;padding:4px 8px;width:280px;cursor:pointer;display:flex;align-items:center}
+.phoenix-select__placeHolder{display:none;color:#999}.phoenix-select__placeHolder--show{display:block}
+.phoenix-select__content{list-style:none;margin:0;padding:0;flex:1}.phoenix-select__input{border:0;width:100%;outline:none;background:transparent}
+.phoenix-select__tipWrapper{display:none}.phoenix-select__tipWrapper--visible{display:inline}
+.phoenix-select__switchArrow{margin-left:6px;cursor:pointer;padding:0 4px}
+.common-unmodeled-layer.popup{position:absolute;background:#fff;border:1px solid #888;z-index:99;width:280px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.phoenix-selectList__list{max-height:140px;overflow-y:auto}
+.phoenix-selectList__listItem{padding:6px 10px;cursor:pointer;line-height:20px}
+.phoenix-selectList__listItem:hover{background:#f0f4ff}
+.phoenix-button{display:inline-block;border:1px solid #ccc;padding:4px 8px;cursor:pointer}
+.phoenix-button__wraper{display:flex;align-items:center}
+.phoenix-input--statusError .phoenix-input__input{border-color:#d93025}
+.phoenix-form-explain{color:#d93025;font-size:12px;margin-top:2px}
+.sc-lbhJGD{margin:8px 0;cursor:pointer;color:#2563eb;display:inline-block;border:1px dashed #2563eb;padding:4px 12px}
+.intern-block{border:1px solid #e5e7eb;padding:10px;margin:8px 0}
+.mobile-row{display:flex;gap:8px;align-items:center}
+</style></head><body>
+
+<div class="sc-iAKWXU">
+  <div class="sc-efQSVx sec-title">个人信息</div>
+  <div class="mobile-container false ">
+    <div class="form-item form-item--phoenix">
+      <div class="form-item__title form-item__title--right"><a class="form-item__required"></a><label class="form-item__text">手机号码</label></div>
+      <div class="form-item__control">
+        <div class="mobile-row">
+          <div class="phoenix-unmodeled-layer">
+            <div class="phoenix-button mobile-type-button">
+              <div class="phoenix-button__wraper"><div class="phoenix-button__content">其他</div><span class="phoenix-button__suffixIcon"></span></div>
+            </div>
+          </div>
+          <div class="phoenix-input" id="phone-wrap">
+            <input id="phone" class="phoenix-input__input" type="text" placeholder="号码前请加00及国际区号" spellcheck="false">
+          </div>
+        </div>
+        <div id="phone-err" class="phoenix-form-explain" style="display:none">号码前请加00及国际区号</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1) 慢加载且点击箭头会反向关闭的民族下拉（超过 1200ms 才返回列表） -->
+  <div class="form-item form-item--phoenix">
+    <div class="form-item__title"><a class="form-item__required"></a><label class="form-item__text">民族</label></div>
+    <div class="form-item__control">
+      <div class="phoenix-unmodeled-layer block">
+        <div id="nation-slow" class="phoenix-select phoenix-select--editable phoenix-select--large">
+          <div class="phoenix-select__placeHolder phoenix-select__placeHolder--show">请选择</div>
+          <ul class="phoenix-select__content"><li class="phoenix-select__inputWrapper"><input placeholder="" class="phoenix-select__input phoenix-select__input--unText" readonly></li></ul>
+          <span class="phoenix-select__tipWrapper"><span class="phoenix-select__tipEle"></span></span>
+          <div class="phoenix-select__switchArrow">▾</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2) 可滚动的 56 项民族下拉（输入过滤不生效，必须滚动 .phoenix-selectList__list） -->
+  <div class="form-item form-item--phoenix">
+    <div class="form-item__title"><a class="form-item__required"></a><label class="form-item__text">民族</label></div>
+    <div class="form-item__control">
+      <div class="phoenix-unmodeled-layer block">
+        <div id="nation-scroll" class="phoenix-select phoenix-select--editable phoenix-select--large">
+          <div class="phoenix-select__placeHolder phoenix-select__placeHolder--show">请选择</div>
+          <ul class="phoenix-select__content"><li class="phoenix-select__inputWrapper"><input placeholder="" class="phoenix-select__input phoenix-select__input--unText"></li></ul>
+          <span class="phoenix-select__tipWrapper"><span class="phoenix-select__tipEle"></span></span>
+          <div class="phoenix-select__switchArrow">▾</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3) 按单字简称过滤且选项不含「族」字的可搜索民族下拉 -->
+  <div class="form-item form-item--phoenix">
+    <div class="form-item__title"><a class="form-item__required"></a><label class="form-item__text">民族</label></div>
+    <div class="form-item__control">
+      <div class="phoenix-unmodeled-layer block">
+        <div id="nation-short-search" class="phoenix-select phoenix-select--editable phoenix-select--large">
+          <div class="phoenix-select__placeHolder phoenix-select__placeHolder--show">请选择</div>
+          <ul class="phoenix-select__content"><li class="phoenix-select__inputWrapper"><input placeholder="" class="phoenix-select__input"></li></ul>
+          <span class="phoenix-select__tipWrapper"><span class="phoenix-select__tipEle"></span></span>
+          <div class="phoenix-select__switchArrow">▾</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 实习经历：初始仅 1 组，同时有「单位名称」与「单位介绍」，模拟北森 capchem.zhiye.com -->
+<div class="sc-iAKWXU">
+  <div id="sec_intern" class="sc-efQSVx sec-title">实习经历</div>
+  <div id="intern-list"></div>
+  <div id="sec_intern_addButton" class="sc-lbhJGD"><div class="sc-iNGGcK"><span class="sc-jeraig">添加实习经历</span></div></div>
+</div>
+
+<script>
+const phone = document.getElementById("phone");
+const phoneWrap = document.getElementById("phone-wrap");
+const phoneErr = document.getElementById("phone-err");
+function checkPhone() {
+  const v = phone.value.trim();
+  const ok = !v || /^00861[3-9]\d{9}$/.test(v);
+  phoneWrap.classList.toggle("phoenix-input--statusError", !ok);
+  phoneErr.style.display = ok ? "none" : "block";
+}
+phone.addEventListener("input", checkPhone);
+phone.addEventListener("change", checkPhone);
+phone.addEventListener("blur", checkPhone);
+
+const ETHNICITIES = [
+  "汉族","蒙古族","回族","藏族","维吾尔族","苗族","彝族","壮族","布依族","朝鲜族",
+  "满族","侗族","瑶族","白族","土家族","哈尼族","哈萨克族","傣族","黎族","傈僳族",
+  "佤族","畲族","高山族","拉祜族","水族","东乡族","纳西族","景颇族","柯尔克孜族","土族",
+  "达斡尔族","仫佬族","羌族","布朗族","撒拉族","毛南族","仡佬族","锡伯族","阿昌族","普米族",
+  "塔吉克族","怒族","乌孜别克族","俄罗斯族","鄂温克族","德昂族","保安族","裕固族","京族","塔塔尔族",
+  "独龙族","鄂伦春族","赫哲族","门巴族","珞巴族","基诺族"
+];
+
+function choose(box, text) {
+  box.querySelector(".phoenix-select__placeHolder").classList.remove("phoenix-select__placeHolder--show");
+  const tipWrap = box.querySelector(".phoenix-select__tipWrapper");
+  tipWrap.classList.add("phoenix-select__tipWrapper--visible");
+  box.querySelector(".phoenix-select__tipEle").textContent = text;
+}
+function makeLayer(box) {
+  const l = document.createElement("div");
+  l.className = "common-unmodeled-layer popup";
+  const r = box.getBoundingClientRect();
+  l.style.left = r.left + scrollX + "px";
+  l.style.top = r.bottom + scrollY + "px";
+  document.body.append(l);
+  return l;
+}
+
+let openBox = null;
+let openLayer = null;
+function closePopup() {
+  if (openLayer) { openLayer.remove(); openLayer = null; }
+  openBox = null;
+}
+
+document.addEventListener("click", (e) => {
+  const box = e.target.closest(".phoenix-select");
+  if (!box) return;
+  // 真实北森行为：再次点击已展开下拉（包括箭头）会将其关闭！
+  if (openBox === box) {
+    closePopup();
+    return;
+  }
+  closePopup();
+  openBox = box;
+  if (box.id === "nation-slow") {
+    const l = makeLayer(box);
+    l.innerHTML = '<div class="phoenix-selectList"><div class="phoenix-loading">加载中...</div><div class="phoenix-selectList__list"></div></div>';
+    openLayer = l;
+    setTimeout(() => {
+      if (openLayer !== l) return;
+      const list = l.querySelector(".phoenix-selectList__list");
+      l.querySelector(".phoenix-loading")?.remove();
+      list.innerHTML = ["汉族", "蒙古族", "白族", "壮族"].map((t) => `<div class="phoenix-selectList__listItem">${t}</div>`).join("");
+      list.addEventListener("click", (ev) => {
+        const item = ev.target.closest(".phoenix-selectList__listItem");
+        if (item) { choose(box, item.textContent); closePopup(); }
+      });
+    }, 1800);
+  } else if (box.id === "nation-scroll") {
+    const l = makeLayer(box);
+    l.innerHTML = '<div class="phoenix-selectList"><div class="phoenix-selectList__list" style="height:140px;position:relative"><div class="v-spacer" style="position:relative;height:' + (ETHNICITIES.length * 32) + 'px"></div></div></div>';
+    openLayer = l;
+    const list = l.querySelector(".phoenix-selectList__list");
+    const spacer = l.querySelector(".v-spacer");
+    const rowH = 32;
+    const winCount = 6;
+    const renderWindow = () => {
+      const start = Math.max(0, Math.floor(list.scrollTop / rowH));
+      const end = Math.min(ETHNICITIES.length, start + winCount);
+      spacer.innerHTML = ETHNICITIES.slice(start, end).map((t, i) => `<div class="phoenix-selectList__listItem" style="position:absolute;left:0;right:0;top:${(start + i) * rowH}px;height:${rowH}px;box-sizing:border-box">${t}</div>`).join("");
+    };
+    renderWindow();
+    list.addEventListener("scroll", renderWindow);
+    list.addEventListener("click", (ev) => {
+      const item = ev.target.closest(".phoenix-selectList__listItem");
+      if (item) { choose(box, item.textContent); closePopup(); }
+    });
+  } else if (box.id === "nation-short-search") {
+    const l = makeLayer(box);
+    l.innerHTML = '<div class="phoenix-selectList"><div class="phoenix-selectList__list"></div></div>';
+    openLayer = l;
+    const list = l.querySelector(".phoenix-selectList__list");
+    const shorts = ["汉", "蒙古", "回", "白"];
+    const render = (q) => {
+      const filtered = q ? shorts.filter((t) => t.includes(q)) : ["汉", "蒙古"];
+      list.innerHTML = filtered.map((t) => `<div class="phoenix-selectList__listItem">${t}</div>`).join("");
+    };
+    render("");
+    const inp = box.querySelector("input");
+    inp.oninput = (ev) => render(ev.target.value.trim());
+    list.addEventListener("click", (ev) => {
+      const item = ev.target.closest(".phoenix-selectList__listItem");
+      if (item) { choose(box, item.textContent); closePopup(); }
+    });
+  }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopup(); });
+
+let internCount = 0;
+function addInternBlock() {
+  const idx = internCount++;
+  const div = document.createElement("div");
+  div.className = "intern-block ux-standard-form";
+  div.innerHTML = `
+    <div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">单位名称</label></div><div class="form-item__control"><div class="phoenix-input"><input class="phoenix-input__input i-company" type="text" placeholder="请输入"></div></div></div>
+    <div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">单位介绍</label></div><div class="form-item__control"><div class="phoenix-textarea"><textarea class="phoenix-textarea__realTextarea i-intro" placeholder="请输入"></textarea></div></div></div>
+    <div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">开始时间</label></div><div class="form-item__control"><div class="phoenix-input"><input class="phoenix-input__input i-start" type="text" placeholder="请输入"></div></div></div>
+    <div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">结束时间</label></div><div class="form-item__control"><div class="phoenix-input"><input class="phoenix-input__input i-end" type="text" placeholder="请输入"></div></div></div>
+    <div class="form-item form-item--phoenix"><div class="form-item__title"><label class="form-item__text">实习内容</label></div><div class="form-item__control"><div class="phoenix-textarea"><textarea class="phoenix-textarea__realTextarea i-desc" placeholder="请输入"></textarea></div></div></div>
+  `;
+  document.getElementById("intern-list").appendChild(div);
+}
+addInternBlock();
+document.getElementById("sec_intern_addButton").addEventListener("click", addInternBlock);
+</script>
+</body></html>

@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>51job Element UI：el-date-editor--month / el-cascader / 网页提示校验</title>
+<style>
+  body{font:14px/1.5 sans-serif;max-width:860px;margin:20px auto;padding:0 16px;background:#f5f6f8}
+  .el-dialog__wrapper{display:block}
+  .el-dialog{background:#fff;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.1);padding:20px}
+  .el-dialog__title{font-size:16px;font-weight:700;margin-bottom:16px}
+  .el-form-item{display:flex;align-items:flex-start;margin-bottom:18px;position:relative}
+  .el-form-item__label{width:120px;text-align:right;padding-right:12px;line-height:32px;color:#606266;flex-shrink:0}
+  .el-form-item.is-required .el-form-item__label::before{content:"* ";color:#f56c6c}
+  .el-form-item__content{flex:1;position:relative}
+  .el-input,.el-textarea{width:100%}
+  .el-input__inner,.el-textarea__inner{width:100%;box-sizing:border-box;border:1px solid #dcdfe6;border-radius:4px;padding:6px 10px;font:inherit;color:#303133;background:#fff}
+  .el-input__inner{height:34px}
+  .el-textarea__inner{min-height:80px}
+  .time-row{display:flex;align-items:center;gap:8px}
+  .el-date-editor--month{width:170px;position:relative}
+  .el-cascader{width:260px;position:relative}
+  .el-form-item__error{color:#f56c6c;font-size:12px;padding-top:3px}
+  .el-picker-panel,.el-cascader__dropdown{position:absolute;z-index:2000;background:#fff;border:1px solid #e4e7ed;border-radius:4px;box-shadow:0 2px 12px rgba(0,0,0,.12)}
+  .el-picker-panel{width:280px;padding:10px}
+  .el-date-picker__header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-weight:600}
+  .el-date-picker__header button{border:0;background:transparent;cursor:pointer;font-size:16px;padding:2px 8px}
+  .el-month-table{width:100%;border-collapse:collapse}
+  .el-month-table td{text-align:center;padding:6px 2px}
+  .el-month-table td a.cell{display:inline-block;padding:6px 10px;border-radius:4px;cursor:pointer;color:#606266;text-decoration:none}
+  .el-month-table td a.cell:hover{background:#ecf5ff;color:#409eff}
+  .el-cascader-panel{display:flex}
+  .el-cascader-menu{min-width:130px;border-right:1px solid #e4e7ed;padding:6px 0}
+  .el-cascader-menu:last-child{border-right:0}
+  .el-cascader-menu__list{list-style:none;margin:0;padding:0}
+  .el-cascader-node{padding:6px 14px;cursor:pointer;font-size:13px}
+  .el-cascader-node:hover,.el-cascader-node.in-active-path{background:#ecf5ff;color:#409eff}
+</style>
+</head>
+<body>
+<!-- 虚构 51job Element UI/Plus 弹窗表单：el-date-editor--month 打开 .el-month-table，
+     el-cascader 级联城市选择，以及项目描述初始 inline 校验提示（网页提示）。无真实隐私数据。 -->
+<div class="el-dialog__wrapper">
+  <div class="el-dialog" role="dialog" aria-label="新增项目经历">
+    <div class="el-dialog__header"><span class="el-dialog__title">新增项目经历</span></div>
+    <div class="el-dialog__body">
+      <div class="el-form-item is-required">
+        <label for="projName" class="el-form-item__label">项目名称</label>
+        <div class="el-form-item__content">
+          <div class="el-input"><input id="projName" type="text" placeholder="请填写" class="el-input__inner"></div>
+        </div>
+      </div>
+      <div class="el-form-item">
+        <label for="projRole" class="el-form-item__label">项目角色</label>
+        <div class="el-form-item__content">
+          <div class="el-input"><input id="projRole" type="text" placeholder="请填写" class="el-input__inner"></div>
+        </div>
+      </div>
+      <div class="el-form-item is-required">
+        <label class="el-form-item__label">项目时间</label>
+        <div class="el-form-item__content">
+          <div class="time-row">
+            <div class="el-date-editor el-input el-input--prefix el-input--suffix el-date-editor--month" id="start-wrap">
+              <input id="startTime" type="text" readonly="readonly" autocomplete="off" placeholder="请选择" class="el-input__inner">
+            </div>
+            <span class="lineCenter">至</span>
+            <div class="el-date-editor el-input el-input--prefix el-input--suffix el-date-editor--month" id="end-wrap">
+              <input id="endTime" type="text" readonly="readonly" autocomplete="off" placeholder="请选择" class="el-input__inner">
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="el-form-item">
+        <label for="projCity" class="el-form-item__label">所在城市</label>
+        <div class="el-form-item__content">
+          <div class="el-cascader" id="city-cascader">
+            <div class="el-input el-input--suffix">
+              <input id="projCity" type="text" readonly="readonly" autocomplete="off" placeholder="请选择" class="el-input__inner">
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="el-form-item is-required is-error" id="desc-item">
+        <label for="projDesc" class="el-form-item__label">项目描述</label>
+        <div class="el-form-item__content">
+          <div class="el-textarea"><textarea id="projDesc" placeholder="请填写项目描述" class="el-textarea__inner"></textarea></div>
+          <div class="el-form-item__error" id="desc-error">请填写项目描述</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const MONTHS = ["一月","二月","三月","四月","五月","六月","七月","八月","九月","十月","十一月","十二月"];
+const CITIES = {
+  "上海市": ["上海市"],
+  "江苏省": ["南京市", "苏州市"],
+  "浙江省": ["杭州市", "宁波市"],
+  "广东省": ["深圳市", "广州市"],
+};
+window.__j51State = { startTime: "", endTime: "", city: "" };
+let activePop = null;
+let activeTarget = null;
+
+function closePop() {
+  if (activePop) { activePop.remove(); activePop = null; activeTarget = null; }
+}
+
+function openMonthPicker(input, stateKey, initYear) {
+  if (activeTarget === input) { closePop(); return; }
+  closePop();
+  let year = initYear;
+  const panel = document.createElement("div");
+  panel.className = "el-picker-panel el-date-picker el-popper";
+  const r = input.getBoundingClientRect();
+  panel.style.left = (r.left + scrollX) + "px";
+  panel.style.top = (r.bottom + scrollY + 4) + "px";
+
+  const draw = () => {
+    let rows = "";
+    for (let row = 0; row < 3; row++) {
+      rows += "<tr>";
+      for (let col = 0; col < 4; col++) {
+        const idx = row * 4 + col;
+        rows += `<td><div><a class="cell" data-m="${idx + 1}">${MONTHS[idx]}</a></div></td>`;
+      }
+      rows += "</tr>";
+    }
+    panel.innerHTML = `<div class="el-date-picker__header"><button type="button" class="el-picker-panel__icon-btn el-icon-d-arrow-left" aria-label="前一年">«</button><span class="el-date-picker__header-label">${year} 年</span><button type="button" class="el-picker-panel__icon-btn el-icon-d-arrow-right" aria-label="后一年">»</button></div><div class="el-picker-panel__content"><table class="el-month-table"><tbody>${rows}</tbody></table></div>`;
+    panel.querySelector(".el-icon-d-arrow-left").onclick = (e) => { e.stopPropagation(); year--; draw(); };
+    panel.querySelector(".el-icon-d-arrow-right").onclick = (e) => { e.stopPropagation(); year++; draw(); };
+    panel.querySelectorAll("a.cell").forEach((a) => {
+      a.onclick = (e) => {
+        e.stopPropagation();
+        const ym = `${year}-${String(a.getAttribute("data-m")).padStart(2, "0")}`;
+        input.value = ym;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        window.__j51State[stateKey] = ym;
+        closePop();
+      };
+    });
+  };
+  draw();
+  document.body.appendChild(panel);
+  activePop = panel;
+  activeTarget = input;
+}
+
+document.getElementById("startTime").addEventListener("click", (e) => { e.stopPropagation(); openMonthPicker(e.currentTarget, "startTime", 2025); });
+document.getElementById("endTime").addEventListener("click", (e) => { e.stopPropagation(); openMonthPicker(e.currentTarget, "endTime", 2025); });
+
+// el-cascader
+(() => {
+  const input = document.getElementById("projCity");
+  input.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (activeTarget === input) { closePop(); return; }
+    closePop();
+    const pop = document.createElement("div");
+    pop.className = "el-cascader__dropdown el-popper";
+    const r = input.getBoundingClientRect();
+    pop.style.left = (r.left + scrollX) + "px";
+    pop.style.top = (r.bottom + scrollY + 4) + "px";
+    let selProv = "";
+    const draw = () => {
+      const provs = Object.keys(CITIES);
+      const cities = selProv ? CITIES[selProv] : [];
+      pop.innerHTML = `<div class="el-cascader-panel">
+        <div class="el-cascader-menu"><ul class="el-cascader-menu__list">${provs.map((p) => `<li class="el-cascader-node${p === selProv ? " in-active-path" : ""}" data-prov="${p}"><span class="el-cascader-node__label">${p}</span></li>`).join("")}</ul></div>
+        ${cities.length ? `<div class="el-cascader-menu"><ul class="el-cascader-menu__list">${cities.map((c) => `<li class="el-cascader-node" data-city="${c}"><span class="el-cascader-node__label">${c}</span></li>`).join("")}</ul></div>` : ""}
+      </div>`;
+      pop.querySelectorAll("[data-prov]").forEach((li) => {
+        li.onclick = (ev) => { ev.stopPropagation(); selProv = li.getAttribute("data-prov"); draw(); };
+      });
+      pop.querySelectorAll("[data-city]").forEach((li) => {
+        li.onclick = (ev) => {
+          ev.stopPropagation();
+          const val = `${selProv} / ${li.getAttribute("data-city")}`;
+          input.value = val;
+          window.__j51State.city = val;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          closePop();
+        };
+      });
+    };
+    draw();
+    document.body.appendChild(pop);
+    activePop = pop;
+    activeTarget = input;
+  });
+})();
+
+// Clear inline validation error once filled
+const descEl = document.getElementById("projDesc");
+const descErr = document.getElementById("desc-error");
+const descItem = document.getElementById("desc-item");
+const syncDesc = () => {
+  const has = descEl.value.trim().length > 0;
+  descErr.style.display = has ? "none" : "block";
+  descItem.classList.toggle("is-error", !has);
+};
+descEl.addEventListener("input", syncDesc);
+descEl.addEventListener("change", syncDesc);
+
+document.addEventListener("mousedown", (e) => {
+  if (activePop && !activePop.contains(e.target) && (!activeTarget || !activeTarget.contains(e.target))) closePop();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); });
+</script>
+</body>
+</html>

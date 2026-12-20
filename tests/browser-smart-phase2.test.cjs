@@ -18,6 +18,14 @@ function loadTs(relPath, mocks = {}) {
     if (specifier.startsWith("@/")) {
       return loadTs(`src/${specifier.slice(2)}.ts`, mocks);
     }
+    if (specifier.startsWith("./") || specifier.startsWith("../")) {
+      const base = path.resolve(path.dirname(fullPath), specifier);
+      for (const cand of [base, `${base}.ts`, `${base}.cjs`]) {
+        if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+          return cand.endsWith(".ts") ? loadTs(path.relative(path.join(__dirname, ".."), cand), mocks) : require(cand);
+        }
+      }
+    }
     return require(specifier);
   };
   vm.runInNewContext(

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/session";
 import { atsFamilyFor, mergeMappingsWithAtsFallback } from "@/lib/ats-family";
-import { PERSONAL_FIELDS, SOCIAL_FIELDS, certificatesTextFromRows, describeApplicationProfile, englishFromLanguages, parseApplicationProfile, resolveCertificationRows, resolvePaperRows, resolveProfileVariant, thesisFromPapers } from "@/lib/application-profile";
+import { EXTRA_FIELDS, PERSONAL_FIELDS, SOCIAL_FIELDS, certificatesTextFromRows, describeApplicationProfile, englishFromLanguages, parseApplicationProfile, resolveCertificationRows, resolvePaperRows, resolveProfileVariant, thesisFromPapers } from "@/lib/application-profile";
 import { db } from "@/lib/db";
 import { MEMORY_CATEGORIES, profileWithMemories, toMemoryView, type MemoryCategory, type MemoryView } from "@/lib/application-memory";
 import { matchReferralCodeForPage, readReferralVault } from "@/lib/referral-vault";
@@ -123,35 +123,11 @@ export async function GET(request: Request) {
     // selector, while automatic filling follows the variant's own order.
     library: memories,
     summaries,
-    politics: structured.extras.politics || null,
-    hometown: structured.extras.hometown || null,
-    ethnicity: structured.extras.ethnicity || null,
+    ...Object.fromEntries(EXTRA_FIELDS.map((field) => [field.key, structured.extras[field.key] || null])),
+    // Special fallback overrides when flat extra fields are left blank.
     english: structured.extras.english || englishFromLanguages(structured.languages ?? []) || null,
-    currentCity: structured.extras.currentCity || null,
-    country: structured.extras.country || null,
-    englishName: structured.extras.englishName || null,
-    exchange: structured.extras.exchange || null,
-    targetRole: structured.extras.targetRole || null,
-    selfIntro: structured.extras.selfIntro || null,
-    expectedSalary: structured.extras.expectedSalary || null,
-    availableFrom: structured.extras.availableFrom || null,
-    internshipDuration: structured.extras.internshipDuration || null,
-    wechat: structured.extras.wechat || null,
-    address: structured.extras.address || null,
-    researchDirection: structured.extras.researchDirection || null,
-    researchTopic: structured.extras.researchTopic || null,
     appliedJob,
     recruitmentType,
-    jobSource: structured.extras.jobSource || null,
-    rank: structured.extras.rank || null,
-    masterType: structured.extras.masterType || null,
-    acceptAdjust: structured.extras.acceptAdjust || null,
-    acceptRelocate: structured.extras.acceptRelocate || null,
-    courses: structured.extras.courses || null,
-    qq: structured.extras.qq || null,
-    homepage: structured.extras.homepage || null,
-    lab: structured.extras.lab || null,
-    hobbies: structured.extras.hobbies || null,
     thesis: structured.extras.thesis || thesisFromPapers(structured.papers ?? []) || null,
     ...Object.fromEntries(SOCIAL_FIELDS.map((field) => [field.key, structured.extras[field.key] || null])),
     ...Object.fromEntries(PERSONAL_FIELDS.map((field) => [field.key, structured.extras[field.key] || null])),

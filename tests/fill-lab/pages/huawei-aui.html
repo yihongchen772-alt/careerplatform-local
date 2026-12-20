@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>华为式 aui-form：aui-select / aui-radio-group / 复合证件与电话</title>
+<style>
+  body{font:14px/1.5 sans-serif;max-width:880px;margin:20px auto;padding:0 16px}
+  h3{font-size:16px;margin:18px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+  .aui-form-item{display:flex;align-items:center;gap:12px;margin:10px 0}
+  .aui-form-item__label{width:170px;text-align:right;font-size:13px;color:#333;flex-shrink:0}
+  .aui-form-item.is-required .aui-form-item__label::before{content:"* ";color:#dc2626}
+  .aui-form-item__content{flex:1;display:flex;align-items:center;gap:8px;min-width:0}
+  .aui-input{display:inline-flex;align-items:center;border:1px solid #d1d5db;border-radius:4px;height:32px;padding:0 8px;background:#fff;box-sizing:border-box;width:100%}
+  .aui-input__inner{border:0;outline:0;width:100%;font:inherit;background:transparent;height:30px}
+  .aui-select{display:inline-block;position:relative;cursor:pointer;min-width:160px}
+  .areaCode-box{min-width:110px;width:110px;flex:0 0 110px}
+  .aui-select-dropdown{position:absolute;z-index:1000;background:#fff;border:1px solid #d1d5db;border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,.14);min-width:160px;max-height:220px;overflow:auto}
+  .aui-select-dropdown__item{padding:6px 12px;cursor:pointer;font-size:13px}
+  .aui-select-dropdown__item:hover{background:#eff6ff;color:#1d4ed8}
+  .aui-radio-group{display:flex;gap:16px;align-items:center}
+  .aui-radio{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+  .aui-radio__original{position:absolute;opacity:0;width:0;height:0}
+  .aui-radio__inner{width:14px;height:14px;border:1px solid #9ca3af;border-radius:50%;display:inline-block}
+  .aui-radio.is-checked .aui-radio__inner{border-color:#2563eb;background:#2563eb;box-shadow:inset 0 0 0 3px #fff}
+  .view-form-item-content-phone{display:flex;align-items:center;gap:8px;width:100%}
+</style>
+</head>
+<body>
+<!-- 虚构华为式表单：还原真实 aui-form / aui-select.aui-select__filterable / aui-radio-group /
+     复合证件及 view-form-item-content-phone 结构。无真实隐私数据。 -->
+<form class="aui-form" id="hw-form">
+  <h3>基本信息</h3>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label" for="hw-name">姓名</label>
+    <div class="aui-form-item__content"><div class="aui-input"><input id="hw-name" class="aui-input__inner" type="text" placeholder="请输入"></div></div>
+  </div>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label" for="gender">性别</label>
+    <div class="aui-form-item__content" id="slot-gender"></div>
+  </div>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label" for="hw-email">电子邮箱</label>
+    <div class="aui-form-item__content"><div class="aui-input"><input id="hw-email" class="aui-input__inner" type="email" placeholder="请输入"></div></div>
+  </div>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label" for="visaIssuingCountry">证件签发国家/地区</label>
+    <div class="aui-form-item__content" id="slot-issuing-country"></div>
+  </div>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label" for="idType">证件</label>
+    <div class="aui-form-item__content">
+      <div id="slot-id-type"></div>
+      <div class="aui-input"><input id="hw-id-no" class="aui-input__inner" type="text" placeholder="请输入证件号码"></div>
+    </div>
+  </div>
+  <div class="aui-col view-form-item-content-phone is-edit">
+    <div class="aui-form-item is-required" style="width:100%">
+      <label class="aui-form-item__label" for="areaCode">联系电话</label>
+      <div class="aui-form-item__content">
+        <div id="slot-area-code"></div>
+        <div class="aui-input"><input id="hw-phone" class="aui-input__inner" type="tel" placeholder="请输入手机号码"></div>
+      </div>
+    </div>
+  </div>
+
+  <h3>教育信息</h3>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label" for="hw-school">毕业院校</label>
+    <div class="aui-form-item__content"><div class="aui-input"><input id="hw-school" class="aui-input__inner" type="text" placeholder="请输入"></div></div>
+  </div>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label" for="hw-degree">学历</label>
+    <div class="aui-form-item__content" id="slot-degree"></div>
+  </div>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label" for="hw-major">专业</label>
+    <div class="aui-form-item__content"><div class="aui-input"><input id="hw-major" class="aui-input__inner" type="text" placeholder="请输入"></div></div>
+  </div>
+
+  <h3>意愿信息</h3>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label">是否接受工作地变更</label>
+    <div class="aui-form-item__content">
+      <div class="aui-radio-group aui-tooltip" role="radiogroup" tabindex="0" id="rg-relocate">
+        <label class="aui-radio" role="radio" aria-checked="false" aria-disabled="false" tabindex="0" data-val="是">
+          <span class="aui-radio__input"><span class="aui-radio__inner" tabindex="1"></span><input class="aui-radio__original" type="radio" name="hw_relocate" value="是"></span>
+          <span class="aui-radio__label">是</span>
+        </label>
+        <label class="aui-radio" role="radio" aria-checked="false" aria-disabled="false" tabindex="-1" data-val="否">
+          <span class="aui-radio__input"><span class="aui-radio__inner" tabindex="1"></span><input class="aui-radio__original" type="radio" name="hw_relocate" value="否"></span>
+          <span class="aui-radio__label">否</span>
+        </label>
+      </div>
+    </div>
+  </div>
+  <div class="aui-form-item is-required">
+    <label class="aui-form-item__label">是否服从岗位调配</label>
+    <div class="aui-form-item__content">
+      <div class="aui-radio-group aui-tooltip" role="radiogroup" tabindex="0" id="rg-adjust">
+        <label class="aui-radio" role="radio" aria-checked="false" aria-disabled="false" tabindex="0" data-val="是">
+          <span class="aui-radio__input"><span class="aui-radio__inner" tabindex="1"></span><input class="aui-radio__original" type="radio" name="hw_adjust" value="是"></span>
+          <span class="aui-radio__label">是</span>
+        </label>
+        <label class="aui-radio" role="radio" aria-checked="false" aria-disabled="false" tabindex="-1" data-val="否">
+          <span class="aui-radio__input"><span class="aui-radio__inner" tabindex="1"></span><input class="aui-radio__original" type="radio" name="hw_adjust" value="否"></span>
+          <span class="aui-radio__label">否</span>
+        </label>
+      </div>
+    </div>
+  </div>
+</form>
+
+<script>
+const state = { relocate: "", adjust: "" };
+window.__hwState = state;
+let activePopper = null;
+let activeHost = null;
+
+function closePopper() {
+  if (activePopper) { activePopper.remove(); activePopper = null; activeHost = null; }
+}
+
+function makeAuiSelect(slotId, cfg) {
+  const slot = document.getElementById(slotId);
+  const cls = `aui-select aui-select__filterable ${cfg.extraClass || ""}`;
+  slot.innerHTML = `<div class="${cls}" tabindex="0" id="sel-${cfg.key}">
+    <div class="aui-select__tags-group">
+      <div class="show-clear aui-input aui-input-suffix">
+        <span class="aui-input-display-only">
+          <input id="${cfg.id}" data-tag="aui-input-inner" placeholder="请选择" unselectable="on" class="aui-input__inner" tabindex="1" type="text" readonly="" autocomplete="off">
+        </span>
+        <span class="aui-input__suffix"><span class="aui-input__suffix-inner">▾</span></span>
+      </div>
+    </div>
+  </div>`;
+  const root = slot.querySelector(".aui-select");
+  const input = slot.querySelector("input");
+  state[cfg.key] = cfg.initial || "";
+  if (cfg.initial) input.value = cfg.initial;
+
+  root.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (activeHost === root) { closePopper(); return; }
+    closePopper();
+    const pop = document.createElement("div");
+    pop.className = "aui-select-dropdown aui-popper";
+    const r = root.getBoundingClientRect();
+    pop.style.left = (r.left + scrollX) + "px";
+    pop.style.top = (r.bottom + scrollY + 2) + "px";
+    pop.style.minWidth = Math.max(120, r.width) + "px";
+    pop.innerHTML = `<ul class="aui-select-dropdown__list">` +
+      cfg.options.map((o) => `<li class="aui-select-dropdown__item"><div class="aui-select-dropdown__item-wrapper"><span class="aui-select-dropdown__item-label">${o}</span></div></li>`).join("") +
+      `</ul>`;
+    pop.querySelectorAll(".aui-select-dropdown__item").forEach((item) => {
+      item.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const val = item.textContent.trim();
+        input.value = val;
+        state[cfg.key] = val;
+        closePopper();
+      });
+    });
+    document.body.appendChild(pop);
+    activePopper = pop;
+    activeHost = root;
+  });
+}
+
+makeAuiSelect("slot-gender", { id: "gender", key: "gender", options: ["男", "女"] });
+makeAuiSelect("slot-issuing-country", { id: "visaIssuingCountry", key: "issuingCountry", options: ["中国", "美国", "英国", "新加坡"] });
+makeAuiSelect("slot-id-type", { id: "idType", key: "idType", options: ["居民身份证", "护照", "港澳通行证"] });
+makeAuiSelect("slot-area-code", { id: "areaCode", key: "areaCode", extraClass: "areaCode-box", initial: "+86", options: ["+86", "+1", "+44", "+852"] });
+makeAuiSelect("slot-degree", { id: "hw-degree", key: "degree", options: ["本科", "硕士", "博士"] });
+
+[["rg-relocate", "relocate"], ["rg-adjust", "adjust"]].forEach(([id, key]) => {
+  const grp = document.getElementById(id);
+  grp.querySelectorAll(".aui-radio").forEach((label) => {
+    label.addEventListener("click", (e) => {
+      e.preventDefault();
+      grp.querySelectorAll(".aui-radio").forEach((n) => {
+        n.classList.remove("is-checked");
+        n.setAttribute("aria-checked", "false");
+        n.querySelector("input").checked = false;
+      });
+      label.classList.add("is-checked");
+      label.setAttribute("aria-checked", "true");
+      label.querySelector("input").checked = true;
+      state[key] = label.getAttribute("data-val");
+    });
+  });
+});
+
+document.addEventListener("mousedown", (e) => {
+  if (activePopper && !activePopper.contains(e.target) && (!activeHost || !activeHost.contains(e.target))) closePopper();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopper(); });
+</script>
+</body>
+</html>

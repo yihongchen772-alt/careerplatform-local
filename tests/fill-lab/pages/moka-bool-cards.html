@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Moka：bool_info 条件展开 / 拆分年月 sd-Select / 已填与占位符字段</title>
+<style>
+  body{font:14px/1.5 sans-serif;max-width:880px;margin:20px auto;padding:0 16px}
+  h3{font-size:16px;margin:18px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+  .apply-field-Q2iJ{margin:10px 0}
+  .title-IWWQ{font-size:13px;color:#444;margin-bottom:4px}
+  .sd-Dropdown-container-1CigZ{display:inline-block;position:relative;margin-right:6px}
+  .sd-Input-container-2S_vM{display:inline-flex;align-items:center;border:1px solid #cbd5e1;border-radius:4px;min-width:140px;height:32px;padding:0 8px;background:#fff;box-sizing:border-box;cursor:pointer}
+  .sd-Input-container-2S_vM.date-part{min-width:74px;width:74px}
+  .sd-Input-container-2S_vM input{border:0;outline:0;flex:1;min-width:20px;font:inherit;background:transparent}
+  .sd-Input-display-value-RwqDy{white-space:nowrap;color:#111;font-size:13px;margin-right:4px}
+  .sd-Input-display-value-RwqDy.is-placeholder{color:#9ca3af}
+  .sd-Dropdown-dropdown-x{position:absolute;top:100%;left:0;z-index:1000;background:#fff;border:1px solid #cbd5e1;border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,.12);min-width:140px;max-height:200px;overflow:auto}
+  .sd-Menu-container-x{padding:6px 10px;cursor:pointer;font-size:13px}
+  .sd-Menu-container-x:hover{background:#eff6ff;color:#1d4ed8}
+  .card{border:1px solid #e5e7eb;border-radius:6px;padding:12px 14px;margin:10px 0;background:#fafafa}
+  .card-title{font-weight:600;margin-bottom:6px;font-size:13px;color:#374151}
+  .hidden{display:none}
+  .plain-input,.plain-textarea{border:1px solid #cbd5e1;border-radius:4px;padding:6px 8px;width:320px;box-sizing:border-box;font:inherit}
+</style>
+</head>
+<body>
+<!-- 虚构 Moka 表单：sd-Select-container.bool_info 条件切换显隐卡片、拆分年月 sd-Select、
+     可搜索 sd-Select、已填卡片（不可覆盖）与占位符字段（暂无/未选择/--，应被覆盖）。无真实隐私数据。 -->
+
+<h3>个人信息</h3>
+<div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>姓名</span></div><div class="ctrl-CICM"><input id="mk-name" class="plain-input" placeholder="请输入"></div></div>
+<div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>国家/地区</span></div><div class="ctrl-CICM" id="slot-country"></div></div>
+
+<h3>语言能力</h3>
+<div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>英语能力</span></div><div class="ctrl-CICM" id="slot-english"></div></div>
+<div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>读写</span></div><div class="ctrl-CICM" id="slot-readwrite"></div></div>
+
+<h3>教育背景</h3>
+<div class="card" id="edu-card-0">
+  <div class="card-title">教育经历 1（已填）</div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>学校名称</span></div><div class="ctrl-CICM"><input id="edu0-school" class="plain-input" value="复旦大学"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>专业名称</span></div><div class="ctrl-CICM"><input id="edu0-major" class="plain-input" value="统计学"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>学历</span></div><div class="ctrl-CICM" id="slot-edu0-degree"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>学制</span></div><div class="ctrl-CICM" id="slot-edu0-years"></div></div>
+</div>
+<div class="card" id="edu-card-1">
+  <div class="card-title">教育经历 2（含占位符）</div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>学校名称</span></div><div class="ctrl-CICM" id="slot-edu1-school"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>专业名称</span></div><div class="ctrl-CICM"><input id="edu1-major" class="plain-input" placeholder="请输入"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>学历</span></div><div class="ctrl-CICM" id="slot-edu1-degree"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>学制</span></div><div class="ctrl-CICM" id="slot-edu1-years"></div></div>
+</div>
+
+<h3>实习经历</h3>
+<div class="apply-field-Q2iJ bool_info-qV6G">
+  <div class="title-IWWQ"><span><span>是否有实习经历</span></span></div>
+  <div class="ctrl-CICM" id="slot-has-intern"></div>
+</div>
+<div class="card hidden" id="intern-card">
+  <div class="card-title">实习经历 1</div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>公司名称</span></div><div class="ctrl-CICM"><input id="int-company" class="plain-input" placeholder="请输入"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>所在部门</span></div><div class="ctrl-CICM"><input id="int-dept" class="plain-input" placeholder="请输入"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>担任职务</span></div><div class="ctrl-CICM"><input id="int-role" class="plain-input" placeholder="请输入"></div></div>
+  <div class="apply-field-Q2iJ date_info-x"><div class="title-IWWQ"><span>起止时间</span></div><div class="ctrl-CICM month-range-select date_info" id="slot-int-range"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>工作描述</span></div><div class="ctrl-CICM"><textarea id="int-desc" class="plain-textarea" placeholder="请输入"></textarea></div></div>
+</div>
+
+<h3>项目经验</h3>
+<div class="apply-field-Q2iJ bool_info-qV6G">
+  <div class="title-IWWQ"><span><span>是否有项目经验</span></span></div>
+  <div class="ctrl-CICM" id="slot-has-proj"></div>
+</div>
+<div class="card hidden" id="project-card">
+  <div class="card-title">项目经验 1</div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>项目名称</span></div><div class="ctrl-CICM"><input id="proj-name" class="plain-input" placeholder="请输入"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>担任职务</span></div><div class="ctrl-CICM"><input id="proj-role" class="plain-input" placeholder="请输入"></div></div>
+  <div class="apply-field-Q2iJ date_info-x"><div class="title-IWWQ"><span>起止时间</span></div><div class="ctrl-CICM month-range-select date_info" id="slot-proj-range"></div></div>
+  <div class="apply-field-Q2iJ"><div class="title-IWWQ"><span>项目描述</span></div><div class="ctrl-CICM"><textarea id="proj-desc" class="plain-textarea" placeholder="请输入"></textarea></div></div>
+</div>
+
+<script>
+const YEARS = Array.from({ length: 30 }, (_, i) => String(2030 - i));
+const MONTHS = Array.from({ length: 12 }, (_, i) => String(i + 1));
+const state = { edu0Degree: "硕士", edu0Years: "2年" };
+window.__mokaState = state;
+let openWrap = null;
+let openMenu = null;
+
+function closeMenu() {
+  if (openMenu) { openMenu.remove(); openMenu = null; openWrap = null; }
+}
+
+function makeSdSelect(host, cfg) {
+  const wrap = document.createElement("div");
+  wrap.className = "sd-Dropdown-container-1CigZ";
+  const label = document.createElement("label");
+  const boolCls = cfg.bool ? " bool_info" : "";
+  const partCls = cfg.part ? " date-part" : "";
+  label.className = `sd-Input-container-2S_vM sd-Select-container-1Eq4x${boolCls}${partCls} select no-adaptive-tooltip sd-Input-lg-3X8ma`;
+  const display = document.createElement("span");
+  display.className = "sd-Input-display-value-RwqDy sd-Input-display-value-spacing-2BKCS";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "sd-Input-input-10L0t sd-Input-common-input-1XimE";
+  input.autocomplete = "nope";
+  if (cfg.id) input.id = cfg.id;
+
+  const initShown = cfg.initialDisplay || cfg.initial || "";
+  if (initShown) {
+    display.textContent = initShown;
+    if (cfg.initialDisplay && !cfg.initial) display.classList.add("is-placeholder");
+    input.placeholder = "";
+  } else {
+    input.placeholder = cfg.placeholder || "请选择";
+  }
+  state[cfg.key] = cfg.initial || "";
+
+  label.append(display, input);
+  wrap.append(label);
+  host.append(wrap);
+
+  const commit = (val) => {
+    state[cfg.key] = val;
+    display.textContent = val;
+    display.classList.remove("is-placeholder");
+    input.value = "";
+    input.placeholder = val ? "" : (cfg.placeholder || "请选择");
+    closeMenu();
+    cfg.onPick?.(val);
+  };
+
+  const draw = () => {
+    closeMenu();
+    const menu = document.createElement("div");
+    menu.className = "sd-Dropdown-dropdown-x";
+    const box = document.createElement("div");
+    box.className = "sd-Select-menu-x";
+    const q = input.value.trim().toLowerCase();
+    const items = cfg.search
+      ? (q ? cfg.options.filter((o) => o.toLowerCase().includes(q)) : cfg.options.slice(0, 6))
+      : cfg.options.filter((o) => !q || o.toLowerCase().includes(q));
+    for (const opt of items) {
+      const row = document.createElement("div");
+      row.className = "sd-Menu-container-x";
+      row.innerHTML = `<div class="sd-Menu-content-x"><span data-key="sugar.select.label">${opt}</span></div>`;
+      row.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); commit(opt); });
+      box.append(row);
+    }
+    menu.append(box);
+    wrap.append(menu);
+    openMenu = menu;
+    openWrap = wrap;
+  };
+
+  label.addEventListener("click", (e) => { e.preventDefault(); input.focus(); draw(); });
+  input.addEventListener("input", () => { draw(); });
+}
+
+function makeRange(slotId, prefix) {
+  const host = document.getElementById(slotId);
+  makeSdSelect(host, { key: `${prefix}StartY`, options: YEARS, placeholder: "年", part: true });
+  makeSdSelect(host, { key: `${prefix}StartM`, options: MONTHS, placeholder: "月", part: true });
+  const sep = document.createElement("span");
+  sep.textContent = " - ";
+  sep.style.margin = "0 6px 0 2px";
+  host.append(sep);
+  makeSdSelect(host, { key: `${prefix}EndY`, options: YEARS, placeholder: "年", part: true });
+  makeSdSelect(host, { key: `${prefix}EndM`, options: MONTHS, placeholder: "月", part: true });
+}
+
+makeSdSelect(document.getElementById("slot-country"), { id: "mk-country", key: "country", search: true, options: ["中国", "中国香港", "新加坡", "美国", "英国"] });
+makeSdSelect(document.getElementById("slot-english"), { id: "mk-eng", key: "english", search: true, options: ["大学英语四级", "大学英语六级", "雅思", "托福"] });
+makeSdSelect(document.getElementById("slot-readwrite"), { id: "mk-rw", key: "readwrite", search: true, options: ["精通", "熟练", "良好", "一般"] });
+
+// Already filled card 0
+makeSdSelect(document.getElementById("slot-edu0-degree"), { id: "edu0-degree", key: "edu0Degree", initial: "硕士", options: ["本科", "硕士", "博士"] });
+makeSdSelect(document.getElementById("slot-edu0-years"), { id: "edu0-years", key: "edu0Years", initial: "2年", options: ["2年", "3年", "4年", "5年"] });
+
+// Placeholder-filled card 1 (visual placeholder strings written directly into display span)
+makeSdSelect(document.getElementById("slot-edu1-school"), { id: "edu1-school", key: "edu1School", search: true, initialDisplay: "未选择", options: ["复旦大学", "南京大学", "北京大学", "清华大学"] });
+makeSdSelect(document.getElementById("slot-edu1-degree"), { id: "edu1-degree", key: "edu1Degree", initialDisplay: "--", options: ["本科", "硕士", "博士"] });
+makeSdSelect(document.getElementById("slot-edu1-years"), { id: "edu1-years", key: "edu1Years", initialDisplay: "暂无", options: ["2年", "3年", "4年", "5年"] });
+
+// Conditional bool_info toggles
+makeSdSelect(document.getElementById("slot-has-intern"), {
+  id: "has-intern", key: "hasIntern", bool: true, options: ["是", "否"],
+  onPick: (val) => document.getElementById("intern-card").classList.toggle("hidden", val !== "是"),
+});
+makeSdSelect(document.getElementById("slot-has-proj"), {
+  id: "has-proj", key: "hasProj", bool: true, options: ["是", "否"],
+  onPick: (val) => document.getElementById("project-card").classList.toggle("hidden", val !== "是"),
+});
+makeRange("slot-int-range", "int");
+makeRange("slot-proj-range", "proj");
+
+document.addEventListener("mousedown", (e) => {
+  if (openMenu && openWrap && !openWrap.contains(e.target)) closeMenu();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+</script>
+</body>
+</html>

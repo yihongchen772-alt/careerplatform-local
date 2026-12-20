@@ -18,6 +18,9 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
+if (!globalThis.JobCompassSemantics) {
+  globalThis.JobCompassSemantics = require("../../electron/autofill-semantics.cjs");
+}
 const core = require("../../electron/autofill-core.js");
 const viewSource = fs.readFileSync(new URL("../../electron/browser-view.js", import.meta.url), "utf8");
 const LAB = path.dirname(fileURLToPath(import.meta.url));
@@ -834,6 +837,31 @@ Object.assign(suites, {
     { label: "民族(慢加载+隐藏省市面板)", read: tip("#nation"), expect: "白族" },
     { label: "籍贯(县→省)", read: tip("#home"), expect: "四川省" },
   ], { profile: (p) => { p.currentCity = "成都"; p.ethnicity = "白族"; p.hometown = "四川泸县"; } }],
+  // 北森 4.10.0（capchem.zhiye.com）：手机号码0086前缀、慢加载/滚动/单字检索民族、单位介绍不误算为公司名导致漏填实习。
+  "zhiye-capchem-bugs": [[
+    { label: "手机号(0086前缀)", read: val("#phone"), expect: "008613812345678" },
+    { label: "手机号报错已消失", read: `getComputedStyle(document.getElementById("phone-err")).display`, expect: "none" },
+    { label: "民族(慢加载>1.2s不反关)", read: tip("#nation-slow"), expect: "白族" },
+    { label: "民族(56项滚动选择)", read: tip("#nation-scroll"), expect: "白族" },
+    { label: "民族(单字简称搜索)", read: tip("#nation-short-search"), expect: "白" },
+    { label: "实习段数(补齐到3段)", read: `String(document.querySelectorAll(".intern-block").length)`, expect: "3" },
+    { label: "实习1 单位名称", read: val(".intern-block:nth-child(1) .i-company"), expect: "示例公司甲" },
+    { label: "实习2 单位名称", read: val(".intern-block:nth-child(2) .i-company"), expect: "示例公司乙" },
+    { label: "实习3 单位名称", read: val(".intern-block:nth-child(3) .i-company"), expect: "示例公司丙" },
+    { label: "实习1 单位介绍未被误填公司名", read: val(".intern-block:nth-child(1) .i-intro"), expect: /^(?!.*示例公司)/ },
+    { label: "实习2 单位介绍未被误填公司名", read: val(".intern-block:nth-child(2) .i-intro"), expect: /^(?!.*示例公司)/ },
+    { label: "实习3 单位介绍未被误填公司名", read: val(".intern-block:nth-child(3) .i-intro"), expect: /^(?!.*示例公司)/ },
+  ], {
+    options: { expandBlocks: true },
+    profile: (p) => {
+      p.ethnicity = "白族";
+      p.experiences = [
+        { company: "示例公司甲", role: "算法实习生", start: "2025-07", end: "2025-09", description: "负责模型训练" },
+        { company: "示例公司乙", role: "数据实习生", start: "2024-07", end: "2024-09", description: "负责指标分析" },
+        { company: "示例公司丙", role: "研发实习生", start: "2023-07", end: "2023-09", description: "负责接口开发" },
+      ];
+    },
+  }],
   "feishu-atsx": [[
     { label: "学校(.atsx-select异步搜索)", read: `(document.querySelector("#fx-school-wrap .atsx-select-selection-selected-value") || {}).textContent || ""`, expect: "复旦大学" },
     { label: "学历(.atsx-select学士学位匹配)", read: `(document.querySelector("#fx-deg-wrap .atsx-select-selection-selected-value") || {}).textContent || ""`, expect: "硕士研究生" },
@@ -843,6 +871,33 @@ Object.assign(suites, {
     { label: "工作开始(至+atsx日历)", read: val("#fx-work-start"), expect: "2025-06" },
     { label: "工作结束(至+atsx日历)", read: val("#fx-work-end"), expect: "2025-09" },
   ]],
+  "feishu-project-date": [[
+    { label: "项目1 名称(atsx双月历period-month)", read: val("#p0-name"), expect: "校园二手交易推荐系统" },
+    { label: "项目1 开始(period-month双月历)", read: `document.getElementById("p0-start-lbl").textContent.replace(/\\s+/g, "")`, expect: "2025-03" },
+    { label: "项目1 结束(period-month双月历)", read: `document.getElementById("p0-end-lbl").textContent.replace(/\\s+/g, "")`, expect: "2025-06" },
+    { label: "项目2 开始(period-month两列年月)", read: `document.getElementById("p1-start-lbl").textContent.replace(/\\s+/g, "")`, expect: "2024-09" },
+    { label: "项目2 结束(period-month两列年月)", read: `document.getElementById("p1-end-lbl").textContent.replace(/\\s+/g, "")`, expect: "2024-12" },
+    { label: "项目3 开始(throne range readonly ud__picker-panel)", read: val("#p2-start"), expect: "2023-05" },
+    { label: "项目3 结束(throne range readonly ud__picker-panel)", read: val("#p2-end"), expect: "2023-11" },
+    { label: "项目4 开始(并排ud__picker readonly)", read: val("#p3-start"), expect: "2022-02" },
+    { label: "项目4 结束(并排ud__picker readonly)", read: val("#p3-end"), expect: "2022-08" },
+    { label: "项目5 开始(并排atsx英文月历)", read: val("#p4-start"), expect: "2021-04" },
+    { label: "项目5 结束(并排atsx英文月历)", read: val("#p4-end"), expect: "2021-10" },
+    { label: "项目6 开始(throne range+内置至今)", read: val("#p5-start"), expect: "2025-01" },
+    { label: "项目6 至今勾选", read: `String(document.getElementById("p5-until").checked)`, expect: "true" },
+    { label: "项目7 开始(period-month+弹层至今)", read: `document.getElementById("p6-start-lbl").textContent.replace(/\\s+/g, "")`, expect: "2024-03" },
+    { label: "项目7 结束(period-month+弹层至今)", read: `document.getElementById("p6-end-lbl").textContent.replace(/\\s+/g, "")`, expect: "至今" },
+  ], { profile: (p) => {
+    p.projects = [
+      { name: "校园二手交易推荐系统", role: "负责人", start: "2025-03", end: "2025-06", description: "协同过滤", responsibilities: "建模" },
+      { name: "用户留存归因分析", role: "数据分析", start: "2024-09", end: "2024-12", description: "分层回归", responsibilities: "口径" },
+      { name: "供应链补货预测", role: "算法", start: "2023-05", end: "2023-11", description: "时序预测", responsibilities: "特征" },
+      { name: "风控规则引擎", role: "开发", start: "2022-02", end: "2022-08", description: "规则引擎", responsibilities: "开发" },
+      { name: "搜索排序优化", role: "算法", start: "2021-04", end: "2021-10", description: "排序模型", responsibilities: "实验" },
+      { name: "多模态检索平台", role: "负责", start: "2025-01", end: "至今", description: "检索", responsibilities: "架构" },
+      { name: "实验分析看板", role: "产品", start: "2024-03", end: "至今", description: "看板", responsibilities: "设计" },
+    ];
+  } }],
   "upload-and-inline-cards": [[
     { label: "亲属在本公司(合规问题)", read: sel("#rel-co"), expect: "否" },
     { label: "紧急联系人不填本人", read: val("#emg-name"), expect: "" },

@@ -62,8 +62,9 @@ function buildExtension(outDir = path.join(projectRoot, ".local-run", "chrome-ex
   const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
   manifest.version = version;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + "\n");
+  const semantics = fs.readFileSync(path.join(projectRoot, "electron", "autofill-semantics.cjs"), "utf8");
   const core = fs.readFileSync(path.join(projectRoot, "electron", "autofill-core.js"), "utf8");
-  const wrappedCore = `// Generated from electron/autofill-core.js by scripts/build-extension.cjs — do not edit.\n(function () {\nconst module = { exports: {} };\nconst exports = module.exports;\n${core}\nself.JobCompassCore = module.exports;\n})();\n`;
+  const wrappedCore = `// Generated from electron/autofill-semantics.cjs + electron/autofill-core.js by scripts/build-extension.cjs — do not edit.\n(function () {\nconst __semanticsMod = { exports: {} };\n(function (module, exports) {\n${semantics}\n})(__semanticsMod, __semanticsMod.exports);\nself.JobCompassSemantics = __semanticsMod.exports;\nconst module = { exports: {} };\nconst exports = module.exports;\n${core}\nself.JobCompassCore = module.exports;\n})();\n`;
   verifyCoreBundle(wrappedCore);
   fs.mkdirSync(path.join(outDir, "lib"), { recursive: true });
   fs.writeFileSync(path.join(outDir, "lib", "autofill-core.js"), wrappedCore);

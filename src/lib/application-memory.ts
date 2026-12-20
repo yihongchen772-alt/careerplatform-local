@@ -128,7 +128,8 @@ export function memorySourceUrl(raw: string): string {
 
 export function memoryContent(category: MemoryCategory, raw: unknown): MemoryContent | null {
   const parsed = raw && typeof raw === "object" && "text" in raw ? summarySchema.safeParse(raw) : recordSchemas[category]?.safeParse(raw);
-  return parsed?.success ? parsed.data : null;
+  if (!parsed?.success) return null;
+  return Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => typeof value === "string"));
 }
 
 export function toMemoryView(row: { id: string; category: string; content: unknown; sources: unknown; alternatives: unknown; enabled: boolean; revision: number; updatedAt: Date }): MemoryView | null {

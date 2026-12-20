@@ -15,6 +15,12 @@ const {
   decideNextAutopilotAction,
 } = require("./autopilot-core.cjs");
 
+// Inject pure semantic scoring/normalization helper before loading autofill-core.js
+// so autofill-core.js stays free of CommonJS loader calls for the Chrome extension bundle.
+if (!globalThis.JobCompassSemantics) {
+  globalThis.JobCompassSemantics = require("./autofill-semantics.cjs");
+}
+
 // The page-injected helpers and field matchers live in autofill-core.js so
 // the Chrome extension can reuse them unchanged.
 const {

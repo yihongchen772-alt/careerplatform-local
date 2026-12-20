@@ -287,11 +287,25 @@ test("automatic memory marks trusted typing, not synthetic autofill events", () 
 });
 
 test("confirmed global answers cannot be overwritten from another portal", () => {
-  const scopeSource = fs.readFileSync(path.join(__dirname, "../src/lib/autofill-answer-scope.ts"), "utf8");
-  const compiled = ts.transpileModule(scopeSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  const scopeModule = { exports: {} };
-  vm.runInNewContext(compiled, { module: scopeModule, exports: scopeModule.exports, require });
-  const { canUpdateReferencedAnswer, shouldForkGlobalAnswer } = scopeModule.exports;
+  const loadRel = (absPath) => {
+    if (absPath.endsWith(".cjs") || absPath.endsWith(".js")) return require(absPath);
+    const mod = { exports: {} };
+    const compiled = ts.transpileModule(fs.readFileSync(absPath, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+    vm.runInNewContext(compiled, {
+      module: mod,
+      exports: mod.exports,
+      require: (id) => {
+        if (id.startsWith("@/")) return loadRel(path.join(__dirname, "../src", `${id.slice(2)}.ts`));
+        if (id.startsWith("./") || id.startsWith("../")) {
+          const base = path.resolve(path.dirname(absPath), id);
+          for (const cand of [base, `${base}.ts`, `${base}.cjs`]) if (fs.existsSync(cand)) return loadRel(cand);
+        }
+        return require(id);
+      },
+    });
+    return mod.exports;
+  };
+  const { canUpdateReferencedAnswer, shouldForkGlobalAnswer } = loadRel(path.join(__dirname, "../src/lib/autofill-answer-scope.ts"));
   assert.equal(canUpdateReferencedAnswer({ confirmed: true, contextKey: null }, "https://careers.example.com", "https://careers.example.com"), false);
   assert.equal(canUpdateReferencedAnswer({ confirmed: true, contextKey: "https://careers.example.com" }, "https://careers.example.com", "https://careers.example.com"), true);
   assert.equal(canUpdateReferencedAnswer({ confirmed: false, contextKey: "https://careers.example.com" }, null, "https://careers.example.com"), true);

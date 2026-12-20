@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Workday 式：删除按钮卡片标题 / 地点搜索 / LinkedIn / 导航串扰</title>
+<style>
+  body{font:14px/1.5 sans-serif;max-width:880px;margin:0 auto;padding:0 16px 30px}
+  header[data-automation-id="header"]{display:flex;gap:18px;padding:12px 16px;background:#1e3a8a;color:#fff;margin-bottom:16px}
+  .card{border:1px solid #d1d5db;border-radius:6px;padding:14px 16px;margin:12px 0}
+  .card-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+  .card-head h5{margin:0;font-size:15px}
+  .card-head button{border:1px solid #ef4444;background:#fff;color:#ef4444;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:12px}
+  .field{margin:10px 0;position:relative}
+  .field label{display:block;font-weight:500;font-size:13px;margin-bottom:4px}
+  .field input{width:100%;max-width:420px;height:34px;border:1px solid #9ca3af;border-radius:4px;padding:4px 8px;box-sizing:border-box;font:inherit}
+  .wd-select-btn{width:100%;max-width:420px;height:34px;border:1px solid #9ca3af;border-radius:4px;padding:0 10px;background:#fff;text-align:left;cursor:pointer;font:inherit}
+  .wd-listbox{position:absolute;z-index:1000;background:#fff;border:1px solid #9ca3af;border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,.15);list-style:none;margin:2px 0 0;padding:4px 0;width:300px}
+  .wd-listbox li{padding:6px 12px;cursor:pointer}
+  .wd-listbox li:hover{background:#eff6ff;color:#1d4ed8}
+  abbr{color:#dc2626;text-decoration:none}
+</style>
+</head>
+<body>
+<!-- 虚构 Workday 表单：导航栏文字紧贴字段检验串扰防护（基本信息自我描述... · 6位内推码），
+     教育背景 N + 内联「删除」按钮 + 自定义学位按钮下拉，地点搜索 combobox，以及 LinkedIn URL。无真实隐私数据。 -->
+<header data-automation-id="header">
+  <span>基本信息</span><span>自我描述</span><span>投递进度</span>
+</header>
+
+<div class="field" data-automation-id="formField-referralCode">
+  <label for="wd-ref">6位内推码</label>
+  <input id="wd-ref" name="referralCode" type="text" placeholder="选填">
+</div>
+
+<div class="field" data-automation-id="formField-location">
+  <label for="wd-loc">地点<abbr aria-hidden="true">*</abbr></label>
+  <input id="wd-loc" name="location" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="搜索城市">
+</div>
+
+<div class="field" data-automation-id="formField-linkedInAccount">
+  <label for="wd-linkedin">Please enter a link to your LinkedIn profile if desired.</label>
+  <input id="wd-linkedin" name="linkedInAccount" type="text" placeholder="https://www.linkedin.com/in/...">
+</div>
+
+<div role="group" aria-labelledby="教育背景-1-panel" class="card">
+  <div class="card-head">
+    <h5 id="教育背景-1-panel">教育背景 1</h5>
+    <button type="button" data-automation-id="DELETE_charm">删除</button>
+  </div>
+  <div class="field" data-automation-id="formField-schoolName">
+    <label for="education-1--schoolName">学校或大学<abbr aria-hidden="true">*</abbr></label>
+    <input type="text" id="education-1--schoolName" name="schoolName" aria-required="true">
+  </div>
+  <div class="field" data-automation-id="formField-degree">
+    <label for="education-1--degree">学位<abbr aria-hidden="true">*</abbr></label>
+    <button type="button" id="education-1--degree" name="education-1--degree" aria-haspopup="listbox" aria-expanded="false" class="wd-select-btn">请选择</button>
+  </div>
+</div>
+
+<div role="group" aria-labelledby="教育背景-2-panel" class="card">
+  <div class="card-head">
+    <h5 id="教育背景-2-panel">教育背景 2</h5>
+    <button type="button" data-automation-id="DELETE_charm">删除</button>
+  </div>
+  <div class="field" data-automation-id="formField-schoolName">
+    <label for="education-2--schoolName">学校或大学<abbr aria-hidden="true">*</abbr></label>
+    <input type="text" id="education-2--schoolName" name="schoolName" aria-required="true">
+  </div>
+  <div class="field" data-automation-id="formField-degree">
+    <label for="education-2--degree">学位<abbr aria-hidden="true">*</abbr></label>
+    <button type="button" id="education-2--degree" name="education-2--degree" aria-haspopup="listbox" aria-expanded="false" class="wd-select-btn">请选择</button>
+  </div>
+</div>
+
+<script>
+const CITIES = ["上海", "北京", "南京", "深圳", "杭州"];
+const DEGREES = ["Bachelor's / 学士", "Master's / 硕士", "PhD / 博士"];
+const state = { location: "", deg1: "", deg2: "" };
+window.__wdState = state;
+let openList = null;
+
+function closeList() {
+  if (openList) { openList.remove(); openList = null; }
+}
+
+function attachListbox(anchor, items, onPick) {
+  closeList();
+  const ul = document.createElement("ul");
+  ul.className = "wd-listbox";
+  ul.setAttribute("role", "listbox");
+  const r = anchor.getBoundingClientRect();
+  ul.style.left = (r.left + scrollX) + "px";
+  ul.style.top = (r.bottom + scrollY) + "px";
+  for (const text of items) {
+    const li = document.createElement("li");
+    li.setAttribute("role", "option");
+    li.textContent = text;
+    li.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onPick(text);
+      closeList();
+    });
+    ul.append(li);
+  }
+  document.body.append(ul);
+  openList = ul;
+}
+
+// Searchable location picker
+const locInput = document.getElementById("wd-loc");
+const showLoc = () => {
+  const q = locInput.value.trim();
+  const hits = q ? CITIES.filter((c) => c.includes(q)) : CITIES;
+  locInput.setAttribute("aria-expanded", "true");
+  attachListbox(locInput, hits, (val) => {
+    locInput.value = val;
+    state.location = val;
+    locInput.setAttribute("aria-expanded", "false");
+  });
+};
+locInput.addEventListener("focus", showLoc);
+locInput.addEventListener("click", (e) => { e.stopPropagation(); showLoc(); });
+locInput.addEventListener("input", showLoc);
+
+// Degree button dropdowns
+[["education-1--degree", "deg1"], ["education-2--degree", "deg2"]].forEach(([id, key]) => {
+  const btn = document.getElementById(id);
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    btn.setAttribute("aria-expanded", "true");
+    attachListbox(btn, DEGREES, (val) => {
+      btn.textContent = val;
+      state[key] = val;
+      btn.setAttribute("aria-expanded", "false");
+    });
+  });
+});
+
+document.addEventListener("mousedown", (e) => {
+  if (openList && !openList.contains(e.target)) closeList();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeList(); });
+</script>
+</body>
+</html>

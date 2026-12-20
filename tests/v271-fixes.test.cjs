@@ -13,7 +13,7 @@ const root = path.resolve(__dirname, "..");
 function createTsLoader(mocks = {}) {
   const cache = new Map();
   function resolveFile(base) {
-    for (const candidate of [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")]) {
+    for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}.cjs`, path.join(base, "index.ts")]) {
       if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
     }
     throw new Error(`Cannot resolve ${base}`);
@@ -36,7 +36,10 @@ function createTsLoader(mocks = {}) {
       require: (id) => {
         if (Object.prototype.hasOwnProperty.call(mocks, id)) return mocks[id];
         if (id.startsWith("@/")) return load(resolveFile(path.join(root, "src", id.slice(2))));
-        if (id.startsWith("./") || id.startsWith("../")) return load(resolveFile(path.resolve(path.dirname(fullPath), id)));
+        if (id.startsWith("./") || id.startsWith("../")) {
+          const resolved = resolveFile(path.resolve(path.dirname(fullPath), id));
+          return resolved.endsWith(".cjs") ? require(resolved) : load(resolved);
+        }
         return require(id);
       },
       console,

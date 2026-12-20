@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>飞书招聘 项目经历 时间控件全变体回归</title>
+  <style>
+    body { font: 14px sans-serif; max-width: 880px; margin: 20px auto; color: #1f2329; }
+    .applyFormModuleWrapper { display: flex; gap: 16px; border-top: 1px solid #eee; padding: 12px 0; }
+    .applyFormModuleWrapper-left { width: 120px; font-weight: 600; }
+    .applyFormModuleWrapper-right { flex: 1; }
+    .resumeEditForm-item, .apply-form-array-card { border: 1px solid #e5e6eb; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+    .atsx-form-item, .ud-formily-item { display: flex; gap: 12px; align-items: center; margin: 8px 0; }
+    .atsx-form-item-label, .ud-formily-item-label { width: 110px; font-size: 13px; color: #4e5969; }
+    .atsx-form-item-control-wrapper, .ud-formily-item-control { flex: 1; }
+    .atsx-date-picker-period-month { display: inline-flex; align-items: center; gap: 8px; border: 1px solid #c9cdd4; border-radius: 4px; padding: 5px 10px; cursor: pointer; min-width: 210px; background: #fff; }
+    .atsx-date-picker-period-month-label { display: inline-flex; align-items: center; gap: 2px; min-width: 68px; color: #1f2329; cursor: pointer; padding: 2px 4px; border-radius: 3px; }
+    .atsx-date-picker-period-month-label:hover { background: #f2f3f5; }
+    .atsx-date-picker-period-line { width: 10px; height: 1px; background: #86909c; }
+    .atsx-date-picker-period-hidden-input { width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; position: absolute; pointer-events: none; }
+    .throne-biz-date-range-picker-wrapper { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #c9cdd4; border-radius: 4px; padding: 4px 8px; background: #fff; }
+    .ud__picker, .atsx-date-picker { display: inline-flex; align-items: center; }
+    input.ud__native-input, input.atsx-input { border: 1px solid #c9cdd4; border-radius: 4px; padding: 4px 8px; width: 130px; }
+    .throne-biz-date-range-picker-wrapper input.ud__native-input { border: 0; width: 100px; }
+    .pair-row { display: inline-flex; align-items: center; gap: 8px; }
+    .ud__picker-panel, .atsx-date-picker-panel, .atsx-date-picker-period-month-dropdown, .atsx-calendar-picker-container {
+      position: fixed; right: 20px; top: 20px; z-index: 9999; background: #fff; border: 1px solid #c9cdd4;
+      border-radius: 6px; padding: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.12);
+    }
+    .panel-row { display: flex; gap: 14px; }
+    .ud__picker-header, .atsx-calendar-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; }
+    .month-grid { display: grid; grid-template-columns: repeat(3, 46px); gap: 4px; }
+    .col-list { max-height: 160px; overflow: auto; border: 1px solid #eee; padding: 4px; min-width: 56px; }
+    .col-item { padding: 3px 6px; cursor: pointer; border-radius: 3px; text-align: center; }
+    .col-item:hover, .col-item.active { background: #e8f3ff; color: #3370ff; }
+    .ud__picker-cell, .atsx-calendar-month-panel-cell { padding: 4px; text-align: center; cursor: pointer; border-radius: 3px; }
+    .ud__picker-cell:hover, .atsx-calendar-month-panel-cell:hover { background: #e8f3ff; }
+    .ud__checkbox-wrapper { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; margin-left: 8px; cursor: pointer; }
+  </style>
+</head>
+<body>
+<form>
+  <div class="applyFormModuleWrapper">
+    <div class="applyFormModuleWrapper-left"><p class="applyFormModuleWrapper-text">项目经历</p></div>
+    <div class="applyFormModuleWrapper-right">
+
+      <!-- 变体 1a: 真实 lightwheel.jobs.feishu.cn DOM：无可见 input，只有两个 period-month-label + hidden input，点开双月历面板 -->
+      <div class="resumeEditForm-item resumeEditForm-project" id="blk-1a">
+        <div class="atsx-row atsx-form-item">
+          <div class="atsx-col atsx-form-item-label"><label for="project[1].name">项目名称</label></div>
+          <div class="atsx-col atsx-form-item-control-wrapper"><input id="p0-name" class="atsx-input" placeholder="请输入"></div>
+        </div>
+        <div class="atsx-row atsx-form-item">
+          <div class="atsx-col atsx-form-item-label"><label for="project[1].period">起止时间</label></div>
+          <div class="atsx-col atsx-form-item-control-wrapper">
+            <div class="atsx-form-item-control">
+              <span class="atsx-form-item-children">
+                <div class="atsx-date-picker atsx-date-picker-period-month" id="p0-period">
+                  <div class="atsx-date-picker-period-month-label" id="p0-start-lbl">
+                    <span class="atsx-date-picker-period-month-label-value atsx-date-picker-period-month-label-year" data-cy="year">YYYY</span>
+                    <span class="atsx-date-picker-period-month-label-separator">-</span>
+                    <span class="atsx-date-picker-period-month-label-value atsx-date-picker-period-month-label-month" data-cy="month">MM</span>
+                  </div>
+                  <div class="atsx-date-picker-period-line"></div>
+                  <div class="atsx-date-picker-period-month-label" id="p0-end-lbl">
+                    <span class="atsx-date-picker-period-month-label-value atsx-date-picker-period-month-label-year" data-cy="year">YYYY</span>
+                    <span class="atsx-date-picker-period-month-label-separator">-</span>
+                    <span class="atsx-date-picker-period-month-label-value atsx-date-picker-period-month-label-month" data-cy="month">MM</span>
+                  </div>
+                  <input class="atsx-date-picker-period-hidden-input" id="p0-hidden">
+                </div>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 变体 1b: 真实 period-month DOM，点开两列滚动年/月列表 + 确定按钮 -->
+      <div class="resumeEditForm-item resumeEditForm-project" id="blk-1b">
+        <div class="atsx-row atsx-form-item">
+          <div class="atsx-col atsx-form-item-label"><label for="project[2].name">项目名称</label></div>
+          <div class="atsx-col atsx-form-item-control-wrapper"><input id="p1-name" class="atsx-input" placeholder="请输入"></div>
+        </div>
+        <div class="atsx-row atsx-form-item">
+          <div class="atsx-col atsx-form-item-label"><label for="project[2].period">起止时间</label></div>
+          <div class="atsx-col atsx-form-item-control-wrapper">
+            <div class="atsx-form-item-control">
+              <span class="atsx-form-item-children">
+                <div class="atsx-date-picker atsx-date-picker-period-month" id="p1-period">
+                  <div class="atsx-date-picker-period-month-label" id="p1-start-lbl">开始时间</div>
+                  <div class="atsx-date-picker-period-line"></div>
+                  <div class="atsx-date-picker-period-month-label" id="p1-end-lbl">结束时间</div>
+                  <input class="atsx-date-picker-period-hidden-input" id="p1-hidden">
+                </div>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 变体 2: throne-biz-date-range-picker-wrapper + readonly input + 单连字符 .ud__picker-panel -->
+      <div class="apply-form-array-card" id="blk-2">
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>项目名称</label></div>
+          <div class="ud-formily-item-control"><input id="p2-name" class="ud__native-input"></div>
+        </div>
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>起止时间</label></div>
+          <div class="ud-formily-item-control">
+            <div class="throne-biz-date-range-picker-wrapper" id="p2-range">
+              <div class="throne-biz-date-range-picker-input"><div class="ud__input"><input id="p2-start" class="ud__native-input" readonly></div></div>
+              <div class="throne-biz-date-range-picker-rangeInput-seperator">-</div>
+              <div class="throne-biz-date-range-picker-input"><div class="ud__input"><input id="p2-end" class="ud__native-input" readonly></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 变体 3: 并排两个独立的 .ud__picker（中间「至」），readonly + 单连字符 .ud__picker-panel -->
+      <div class="apply-form-array-card" id="blk-3">
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>项目名称</label></div>
+          <div class="ud-formily-item-control"><input id="p3-name" class="ud__native-input"></div>
+        </div>
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>项目时间</label></div>
+          <div class="ud-formily-item-control pair-row">
+            <div class="ud__picker"><input id="p3-start" class="ud__picker-input ud__native-input" readonly placeholder="YYYY-MM"></div>
+            <span>至</span>
+            <div class="ud__picker"><input id="p3-end" class="ud__picker-input ud__native-input" readonly placeholder="YYYY-MM"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 变体 4: 并排两个独立的 .atsx-date-picker（英文月份 Jan..Dec，readonly） -->
+      <div class="resumeEditForm-item resumeEditForm-project" id="blk-4">
+        <div class="atsx-row atsx-form-item">
+          <div class="atsx-col atsx-form-item-label"><label>项目名称</label></div>
+          <div class="atsx-col atsx-form-item-control-wrapper"><input id="p4-name" class="atsx-input"></div>
+        </div>
+        <div class="atsx-row atsx-form-item">
+          <div class="atsx-col atsx-form-item-label"><label>项目起止时间</label></div>
+          <div class="atsx-col atsx-form-item-control-wrapper pair-row">
+            <div class="atsx-date-picker"><input id="p4-start" class="atsx-input" readonly placeholder="YYYY-MM"></div>
+            <span>至</span>
+            <div class="atsx-date-picker"><input id="p4-end" class="atsx-input" readonly placeholder="YYYY-MM"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 变体 5: throne-biz-date-range-picker-wrapper 内含 .ud__checkbox「至今」，半填失焦会清空 -->
+      <div class="apply-form-array-card" id="blk-5">
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>项目名称</label></div>
+          <div class="ud-formily-item-control"><input id="p5-name" class="ud__native-input"></div>
+        </div>
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>起止时间</label></div>
+          <div class="ud-formily-item-control">
+            <div class="throne-biz-date-range-picker-wrapper" id="p5-range">
+              <div class="throne-biz-date-range-picker-input"><div class="ud__input"><input id="p5-start" class="ud__native-input"></div></div>
+              <div class="throne-biz-date-range-picker-rangeInput-seperator">-</div>
+              <div class="throne-biz-date-range-picker-input"><div class="ud__input"><input id="p5-end" class="ud__native-input"></div></div>
+              <label class="ud__checkbox-wrapper"><span class="ud__checkbox"><input type="checkbox" id="p5-until"></span><span>至今</span></label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 变体 6: 真实 period-month DOM + 结束时间弹层内含「至今」按钮 -->
+      <div class="resumeEditForm-item resumeEditForm-project" id="blk-6">
+        <div class="atsx-row atsx-form-item">
+          <div class="atsx-col atsx-form-item-label"><label for="project[7].name">项目名称</label></div>
+          <div class="atsx-col atsx-form-item-control-wrapper"><input id="p6-name" class="atsx-input" placeholder="请输入"></div>
+        </div>
+        <div class="atsx-row atsx-form-item">
+          <div class="atsx-col atsx-form-item-label"><label for="project[7].period">起止时间</label></div>
+          <div class="atsx-col atsx-form-item-control-wrapper">
+            <div class="atsx-date-picker atsx-date-picker-period-month" id="p6-period">
+              <div class="atsx-date-picker-period-month-label" id="p6-start-lbl">
+                <span class="atsx-date-picker-period-month-label-value atsx-date-picker-period-month-label-year" data-cy="year"></span>
+                <span class="atsx-date-picker-period-month-label-separator"></span>
+                <span class="atsx-date-picker-period-month-label-value atsx-date-picker-period-month-label-month" data-cy="month"></span>
+              </div>
+              <div class="atsx-date-picker-period-line"></div>
+              <div class="atsx-date-picker-period-month-label" id="p6-end-lbl">
+                <span class="atsx-date-picker-period-month-label-value atsx-date-picker-period-month-label-year" data-cy="year"></span>
+                <span class="atsx-date-picker-period-month-label-separator"></span>
+                <span class="atsx-date-picker-period-month-label-value atsx-date-picker-period-month-label-month" data-cy="month"></span>
+              </div>
+              <input class="atsx-date-picker-period-hidden-input" id="p6-hidden">
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</form>
+
+<script>
+const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const closePanels = () => document.querySelectorAll(".atsx-date-picker-panel, .atsx-date-picker-period-month-dropdown, .ud__picker-panel, .atsx-calendar-picker-container").forEach((n) => n.remove());
+
+function setPeriodLabelSpans(lbl, y, m) {
+  const ys = lbl.querySelector('[data-cy="year"]');
+  const ms = lbl.querySelector('[data-cy="month"]');
+  const sep = lbl.querySelector('.atsx-date-picker-period-month-label-separator');
+  if (ys && ms) {
+    ys.textContent = String(y);
+    if (sep) sep.textContent = "-";
+    ms.textContent = String(m).padStart(2, "0");
+  } else {
+    lbl.textContent = `${y}-${String(m).padStart(2, "0")}`;
+  }
+}
+
+// 变体 1a：点击任一 period-month-label 弹出双月历面板
+(function wire1a() {
+  const wrap = document.getElementById("p0-period");
+  const startLbl = document.getElementById("p0-start-lbl");
+  const endLbl = document.getElementById("p0-end-lbl");
+  const hidden = document.getElementById("p0-hidden");
+  let sVal = "", eVal = "";
+  const makeSide = (initYear, onPick) => {
+    let year = initYear;
+    const panel = document.createElement("div");
+    panel.className = "atsx-date-picker-month-panel";
+    const hdr = document.createElement("div");
+    hdr.className = "atsx-calendar-header";
+    const prev = document.createElement("button"); prev.type = "button"; prev.className = "atsx-date-picker-super-prev-btn"; prev.textContent = "«";
+    const title = document.createElement("span"); title.className = "atsx-date-picker-header-view"; title.textContent = `${year}年`;
+    const next = document.createElement("button"); next.type = "button"; next.className = "atsx-date-picker-super-next-btn"; next.textContent = "»";
+    prev.onclick = () => { year--; title.textContent = `${year}年`; };
+    next.onclick = () => { year++; title.textContent = `${year}年`; };
+    hdr.append(prev, title, next);
+    const tbl = document.createElement("table");
+    const tbody = document.createElement("tbody");
+    const tr = document.createElement("tr");
+    tbl.className = "month-grid";
+    for (let m = 1; m <= 12; m++) {
+      const td = document.createElement("td");
+      td.className = "atsx-date-picker-cell";
+      td.innerHTML = `<a>${m}月</a>`;
+      td.onclick = () => onPick(year, m);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+    tbl.appendChild(tbody);
+    panel.append(hdr, tbl);
+    return panel;
+  };
+  const open = () => {
+    closePanels();
+    const pop = document.createElement("div");
+    pop.className = "atsx-date-picker-panel";
+    const row = document.createElement("div");
+    row.className = "panel-row";
+    row.append(
+      makeSide(2026, (y, m) => { sVal = `${y}-${String(m).padStart(2, "0")}`; setPeriodLabelSpans(startLbl, y, m); hidden.value = `${sVal}~${eVal}`; }),
+      makeSide(2026, (y, m) => { eVal = `${y}-${String(m).padStart(2, "0")}`; setPeriodLabelSpans(endLbl, y, m); hidden.value = `${sVal}~${eVal}`; if (sVal) pop.remove(); }),
+    );
+    pop.appendChild(row);
+    document.body.appendChild(pop);
+  };
+  wrap.addEventListener("click", open);
+})();
+
+// 变体 1b：点击 start/end label 弹出两列滚动年/月列表 + 确定按钮
+(function wire1b() {
+  const openColPicker = (lbl, hidden) => {
+    closePanels();
+    const pop = document.createElement("div");
+    pop.className = "atsx-date-picker-period-month-dropdown";
+    let selY = null, selM = null;
+    const row = document.createElement("div"); row.className = "panel-row";
+    const yCol = document.createElement("div"); yCol.className = "col-list atsx-date-picker-year-list";
+    for (let y = 2020; y <= 2027; y++) {
+      const it = document.createElement("div"); it.className = "col-item"; it.textContent = `${y}年`;
+      it.onclick = () => { selY = y; yCol.querySelectorAll(".col-item").forEach((n) => n.classList.remove("active")); it.classList.add("active"); };
+      yCol.appendChild(it);
+    }
+    const mCol = document.createElement("div"); mCol.className = "col-list atsx-date-picker-month-list";
+    for (let m = 1; m <= 12; m++) {
+      const it = document.createElement("div"); it.className = "col-item"; it.textContent = `${String(m).padStart(2, "0")}月`;
+      it.onclick = () => { selM = m; mCol.querySelectorAll(".col-item").forEach((n) => n.classList.remove("active")); it.classList.add("active"); };
+      mCol.appendChild(it);
+    }
+    const ok = document.createElement("button"); ok.type = "button"; ok.textContent = "确定"; ok.className = "atsx-btn-primary";
+    ok.onclick = () => {
+      if (selY && selM) { setPeriodLabelSpans(lbl, selY, selM); hidden.value = `${selY}-${String(selM).padStart(2, "0")}`; pop.remove(); }
+    };
+    row.append(yCol, mCol);
+    pop.append(row, ok);
+    document.body.appendChild(pop);
+  };
+  document.getElementById("p1-start-lbl").addEventListener("click", (e) => { e.stopPropagation(); openColPicker(e.currentTarget, document.getElementById("p1-hidden")); });
+  document.getElementById("p1-end-lbl").addEventListener("click", (e) => { e.stopPropagation(); openColPicker(e.currentTarget, document.getElementById("p1-hidden")); });
+})();
+
+// 变体 2：throne-biz-date-range-picker-wrapper + readonly + 单连字符 .ud__picker-panel
+(function wire2() {
+  const s = document.getElementById("p2-start");
+  const e = document.getElementById("p2-end");
+  const openUdRange = () => {
+    closePanels();
+    const pop = document.createElement("div");
+    pop.className = "ud__picker-panel";
+    let step = 0;
+    let year = 2026;
+    const hdr = document.createElement("div"); hdr.className = "ud__picker-header";
+    const prev = document.createElement("button"); prev.type = "button"; prev.className = "ud__picker-super-prev-btn"; prev.textContent = "«";
+    const view = document.createElement("span"); view.className = "ud__picker-header-view"; view.textContent = `${year}年`;
+    const next = document.createElement("button"); next.type = "button"; next.className = "ud__picker-super-next-btn"; next.textContent = "»";
+    prev.onclick = () => { year--; view.textContent = `${year}年`; };
+    next.onclick = () => { year++; view.textContent = `${year}年`; };
+    hdr.append(prev, view, next);
+    const grid = document.createElement("div"); grid.className = "ud__picker-month-panel month-grid";
+    for (let m = 1; m <= 12; m++) {
+      const cell = document.createElement("div");
+      cell.className = "ud__picker-cell";
+      cell.innerHTML = `<div class="ud__picker-cell-inner">${m}月</div>`;
+      cell.onclick = () => {
+        const val = `${year}-${String(m).padStart(2, "0")}`;
+        if (step === 0) { s.__commitDate ? s.__commitDate(val) : (s.value = val); step = 1; }
+        else { e.__commitDate ? e.__commitDate(val) : (e.value = val); pop.remove(); }
+      };
+      grid.appendChild(cell);
+    }
+    pop.append(hdr, grid);
+    document.body.appendChild(pop);
+  };
+  s.addEventListener("click", openUdRange);
+  e.addEventListener("click", openUdRange);
+})();
+
+// 变体 3：并排两个独立 .ud__picker（单连字符面板）
+function wireUdSingle(input) {
+  input.addEventListener("click", () => {
+    closePanels();
+    const pop = document.createElement("div");
+    pop.className = "ud__picker-panel";
+    let year = 2026;
+    const hdr = document.createElement("div"); hdr.className = "ud__picker-header";
+    const prev = document.createElement("button"); prev.type = "button"; prev.className = "ud__picker-header-super-prev-btn"; prev.textContent = "«";
+    const view = document.createElement("span"); view.className = "ud__picker-year-btn"; view.textContent = `${year}年`;
+    const next = document.createElement("button"); next.type = "button"; next.className = "ud__picker-header-super-next-btn"; next.textContent = "»";
+    prev.onclick = () => { year--; view.textContent = `${year}年`; };
+    next.onclick = () => { year++; view.textContent = `${year}年`; };
+    hdr.append(prev, view, next);
+    const grid = document.createElement("div"); grid.className = "ud__picker-month-panel month-grid";
+    for (let m = 1; m <= 12; m++) {
+      const cell = document.createElement("div");
+      cell.className = "ud__picker-cell";
+      cell.innerHTML = `<div class="ud__picker-cell-inner">${m}月</div>`;
+      cell.onclick = () => { const v = `${year}-${String(m).padStart(2, "0")}`; input.__commitDate ? input.__commitDate(v) : (input.value = v); pop.remove(); };
+      grid.appendChild(cell);
+    }
+    pop.append(hdr, grid);
+    document.body.appendChild(pop);
+  });
+}
+wireUdSingle(document.getElementById("p3-start"));
+wireUdSingle(document.getElementById("p3-end"));
+
+// 变体 4：并排两个 .atsx-date-picker（英文 Jan..Dec）
+function wireAtsxEnSingle(input) {
+  input.addEventListener("click", () => {
+    closePanels();
+    const pop = document.createElement("div");
+    pop.className = "atsx-calendar-picker-container";
+    let year = 2026;
+    pop.innerHTML = `<div class="atsx-calendar-month-panel"><div class="atsx-calendar-header"><button type="button" class="atsx-calendar-month-panel-prev-year-btn">&lt;</button><span class="atsx-calendar-month-panel-year-select-content">${year}</span><button type="button" class="atsx-calendar-month-panel-next-year-btn">&gt;</button></div><table><tbody><tr>${EN_MONTHS.map((label) => `<td class="atsx-calendar-month-panel-cell"><a>${label}</a></td>`).join("")}</tr></tbody></table></div>`;
+    pop.querySelector(".atsx-calendar-month-panel-prev-year-btn").onclick = () => { year--; pop.querySelector(".atsx-calendar-month-panel-year-select-content").textContent = String(year); };
+    pop.querySelector(".atsx-calendar-month-panel-next-year-btn").onclick = () => { year++; pop.querySelector(".atsx-calendar-month-panel-year-select-content").textContent = String(year); };
+    pop.querySelectorAll("td.atsx-calendar-month-panel-cell").forEach((cell, idx) => {
+      cell.onclick = () => { const v = `${year}-${String(idx + 1).padStart(2, "0")}`; input.__commitDate ? input.__commitDate(v) : (input.value = v); pop.remove(); };
+    });
+    document.body.appendChild(pop);
+  });
+}
+wireAtsxEnSingle(document.getElementById("p4-start"));
+wireAtsxEnSingle(document.getElementById("p4-end"));
+
+// 变体 5：throne-biz-date-range-picker-wrapper + 内置 .ud__checkbox「至今」，未勾至今且只填开始时失焦清空
+(function wire5() {
+  const s = document.getElementById("p5-start");
+  const e = document.getElementById("p5-end");
+  const u = document.getElementById("p5-until");
+  const range = document.getElementById("p5-range");
+  u.addEventListener("change", () => { e.disabled = u.checked; if (u.checked) e.value = ""; });
+  range.addEventListener("focusout", () => {
+    setTimeout(() => {
+      if (!u.checked && (!s.value || !e.value)) s.value = "";
+    }, 0);
+  });
+})();
+
+// 变体 6：period-month + 弹层内含「至今」按钮
+(function wire6() {
+  const startLbl = document.getElementById("p6-start-lbl");
+  const endLbl = document.getElementById("p6-end-lbl");
+  const hidden = document.getElementById("p6-hidden");
+  const open = (lbl, allowUntilNow) => {
+    closePanels();
+    const pop = document.createElement("div");
+    pop.className = "atsx-date-picker-period-month-dropdown";
+    let year = 2026;
+    const hdr = document.createElement("div"); hdr.className = "atsx-calendar-header";
+    const prev = document.createElement("button"); prev.type = "button"; prev.className = "atsx-date-picker-super-prev-btn"; prev.textContent = "«";
+    const view = document.createElement("span"); view.className = "atsx-date-picker-header-view"; view.textContent = `${year}年`;
+    const next = document.createElement("button"); next.type = "button"; next.className = "atsx-date-picker-super-next-btn"; next.textContent = "»";
+    prev.onclick = () => { year--; view.textContent = `${year}年`; };
+    next.onclick = () => { year++; view.textContent = `${year}年`; };
+    hdr.append(prev, view, next);
+    const grid = document.createElement("div"); grid.className = "atsx-date-picker-month-panel month-grid";
+    for (let m = 1; m <= 12; m++) {
+      const cell = document.createElement("div");
+      cell.className = "atsx-date-picker-cell";
+      cell.textContent = `${m}月`;
+      cell.onclick = () => { setPeriodLabelSpans(lbl, year, m); hidden.value = `${year}-${String(m).padStart(2, "0")}`; pop.remove(); };
+      grid.appendChild(cell);
+    }
+    pop.append(hdr, grid);
+    if (allowUntilNow) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "至今";
+      btn.onclick = () => { lbl.textContent = "至今"; hidden.value = "present"; pop.remove(); };
+      pop.appendChild(btn);
+    }
+    document.body.appendChild(pop);
+  };
+  startLbl.addEventListener("click", (ev) => { ev.stopPropagation(); open(startLbl, false); });
+  endLbl.addEventListener("click", (ev) => { ev.stopPropagation(); open(endLbl, true); });
+})();
+
+// 模拟真实 React readonly 日期框：直接向 input 写入值会被忽略/失焦清空，必须点选日历面板
+document.querySelectorAll("input[readonly]").forEach((inp) => {
+  let committed = "";
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  inp.dataset.cpRo = "1";
+  const revert = () => { if (inp.value !== committed) setter.call(inp, committed); };
+  inp.addEventListener("input", revert);
+  inp.addEventListener("change", revert);
+  inp.addEventListener("focusout", revert);
+  inp.__commitDate = (v) => { committed = v; setter.call(inp, v); };
+});
+
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePanels(); });
+</script>
+</body>
+</html>

@@ -595,10 +595,12 @@ test("v77 Embedded browser reliability & intelligence: tab profile sync, preview
   assert.match(coreSrc, /CITY_TO_PROVINCE/);
   assert.match(coreSrc, /async function pickModernCalendar\(/);
 
-  // 3. field-mapping route accepts idNumber/idType/passportNumber/custom:* and filters per-row
+  // 3. field-mapping route imports unified PROFILE_REF_REGEX and filters per-row
   const mapRouteSrc = fs.readFileSync(path.join(__dirname, "../src/app/api/desktop-browser/field-mapping/route.ts"), "utf8");
-  assert.match(mapRouteSrc, /idType\|idNumber\|passportNumber\|custom:/);
+  assert.match(mapRouteSrc, /import\s*\{\s*PROFILE_REF_REGEX\s*\}\s*from\s*"@\/lib\/autofill-readiness"/);
   assert.match(mapRouteSrc, /validMappings/);
+  const readinessSrc = fs.readFileSync(path.join(__dirname, "../src/lib/autofill-readiness.ts"), "utf8");
+  assert.match(readinessSrc, /export const PROFILE_REF_REGEX/);
 
   // 4. resumeUploadName treats default "我" as empty
   const resumeUsedSrc = fs.readFileSync(path.join(__dirname, "../src/lib/resume-used.ts"), "utf8");

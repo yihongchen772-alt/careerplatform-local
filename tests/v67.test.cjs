@@ -29,6 +29,14 @@ function loadTs(relFile, mocks = {}) {
           : `${sub}/index.ts`;
         return loadTs(candidate, mocks);
       }
+      if (id.startsWith("./") || id.startsWith("../")) {
+        const base = path.resolve(path.dirname(abs), id);
+        for (const cand of [base, `${base}.ts`, `${base}.cjs`]) {
+          if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+            return cand.endsWith(".ts") ? loadTs(path.relative(path.resolve(__dirname, ".."), cand), mocks) : require(cand);
+          }
+        }
+      }
       return require(id);
     },
     console,
