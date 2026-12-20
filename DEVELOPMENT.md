@@ -345,15 +345,20 @@ npm run electron:build
   7-Zip 打包失败的问题——`.bin` 其实运行时用不上，直接从打包清单里去掉了），
   但只验证到"打得出包"，没有 Windows 机器实际装过、跑过，安装体验/运行
   是否顺畅没有第一手验证。
-- **Windows 必须显式指定架构**：electron-builder 默认跟随**打包机器**的架构，
-  在 Apple Silicon 的 Mac 上打出来的是 win-arm64 安装包——绝大多数 Windows
-  PC（Intel/AMD）根本装不上。所以 `build.win.target` 里显式写了
-  `arch: ["x64", "arm64"]`，产物文件名也带上架构后缀避免拿错。已用
-  `file` 读 PE 头核对过：x64 包是 `x86-64`，arm64 包是 `Aarch64`。
+- **Windows 仅构建 `win-x64`**：electron-builder 默认跟随打包机器的架构，
+  所以在 `electron-builder.cjs` 的 `build.win.target` 里显式指定了
+  `arch: ["x64"]`，只产出面向主流 Intel/AMD PC 的 `JobCompass-*-win-x64.exe`
+  （不再单独构建 `win-arm64`），产物文件名带架构后缀避免拿错。GitHub Actions
+  发布流程会在 Windows x64 runner 上直接构建并校验。
 - **首次启动稍慢**：第一次打开要跑数据库迁移，正常几秒内完成；如果卡住
   很久说明迁移失败了，看不到界面的话可以在终端跑 `npm run electron:dev`
   看具体报错。
-- **没有自动更新机制**：以后代码改了，得重新打包、重新安装，不会自动推送更新。
+- **自动更新机制分平台实现**：Windows（NSIS `win-x64`）已接入 `electron-updater`
+  （基于 GitHub Releases 的 `latest.yml` 与 `.exe.blockmap` 差分包），支持在软件内
+  检查更新、下载并一键重启安装；macOS（`mac-arm64` DMG）目前采用 ad-hoc 签名
+  （`identity: "-"`，未做 Developer ID 签名与苹果公证），无法在应用内自动替换安装，
+  检测到新版本时会提示并打开新版 DMG 下载，手动拖入「应用程序」覆盖即可。两端更新
+  都会保留本地 `careerplatform` 数据目录中的全部数据库、附件与密钥。
 - **免费版 Gemini 的联网搜索额度极少**：实测 Google 对联网搜索（Search
   grounding）单独计量，额度远小于普通调用——同一个 Key、同一时刻，普通生成
   1.3 秒正常返回，而 4 个模型做联网搜索全部 429。**换模型没用**，卡的是能力
