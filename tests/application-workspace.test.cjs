@@ -32,7 +32,7 @@ function fillFixture() {
   return { adapter, writes, fields, plan: () => plan, uploads: () => uploads, move: () => { active = false; } };
 }
 test('preview makes no writes; AI needs selection; explicit row mapping still preserves later edits', async () => {
-  const f = fillFixture(); const preview = await core.runAutofillCore(f.adapter, 'resume', { mode: 'preview', positionId: 'job', modules: ['education', 'questions', 'resume'] });
+  const f = fillFixture(); const preview = await core.runAutofillCore(f.adapter, 'resume', { mode: 'preview', aiMode: 'fill', positionId: 'job', modules: ['education', 'questions', 'resume'] });
   assert.equal(preview.phase, 'preview'); assert.equal(f.writes.length, 0); assert.equal(f.uploads(), 0);
   assert.equal(preview.plan.proposals.find((p) => p.id === 'f1').selected, false); assert.equal(preview.plan.proposals.find((p) => p.id === 'f2').eligible, false);
   const secondSchool = preview.plan.choices.find((choice) => choice.value === '大学乙');
@@ -45,9 +45,9 @@ test('expired, navigated, or oversize preview cannot write or attach files', asy
 });
 test('preview survives scanner IDs changing; rewrites preserve manual drafts but regenerate unedited suggestions', async () => {
   const f = fillFixture(); f.fields.forEach((field) => { field.resultKey = field.mappingKey || field.id; });
-  let preview = await core.runAutofillCore(f.adapter, 'resume', { mode: 'preview' });
+  let preview = await core.runAutofillCore(f.adapter, 'resume', { mode: 'preview', aiMode: 'fill' });
   const edits = preview.plan.proposals.map((p) => ({ ...p, ...(p.id === 'f0' ? { value: '手动学校', ref: '', edited: true } : {}) }));
-  preview = await core.runAutofillCore(f.adapter, 'resume', { mode: 'preview', regenerate: true, previewEdits: edits });
+  preview = await core.runAutofillCore(f.adapter, 'resume', { mode: 'preview', aiMode: 'fill', regenerate: true, previewEdits: edits });
   assert.equal(preview.plan.proposals.find((p) => p.id === 'f0').value, '手动学校');
   f.fields.forEach((field) => { field.id = `live-${field.id}`; });
   const applied = await core.applyAutofillPlan(f.adapter, { planId: preview.plan.id, approved: [{ id: 'f1', value: '核对答案' }] });

@@ -44,6 +44,7 @@ function updateScope() {
   $("scope-summary").textContent = `填写范围：${selected.length === total ? "全部模块" : single || `${selected.length} 个模块`}`;
   $("fill").textContent = selected.length === total ? "一键填写这一页" : "填写所选模块";
   $("fill").disabled = filling || !selected.length;
+  if ($("fill-ai")) $("fill-ai").disabled = filling || !selected.length;
   if ($("region-fill")) $("region-fill").disabled = filling;
   $("cancel").hidden = !filling;
 }
@@ -304,7 +305,7 @@ $("scope-none").addEventListener("click", () => {
   void saveScope();
 });
 
-$("fill").addEventListener("click", async () => {
+async function runPopupFill(aiMode, forceRefill = false) {
   const modules = fillModules();
   if (!modules.length) { message("请先在「填写范围」里至少勾选一个模块", "error"); return; }
   // Cross-origin iframes (北森/Moka forms are often embedded) need host
@@ -313,15 +314,32 @@ $("fill").addEventListener("click", async () => {
   await chrome.permissions.request({ origins: ["https://*/*", "http://*/*"] }).catch(() => false);
   filling = true;
   updateScope();
-  message("正在读取页面…");
+  message(
+    forceRefill
+      ? "正在清掉上次自动填入的内容并重填…"
+      : aiMode === "fill"
+        ? "正在调用 AI 补填剩余空白字段…"
+        : "正在本地填写（0 API，不调用 AI）…"
+  );
   try {
-    await send("fill", { resumeVersionId: $("resume").value || undefined, variantId: $("variant").value || undefined, expandBlocks: $("expand").checked, saveBlocks: $("expand").checked && $("saveBlocks").checked, modules });
+    await send("fill", {
+      aiMode,
+      ...(forceRefill ? { forceRefill: true } : {}),
+      resumeVersionId: $("resume").value || undefined,
+      variantId: $("variant").value || undefined,
+      expandBlocks: $("expand").checked,
+      saveBlocks: $("expand").checked && $("saveBlocks").checked,
+      modules,
+    });
   } catch (err) {
     message(err.message, "error");
     filling = false;
     updateScope();
   }
-});
+}
+
+$("fill").addEventListener("click", () => runPopupFill("cache"));
+$("fill-ai")?.addEventListener("click", () => runPopupFill("fill"));
 
 $("region-fill").addEventListener("click", async () => {
   await chrome.permissions.request({ origins: ["https://*/*", "http://*/*"] }).catch(() => false);
@@ -330,6 +348,7 @@ $("region-fill").addEventListener("click", async () => {
   message("请在网页上拖动鼠标框选要填写的区域（按 Esc 取消）…");
   try {
     await send("regionFill", {
+      aiMode: "cache",
       resumeVersionId: $("resume").value || undefined,
       variantId: $("variant").value || undefined,
       modules: fillModules(),
@@ -381,21 +400,7 @@ $("undo-fill").addEventListener("click", async () => {
   }
 });
 
-$("refill").addEventListener("click", async () => {
-  const modules = fillModules();
-  if (!modules.length) { message("请先在「填写范围」里至少勾选一个模块", "error"); return; }
-  await chrome.permissions.request({ origins: ["https://*/*", "http://*/*"] }).catch(() => false);
-  filling = true;
-  updateScope();
-  message("正在清掉上次自动填入的内容并重填…");
-  try {
-    await send("fill", { forceRefill: true, resumeVersionId: $("resume").value || undefined, variantId: $("variant").value || undefined, expandBlocks: $("expand").checked, saveBlocks: $("expand").checked && $("saveBlocks").checked, modules });
-  } catch (err) {
-    message(err.message, "error");
-    filling = false;
-    updateScope();
-  }
-});
+$("refill").addEventListener("click", () => runPopupFill("cache", true));
 
 $("cancel").addEventListener("click", () => send("cancel").catch((err) => message(err.message, "error")));
 
@@ -651,7 +656,14 @@ function renderPlan(plan) {
   const uploadAtt = document.createElement("input"); uploadAtt.type = "checkbox"; uploadAtt.checked = plan.uploadAttachments !== false; const uploadAttLabel = document.createElement("label"); uploadAttLabel.className = "check"; uploadAttLabel.append(uploadAtt, document.createTextNode("自动附带证件照 / 成绩单 / 证明材料")); uploadAttLabel.hidden = plan.uploadAttachments === undefined; $("plan").appendChild(uploadAttLabel);
   const apply = document.createElement("button"); apply.className = "primary"; apply.textContent = "确认填写所选字段"; apply.onclick = async () => { const oversize = previewRows.find((p) => p.selected && p.maxLength && p.value.length > p.maxLength); if (oversize) return message(`「${oversize.label}」超过 ${oversize.maxLength} 字，请缩短后再填`, "error"); filling = true; updateScope(); apply.disabled = true; await send("fill", { mode: "apply", planId: plan.id, approved: previewRows.filter((p) => p.selected && p.eligible).map(({ id, value, ref, remember }) => ({ id, value, ref, remember })), uploadResume: upload.checked, uploadAttachments: plan.uploadAttachments !== undefined ? uploadAtt.checked : undefined }).catch((e) => { filling = false; updateScope(); message(e.message, "error"); }); }; $("plan").appendChild(apply); savePreviewDraft();
 }
-async function startPreview(extra = {}) { extra = { previewEdits: previewRows, ...extra }; await chrome.permissions.request({ origins: ["https://*/*", "http://*/*"] }).catch(() => false); filling = true; updateScope(); await send("fill", { mode: "preview", resumeVersionId: $("resume").value || undefined, variantId: $("variant").value || undefined, modules: fillModules(), positionId: $("job").value || undefined, answerLength: Number($("answer-length").value), ...extra }).catch((e) => { filling = false; updateScope(); message(e.message, "error"); }); }
+async function startPreview(extra = {}) {
+  const aiMode = extra.aiMode ?? (extra.regenerate ? "fill" : "cache");
+  extra = { previewEdits: previewRows, ...extra };
+  await chrome.permissions.request({ origins: ["https://*/*", "http://*/*"] }).catch(() => false);
+  filling = true;
+  updateScope();
+  await send("fill", { mode: "preview", aiMode, resumeVersionId: $("resume").value || undefined, variantId: $("variant").value || undefined, modules: fillModules(), positionId: $("job").value || undefined, answerLength: Number($("answer-length").value), ...extra }).catch((e) => { filling = false; updateScope(); message(e.message, "error"); });
+}
 $("preview").onclick = () => startPreview();
 $("sidepanel").onclick = () => chrome.sidePanel.open({ tabId: tab.id }).catch((e) => message(e.message, "error"));
 $("resume").addEventListener("change", loadAssistant); $("variant").addEventListener("change", loadAssistant);
@@ -931,6 +943,7 @@ $("batch-run").addEventListener("click", async () => {
   await chrome.permissions.request({ origins: ["https://*/*", "http://*/*"] }).catch(() => false);
   const res = await send("batchFill", {
     tabIds: ids,
+    aiMode: "cache",
     resumeVersionId: $("resume").value || undefined,
     variantId: $("variant").value || undefined,
     expandBlocks: $("expand").checked,

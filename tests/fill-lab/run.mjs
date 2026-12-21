@@ -146,6 +146,9 @@ async function runPage(browser, name, checks, { wait = 600, options = {}, page: 
       if (apiName.startsWith("profile")) return { ok: true, json: async () => { const copy = structuredClone(PROFILE); if (patchProfile) patchProfile(copy); return copy; } };
       if (apiName === "answer-questions") {
         const body = JSON.parse(init.body);
+        if (body.cacheOnly) {
+          return { ok: true, json: async () => ({ answers: [], aiSkipped: true, aiCallsMade: 0 }) };
+        }
         aiQuestions.push(...body.questions);
         return { ok: true, json: async () => ({ answers: fakeAi(body.questions) }) };
       }
@@ -159,13 +162,14 @@ async function runPage(browser, name, checks, { wait = 600, options = {}, page: 
     setPlan: async () => {},
     archiveScope: () => "page:v2:lab",
   };
+  const aiMode = process.env.AI_MODE === "off" || process.env.AI_MODE === "cache" || process.env.AI_MODE === "fill" ? process.env.AI_MODE : "fill";
   const started = Date.now();
-  let result = await core.runAutofillCore(adapter, "resume-1", { modules: core.AUTOFILL_MODULES || undefined, ...options });
+  let result = await core.runAutofillCore(adapter, "resume-1", { aiMode, modules: core.AUTOFILL_MODULES || undefined, ...options });
   if (between) {
     const note = await between(page);
     if (note) console.log("  中间步骤:", note);
     for (const f of page.frames()) await f.evaluate(`document.documentElement.setAttribute("data-cp-task", ${JSON.stringify(taskId)})`).catch(() => {});
-    result = await core.runAutofillCore(adapter, "resume-1", { modules: core.AUTOFILL_MODULES || undefined, ...options });
+    result = await core.runAutofillCore(adapter, "resume-1", { aiMode, modules: core.AUTOFILL_MODULES || undefined, ...options });
   }
   const elapsed = Date.now() - started;
   await page.waitForTimeout(300);

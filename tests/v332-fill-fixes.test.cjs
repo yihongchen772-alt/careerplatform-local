@@ -80,7 +80,7 @@ test("with no résumé chosen the AI still answers what the profile can't, from 
     },
     status() {}, uploadResume: async () => 0, getDrafts: () => [], setDrafts() {},
   };
-  const result = await core.runAutofillCore(adapter, undefined, {});
+  const result = await core.runAutofillCore(adapter, undefined, { aiMode: "fill" });
   assert.deepEqual(asked, ["c0-f1"]);
   assert.ok(writes.includes("c0-f1"));
   assert.doesNotMatch(result.message, /没选简历/);

@@ -2330,11 +2330,13 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         agreeTerms: options?.agreeTerms,
         uploadResume: options?.uploadResume,
         uploadAttachments: options?.uploadAttachments,
+        aiMode: options?.aiMode,
       }, () => true);
       if (viaJobPage) return tab.lastStatus || null;
     }
     return runAutofillOnTab(tab, resumeVersionId ?? tab.resumeVersionId, {
       ...(options || {}),
+      aiMode: options?.aiMode === "fill" || options?.aiMode === "off" || options?.aiMode === "cache" ? options.aiMode : "cache",
       forceRefill: true,
       allowBackground: activeId !== tab.id,
       variantId: options?.variantId ?? tab.variantId,
@@ -3299,8 +3301,10 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
         tab.variantId = resolvedVariantId;
         await rememberPreFill(tab);
         const fallbackJd = !options?.positionId && !tab.positionId && !options?.jdContext ? validJdPageForTab(tab, wc) : null;
+        const resolvedAiMode = options?.aiMode === "fill" || options?.aiMode === "off" || options?.aiMode === "cache" ? options.aiMode : "cache";
         result = await runAutofillCore(adapter, resolvedResumeId, {
           ...(options || {}),
+          aiMode: resolvedAiMode,
           variantId: resolvedVariantId,
           ...(fallbackJd ? { jdContext: { title: fallbackJd.title, url: fallbackJd.url, text: fallbackJd.text.slice(0, 6000) } } : {}),
         });
@@ -3356,6 +3360,10 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           deliberate: result.summary.deliberate || 0,
           uploaded: result.summary.uploaded || 0,
           uploadedNames: result.summary.uploadedAttachments || [],
+          aiMode: result.aiMode || result.summary.aiMode || "cache",
+          aiCalls: result.aiCalls ?? result.summary.aiCalls ?? 0,
+          aiSkippedCount: result.aiSkippedCount ?? result.summary.aiSkippedCount ?? 0,
+          unfilledForAi: result.unfilledForAi ?? result.summary.unfilledForAi ?? 0,
           message: status === "needs_login" ? "网页要求先登录账号" : result.message,
           updatedAt: Date.now(),
         };
@@ -3726,6 +3734,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
           agreeTerms: options.agreeTerms,
           uploadResume: options.uploadResume,
           uploadAttachments: options.uploadAttachments,
+          aiMode: options.aiMode,
         }, () => batchQueueToken === token);
         if (batchQueueToken !== token) break;
         if (viaJobPage) continue;
@@ -3778,10 +3787,12 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
 
   // `options.expandBlocks`: when the profile has more 教育/实习/项目 rows than
   // the page shows, silently press the page's own 添加 button and fill again (default on).
+  // `options.aiMode`: "off" | "cache" (default, 0 LLM calls) | "fill".
   handle("browser:autofill", async (_e, resumeVersionId, options) => {
     const tab = activeTab();
     if (!tab) return null;
-    const normalizedOptions = { ...(options || {}), expandBlocks: options?.expandBlocks !== false };
+    const aiMode = options?.aiMode === "fill" || options?.aiMode === "off" || options?.aiMode === "cache" ? options.aiMode : "cache";
+    const normalizedOptions = { ...(options || {}), aiMode, expandBlocks: options?.expandBlocks !== false };
     return runAutofillOnTab(tab, resumeVersionId, normalizedOptions);
   });
 
@@ -4631,6 +4642,7 @@ function setupBrowserViewIpc(mainWindow, serverPort) {
             agreeTerms: !!effectiveOpts.agreeTerms,
             uploadResume: effectiveOpts.uploadResume !== false,
             uploadAttachments: effectiveOpts.uploadAttachments !== false,
+            aiMode: effectiveOpts.aiMode === "fill" || effectiveOpts.aiMode === "off" || effectiveOpts.aiMode === "cache" ? effectiveOpts.aiMode : "cache",
           }).catch((err) => ({ phase: "error", message: err?.message || "填表失败" }));
           if (signal.aborted) break;
           if (fillResult?.phase === "error") {

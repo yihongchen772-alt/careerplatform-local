@@ -127,7 +127,7 @@ test("a selection made while AI is pending is preserved and reported as existing
     getDrafts: () => [],
     setDrafts: () => {},
   };
-  const result = await core.runAutofillCore(adapter, "resume-test");
+  const result = await core.runAutofillCore(adapter, "resume-test", { aiMode: "fill" });
   assert.equal(result.phase, "done");
   assert.match(statuses.find((s) => s.phase === "ai").message, /已验证填入/);
   assert.match(result.message, /1 个填写期间已有修改的字段已保留/);
@@ -264,7 +264,7 @@ test("profile fields are written before waiting for AI, and malformed or duplica
     uploadResume: async () => 0,
     getDrafts: () => [], setDrafts: () => {},
   };
-  const result = await core.runAutofillCore(adapter, "resume");
+  const result = await core.runAutofillCore(adapter, "resume", { aiMode: "fill" });
   assert.equal(result.phase, "done");
   assert.deepEqual(writes.map((p) => p.value), ["测试姓名", "有效回答"]);
   assert.equal(result.summary.filled, 2);
@@ -292,7 +292,7 @@ test("changing pages after profile filling stops AI writes and attachments", asy
     status: () => {}, uploadResume: async () => { uploads++; return 1; },
     getDrafts: () => [], setDrafts: () => {},
   };
-  const result = await core.runAutofillCore(adapter, "resume");
+  const result = await core.runAutofillCore(adapter, "resume", { aiMode: "fill" });
   assert.equal(result.phase, "error");
   assert.match(result.message, /页面或标签已切换/);
   assert.deepEqual(writes.map((p) => p.id), ["c0-f0"]);

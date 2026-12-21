@@ -572,9 +572,19 @@ function scanPageFields(prefix, readOnly = false, preserveIds = false, lightweig
       // sit above eight form items in the same block.
       // Moka section headers may carry an inline 「添加」 button inside the same header row.
       const stripSectionTail = (s) => String(s || "").replace(/\s*[+＋]?\s*(?:删除|移除|编辑|修改|添加|新增|remove|delete|edit|add)\s*$/i, "").trim();
+      const isSavedCardNode = (el, text) => {
+        if (!el || !text || el.matches("h1, h2, h3, h4, h5, h6") || el.querySelector("h1, h2, h3, h4, h5, h6")) return false;
+        if (/(?:19|20)\d{2}\s*[-./年]\s*\d{1,2}\s*[-–—~至到]\s*(?:(?:19|20)\d{2}\s*[-./年]\s*\d{1,2}|至今|现在|目前|present|current)/i.test(text)) return true;
+        return /[|｜]/.test(text) && /(?:编辑|删除|移除|修改|\bedit\b|\bdelete\b|\bremove\b)/i.test(text) && !/必填|选填|请填写|从最高学历|按时间/.test(text);
+      };
       while (sibling && textHops < 4 && scanned < 40) {
         if (!sibling.matches("input, select, textarea, button, label, .edu-edit-tip, .wanna-title__list") && !sibling.matches(FORM_ITEM_LABEL_WRAP) && !sibling.querySelector("input, select, textarea, .ivu-select, .ant-select, .el-select, .phoenix-select, .select-input, [class*='sd-Select-container']")) {
           const rawText = clean(sibling.textContent);
+          if (isSavedCardNode(sibling, rawText)) {
+            sibling = sibling.previousElementSibling;
+            scanned++;
+            continue;
+          }
           if (isHeadingText(rawText)) return stripSectionTail(rawText);
           const title = stripSectionTail(headerTitle(sibling, rawText));
           if (title) return title;
@@ -5509,6 +5519,26 @@ function expectedSalaryForField(p, field) {
   return p.expectedSalary || p.expectedSalaryMonthly || p.expectedSalaryAnnual || null;
 }
 
+function finalizeMultiChoice(field, rawVals, ref) {
+  const vals = Array.isArray(rawVals) ? rawVals : splitMultiValues(rawVals);
+  if (!vals.length) return null;
+  if (!Array.isArray(field.options) || !field.options.length) {
+    return { value: vals.join("、"), values: vals, ref };
+  }
+  const sem = getSemantics();
+  const matched = [];
+  for (const token of vals) {
+    let hit = null;
+    if (sem?.pickBestOption) {
+      const scored = sem.pickBestOption(token, field.options, { minScore: 0.72, ambiguityMargin: 0.06 });
+      if (scored.option) hit = scored.option;
+    }
+    if (!hit) hit = matchFieldOption(field, token);
+    if (hit && !matched.includes(hit)) matched.push(hit);
+  }
+  return matched.length ? { value: matched.join("、"), values: matched, ref } : null;
+}
+
 function matchMultiChoiceField(field, profile) {
   if (!field || !profile || isThirdPartyField(field) || field.agreement) return null;
   const hay = fieldHaystack(field);
@@ -5526,7 +5556,7 @@ function matchMultiChoiceField(field, profile) {
     return vals.length ? { value: vals.join("、"), values: vals, ref: "expatriationRegions" } : null;
   }
   // Skills / tools / tech stack
-  if (/技能|技术栈|擅长|掌握工具|编程语言|专业特长|skills?|tech\s*stack/i.test(hay) && !/语言|外语|证书/.test(hay)) {
+  if (/技能|技术栈|擅长|掌握工具|常用工具|开发工具|编程语言|专业特长|skills?|tech\s*stack/i.test(hay) && !/语言|外语|证书/.test(hay)) {
     const rawSkills = (profile.skills || []).map((s) => (typeof s === "string" ? s : s?.name || "")).filter(Boolean);
     const vals = splitMultiValues(rawSkills);
     return vals.length ? { value: vals.join("、"), values: vals, ref: "skills" } : null;
@@ -5595,6 +5625,7 @@ const BASIC_FIELD_RULES = [
   // resolveRepeatField below. Only the page-wide "最高学历" stays flat.
   // 「最高学历院校所在城市」 (中兴): where that school is, not the school.
   { keys: ["院校所在城市", "学校所在城市", "院校所在省市", "学校所在省市", "院校城市", "学校城市", "毕业院校所在地", "毕业学校所在地"], not: /国家|国别|country|户口|户籍|生源|是否/, get: (p, field) => { const level = degreeLevel(field?.label || ""); const row = (level && educationRows(p).find((item) => degreeLevel(item.degree) === level)) || highestEducation(p); return row ? row.location || row.city || schoolPlace(row.school) : null; } },
+  { keys: ["院校所在省份", "学校所在省份", "毕业院校所在省份", "毕业学校所在省份", "院校所在省", "学校所在省", "学校省份", "院校省份"], not: /国家|国别|country|户口|户籍|生源|是否/, get: (p, field) => { const level = degreeLevel(field?.label || ""); const row = (level && educationRows(p).find((item) => degreeLevel(item.degree) === level)) || highestEducation(p); return row ? resolveProvinceOption(field, row.school, row) : null; } },
   { keys: ["最高学历毕业院校", "最高学历毕业学校", "最高学历院校", "最高学历学校", "最高学历就读院校"], not: /地点|所在地|区域|地区|国家|城市|省市|省份|city|province/i, get: (p) => highestEducation(p)?.school },
   { keys: ["最高学历专业", "最高学历所学专业", "最近毕业专业"], get: (p) => highestEducation(p)?.major },
   { keys: ["教育部一级学科", "一级学科", "学科门类", "专业大类", "专业门类"], when: (field) => !/先选\S*?(?:后|再)/.test(field.placeholder || ""), get: (p, field) => deriveFirstLevelDiscipline(field, highestEducation(p)?.major || p.major), majorCategory: true },
@@ -5972,6 +6003,140 @@ function schoolPlace(school) {
   return SCHOOL_CITIES[name] || SCHOOL_NAME_CITIES.find((city) => name.startsWith(city)) || null;
 }
 
+const CITY_TO_PROVINCE = {
+  北京: "北京", 上海: "上海", 天津: "天津", 重庆: "重庆",
+  广州: "广东", 深圳: "广东", 珠海: "广东", 佛山: "广东", 东莞: "广东", 汕头: "广东",
+  南京: "江苏", 苏州: "江苏", 无锡: "江苏", 常州: "江苏", 徐州: "江苏", 扬州: "江苏", 镇江: "江苏", 南通: "江苏", 盐城: "江苏", 淮阴: "江苏",
+  杭州: "浙江", 宁波: "浙江", 温州: "浙江", 绍兴: "浙江", 舟山: "浙江",
+  武汉: "湖北", 成都: "四川", 绵阳: "四川", 宜宾: "四川",
+  西安: "陕西", 杨凌: "陕西", 延安: "陕西",
+  长沙: "湖南", 湘潭: "湖南", 吉首: "湖南",
+  合肥: "安徽", 厦门: "福建", 福州: "福建", 泉州: "福建", 漳州: "福建",
+  青岛: "山东", 济南: "山东", 威海: "山东", 烟台: "山东",
+  大连: "辽宁", 沈阳: "辽宁", 哈尔滨: "黑龙江", 齐齐哈尔: "黑龙江", 佳木斯: "黑龙江",
+  长春: "吉林", 延吉: "吉林", 郑州: "河南", 洛阳: "河南",
+  昆明: "云南", 大理: "云南", 贵阳: "贵州", 遵义: "贵州",
+  南宁: "广西", 桂林: "广西", 南昌: "江西", 赣州: "江西", 景德镇: "江西",
+  太原: "山西", 石家庄: "河北", 秦皇岛: "河北", 保定: "河北", 唐山: "河北",
+  呼和浩特: "内蒙古", 兰州: "甘肃", 银川: "宁夏", 西宁: "青海",
+  乌鲁木齐: "新疆", 喀什: "新疆", 塔里木: "新疆", 石河子: "新疆",
+  海口: "海南", 三亚: "海南", 拉萨: "西藏",
+};
+
+const SCHOOL_PROVINCES = {
+  北京大学: "北京", 清华大学: "北京", 中国人民大学: "北京", 北京航空航天大学: "北京", 北京理工大学: "北京",
+  中国农业大学: "北京", 北京师范大学: "北京", 中央民族大学: "北京", 北京交通大学: "北京", 北京工业大学: "北京",
+  北京科技大学: "北京", 北京化工大学: "北京", 北京邮电大学: "北京", 北京林业大学: "北京", 北京中医药大学: "北京",
+  北京外国语大学: "北京", 中国传媒大学: "北京", 中央财经大学: "北京", 对外经济贸易大学: "北京", 北京体育大学: "北京",
+  中央音乐学院: "北京", 中国政法大学: "北京", 华北电力大学: "北京", 中国科学院大学: "北京", 外交学院: "北京",
+  复旦大学: "上海", 上海交通大学: "上海", 同济大学: "上海", 华东师范大学: "上海", 华东理工大学: "上海",
+  东华大学: "上海", 上海外国语大学: "上海", 上海财经大学: "上海", 上海大学: "上海", 上海科技大学: "上海",
+  海军军医大学: "上海", 第二军医大学: "上海",
+  南开大学: "天津", 天津大学: "天津", 天津医科大学: "天津", 河北工业大学: "天津",
+  重庆大学: "重庆", 西南大学: "重庆",
+  南京大学: "江苏", 东南大学: "江苏", 苏州大学: "江苏", 南京航空航天大学: "江苏", 南京理工大学: "江苏",
+  河海大学: "江苏", 江南大学: "江苏", 南京农业大学: "江苏", 中国药科大学: "江苏", 南京师范大学: "江苏",
+  中国矿业大学: "江苏",
+  浙江大学: "浙江", 宁波大学: "浙江",
+  中国科学技术大学: "安徽", 合肥工业大学: "安徽", 安徽大学: "安徽",
+  厦门大学: "福建", 福州大学: "福建",
+  山东大学: "山东", 中国海洋大学: "山东", 中国石油大学: "山东",
+  武汉大学: "湖北", 华中科技大学: "湖北", 武汉理工大学: "湖北", 华中农业大学: "湖北", 华中师范大学: "湖北",
+  中南财经政法大学: "湖北", 中国地质大学: "湖北",
+  湖南大学: "湖南", 中南大学: "湖南", 湖南师范大学: "湖南", 国防科技大学: "湖南",
+  中山大学: "广东", 华南理工大学: "广东", 暨南大学: "广东", 深圳大学: "广东", 华南师范大学: "广东",
+  南方科技大学: "广东", 华南农业大学: "广东",
+  四川大学: "四川", 电子科技大学: "四川", 西南交通大学: "四川", 西南财经大学: "四川", 四川农业大学: "四川",
+  西安交通大学: "陕西", 西北工业大学: "陕西", 西北农林科技大学: "陕西", 西北大学: "陕西", 西安电子科技大学: "陕西",
+  长安大学: "陕西", 陕西师范大学: "陕西", 空军军医大学: "陕西", 第四军医大学: "陕西",
+  哈尔滨工业大学: "黑龙江", 哈尔滨工程大学: "黑龙江", 东北农业大学: "黑龙江", 东北林业大学: "黑龙江",
+  吉林大学: "吉林", 东北师范大学: "吉林", 延边大学: "吉林",
+  大连理工大学: "辽宁", 东北大学: "辽宁", 辽宁大学: "辽宁", 大连海事大学: "辽宁",
+  兰州大学: "甘肃", 郑州大学: "河南", 南昌大学: "江西", 太原理工大学: "山西",
+  内蒙古大学: "内蒙古", 广西大学: "广西", 海南大学: "海南", 贵州大学: "贵州", 云南大学: "云南",
+  西藏大学: "西藏", 青海大学: "青海", 宁夏大学: "宁夏", 新疆大学: "新疆", 石河子大学: "新疆",
+};
+
+const PROVINCE_NAMES = "北京 上海 天津 重庆 河北 山西 辽宁 吉林 黑龙江 江苏 浙江 安徽 福建 江西 山东 河南 湖北 湖南 广东 海南 四川 贵州 云南 陕西 甘肃 青海 台湾 内蒙古 广西 西藏 宁夏 新疆 香港 澳门".split(" ");
+const PROVINCE_FULL_FORMS = {
+  北京: ["北京", "北京市"], 上海: ["上海", "上海市"], 天津: ["天津", "天津市"], 重庆: ["重庆", "重庆市"],
+  内蒙古: ["内蒙古", "内蒙古自治区"], 广西: ["广西", "广西壮族自治区"], 西藏: ["西藏", "西藏自治区"],
+  宁夏: ["宁夏", "宁夏回族自治区"], 新疆: ["新疆", "新疆维吾尔自治区"],
+  香港: ["香港", "香港特别行政区"], 澳门: ["澳门", "澳门特别行政区"],
+};
+
+function schoolProvince(school, eduRow = null) {
+  const explicitProv = String(eduRow?.schoolProvince || eduRow?.province || "").trim();
+  if (explicitProv) {
+    const cleanProv = explicitProv.replace(/(?:特别行政区|自治区|壮族自治区|回族自治区|维吾尔自治区|省|市)$/, "");
+    if (PROVINCE_NAMES.includes(cleanProv)) return cleanProv;
+    return explicitProv;
+  }
+  const country = schoolCountry(school);
+  if (country && country !== "中国") return country;
+  const explicitCity = String(eduRow?.schoolCity || eduRow?.location || eduRow?.city || "").trim();
+  if (explicitCity) {
+    for (const [city, prov] of Object.entries(CITY_TO_PROVINCE)) {
+      if (explicitCity.includes(city)) return prov;
+    }
+    const provHit = PROVINCE_NAMES.find((p) => explicitCity.includes(p));
+    if (provHit) return provHit;
+  }
+  const raw = String(school || "").replace(/\s+/g, "");
+  // Campus suffix first (e.g. 哈尔滨工业大学（深圳） -> 广东).
+  const campusPlace = /[（(]([^）)]+)[）)]/.exec(raw)?.[1] || /(.{2,4})(?:校区|分校)/.exec(raw)?.[1];
+  if (campusPlace) {
+    const cCity = SCHOOL_NAME_CITIES.find((c) => campusPlace.includes(c));
+    if (cCity && CITY_TO_PROVINCE[cCity]) return CITY_TO_PROVINCE[cCity];
+    const cProv = PROVINCE_NAMES.find((p) => campusPlace.includes(p));
+    if (cProv) return cProv;
+  }
+  const baseName = schoolBaseName(school);
+  if (SCHOOL_PROVINCES[baseName]) return SCHOOL_PROVINCES[baseName];
+  const city = schoolPlace(school);
+  if (city && CITY_TO_PROVINCE[city]) return CITY_TO_PROVINCE[city];
+  const nameProv = PROVINCE_NAMES.find((p) => baseName.startsWith(p));
+  if (nameProv) return nameProv;
+  return null;
+}
+
+function resolveProvinceOption(field, school, eduRow = null) {
+  const prov = schoolProvince(school, eduRow);
+  if (!prov) return null;
+  if (!Array.isArray(field?.options) || !field.options.length) return prov;
+  const country = schoolCountry(school);
+  const candidates = country && country !== "中国"
+    ? [prov, "海外", "国外", "境外", "其他"]
+    : [...(PROVINCE_FULL_FORMS[prov] || [prov, `${prov}省`])];
+  for (const c of candidates) {
+    const exact = field.options.find((o) => String(o || "").trim() === c);
+    if (exact) return exact;
+  }
+  for (const c of candidates) {
+    const hit = matchFieldOption(field, c);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function resolveCascadeParentOption(field, raw, rep, profile) {
+  if (!field || !Array.isArray(field.options) || field.options.length < 3 || !raw) return null;
+  const isSchoolGroup = rep?.kind === "school";
+  const isMajorGroup = rep?.kind === "major" || (/专业|门类|学科/.test(`${field.label || ""} ${field.placeholder || ""}`) && !/最高/.test(field.label || ""));
+  if (!isSchoolGroup && !isMajorGroup) return null;
+  const grouping = isSchoolGroup
+    ? /省|市$|自治区|特别行政区|^(?:北京|上海|天津|重庆|香港|澳门|台湾|海外|国外|境外)/
+    : /类|门类|学科|^(?:哲学|经济学|法学|教育学|文学|历史学|理学|工学|农学|医学|军事学|管理学|艺术学|交叉学科)$/;
+  if (field.options.filter((option) => grouping.test(option)).length < field.options.length / 2) return null;
+  if (isSchoolGroup) {
+    const eduRows = educationRows(profile);
+    const named = rep?.group === "education" ? namedEducationRow(eduRows, rep) : undefined;
+    const eduRow = rep?.record || (named !== undefined ? named : eduRows[rep?.row ?? 0]) || highestEducation(profile);
+    return resolveProvinceOption(field, raw, eduRow);
+  }
+  return deriveFirstLevelDiscipline(field, raw);
+}
+
 // 学习形式 for one education row: a school abroad takes the form's 海外 / 留学 choice; else 全日制 or not.
 function studyFormValue(field, row) {
   if (!row) return null;
@@ -6129,14 +6294,33 @@ function savedExplicitPersonalValue(field, profile) {
   }
   const customs = Array.isArray(profile.customFields) ? profile.customFields : [];
   if (customs.length) {
+    const sem = getSemantics();
     const norm = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s：:*＊?？()（）【】[\]_\-]+/g, "");
+    const rawFieldLabel = String(field.label || field.placeholder || field.name || "").trim();
     const bareNorm = norm(bare);
     const hayNorm = norm(haystack);
+    const fieldNormSem = sem?.normalizeLabel ? norm(sem.normalizeLabel(rawFieldLabel)) : "";
+    const fieldCanon = sem?.matchedCanonicalKey ? sem.matchedCanonicalKey(rawFieldLabel) : null;
     for (const item of customs) {
-      const keyNorm = norm(item?.label);
+      const itemLabel = String(item?.label || "").trim();
+      const keyNorm = norm(itemLabel);
       const val = String(item?.value || "").trim();
       if (!keyNorm || !val || keyNorm.length < 2) continue;
-      if (bareNorm === keyNorm || (keyNorm.length >= 3 && (bareNorm.includes(keyNorm) || hayNorm.includes(keyNorm)))) {
+      const conflict = sem?.hasQuestionSemanticConflict ? sem.hasQuestionSemanticConflict(itemLabel, rawFieldLabel).conflict : false;
+      const negMismatch = sem?.hasNegationMismatch ? sem.hasNegationMismatch(itemLabel, rawFieldLabel) : false;
+      if (conflict || negMismatch) continue;
+      const itemNormSem = sem?.normalizeLabel ? norm(sem.normalizeLabel(itemLabel)) : "";
+      const itemCanon = sem?.matchedCanonicalKey ? sem.matchedCanonicalKey(itemLabel) : null;
+      const directMatch = bareNorm === keyNorm || (keyNorm.length >= 3 && (bareNorm.includes(keyNorm) || hayNorm.includes(keyNorm)));
+      const semanticMatch = !isNeverGuessField(field) && (
+        (fieldNormSem && itemNormSem && fieldNormSem === itemNormSem) ||
+        (fieldCanon && itemCanon && fieldCanon === itemCanon)
+      );
+      if (directMatch || semanticMatch) {
+        if (Array.isArray(field.options) && field.options.length) {
+          const hit = matchFieldOption(field, val);
+          return hit ? { value: hit, alternatives: [] } : null;
+        }
         return { value: val, alternatives: [] };
       }
     }
@@ -6273,6 +6457,28 @@ function hostFromContext(contextKey) {
   }
 }
 
+function resolveRememberedAnswer(field, rawAnswer) {
+  if (!rawAnswer) return null;
+  const isMulti = !!(field && (field.multiple || field.tag === "multi-select" || field.tag === "checkbox-group"));
+  if (!isMulti || !Array.isArray(field.options) || !field.options.length) {
+    return matchFieldOption(field, rawAnswer);
+  }
+  const tokens = splitMultiValues(rawAnswer);
+  if (!tokens.length) return null;
+  const sem = getSemantics();
+  const matched = [];
+  for (const token of tokens) {
+    let hit = null;
+    if (sem?.pickBestOption) {
+      const scored = sem.pickBestOption(token, field.options, { minScore: 0.72, ambiguityMargin: 0.06 });
+      if (scored.option) hit = scored.option;
+    }
+    if (!hit) hit = matchFieldOption(field, token);
+    if (hit && !matched.includes(hit)) matched.push(hit);
+  }
+  return matched.length ? matched.join("、") : null;
+}
+
 function matchRememberedField(field, memories, contextKey) {
   if (isForbiddenMemoryField(field)) return null;
   // The remembered number belongs in the number box, not in the 区号 dropdown beside it.
@@ -6290,7 +6496,7 @@ function matchRememberedField(field, memories, contextKey) {
   const rankCtx = (item) => (contextKey && item.contextKey === contextKey ? 3 : host && (item.contextKey === host || item.contextKey === `host:${host}`) ? 2 : 1);
   const exactMatches = inScope.filter((item) => item.questionLabel === key).sort((a, b) => rankCtx(b) - rankCtx(a));
   if (exactMatches.length) {
-    return matchFieldOption(field, exactMatches[0].answer);
+    return resolveRememberedAnswer(field, exactMatches[0].answer);
   }
   const sem = getSemantics();
   if (!sem?.scoreMemoryMatch) return null;
@@ -6311,7 +6517,7 @@ function matchRememberedField(field, memories, contextKey) {
       best = { item, score: scored.score, ctxRank };
     }
   }
-  return best ? matchFieldOption(field, best.item.answer) : null;
+  return best ? resolveRememberedAnswer(field, best.item.answer) : null;
 }
 
 // Education, internship and project blocks repeat on most 网申 forms with
@@ -6348,7 +6554,7 @@ function listKey(group) {
 
 // 校园经历 / 学生工作: student union, clubs, class roles — a list of its own,
 // not an internship (seen filled by hand on 51job、中国移动、吉利、歌尔、智联).
-const CAMPUS_SECTION = /校园经历|校内经历|在校经历|(?:校园|校内|在校)工作(?:经历|经验)|学生工作|学生干部|学生职务|社团|校内(?:任职|职务|实践)|在校(?:任职|职务|实践)|任职经历|组织经历|学生会|校园活动|campus|student (?:leadership|organi[sz]ation)|extracurricular/i;
+const CAMPUS_SECTION = /校园经历|校内经历|在校经历|(?:校园|校内|在校)工作(?:经历|经验)|学生工作|学生干部|学生职务|社团|校内(?:任职|职务|实践)|在校(?:任职|职务|实践)|任职经历|组织经历|学生会|研究生会|校园活动|campus|student (?:leadership|organi[sz]ation)|extracurricular/i;
 
 // 学术论文 / 专著 / 专利 / 毕业论文区块（欣旺达、中核、三一、上海电气等）。
 const PAPER_SECTION = /论文|专著|专利|出版物|学术成果|科研成果|著作发表|发表(?:情况|记录|成果)|毕业论文(?:[/／]设计[/／]作品)?|publications?|papers?|patents?/i;
@@ -7962,7 +8168,7 @@ const EMPTY_MODULE_NAMES = { paper: "论文、专利", award: "获奖", certific
 // 推荐码 / 内推码: filled from 内推码保险箱 when one is saved for the company; otherwise left empty on purpose.
 const REFERRAL_CODE_BOX = /^(?:内推码|推荐码|内推人?编码|推荐人?编码|内推编号|推荐编号|内推code|referral\s*code)[*＊]?$/i;
 
-function fillDetail(field, pair, filledSet, failedSet, reasons = {}) {
+function fillDetail(field, pair, filledSet, failedSet, reasons = {}, manualReason = "") {
   const own = displayLabel(field);
   const label = field.section && !own.includes(field.section) && (sectionGroup(field.section) || THIRD_PARTY.test(field.section)) ? `${field.section} · ${own}` : own;
   if (field.hasValue || field.userEdited) return { label, state: field.userEdited ? "手动修改过，保持不动" : "页面已有内容，未改动", source: "prefilled", confidence: "high" };
@@ -7979,9 +8185,11 @@ function fillDetail(field, pair, filledSet, failedSet, reasons = {}) {
   if (field.multiple || field.tag === "multi-select") return { label, state: field.tag === "checkbox-group" ? "多选框没有匹配项，请在网页上勾选" : "多选下拉框，请在网页上点选", source: "manual", deliberate: true, confidence: "low" };
   if (isThirdPartyField(field) && !pair) return { label, state: "家庭成员 / 联系人等他人信息，请手填", source: "manual", deliberate: true, confidence: "low" };
   if (field.readonlyPicker) return { label, state: field.suggestion ? `日期需在网页上点选：${field.suggestion}` : "日期需在网页上点选", source: "manual", confidence: "low" };
+  if (isSplitNameField(field)) return { label, state: "需分开填写名和姓，请核对后手填", source: "manual", deliberate: true, confidence: "low" };
   if (isNeverGuessField(field)) return { label, state: "敏感或需核对，请手填", source: "manual", deliberate: true, confidence: "low" };
   if (isOtherChoiceBox(field) && !pair) return { label, state: "列表里选不到时才需要填", source: "manual", deliberate: true, confidence: "low" };
   if (!pair && REFERRAL_CODE_BOX.test(bareLabel(field))) return { label, state: "没有这家公司的内推码，空着就行", source: "manual", deliberate: true, confidence: "low" };
+  if (manualReason && !pair) return { label, state: manualReason, source: "manual", deliberate: true, confidence: "low" };
   if (pair && failedSet.has(pair.label || pair.id)) return { label, state: reasons[pair.label || pair.id] || "写入没成功，请手填", source: "manual", confidence: "low" };
   return { label, state: "没有对应资料，请手填", source: "manual", confidence: "low" };
 }
@@ -8894,10 +9102,9 @@ function matchFlatField(field, rawProfile, allFields = null) {
     const scale = deriveGpaForField(field, latestEducation(profile)?.gpa || profile.gpa, null);
     if (scale) return scale;
   }
-  for (const rule of BASIC_FIELD_RULES) {
-    if (!basicRuleMatches(rule, field)) continue;
+  const applyRuleMatch = (rule) => {
     let value = rule.get(profile, field);
-    if (!value) continue;
+    if (!value) return null;
     if (rule.cohort && field.options) {
       const cohort = deriveGraduationCohort(profile);
       if (cohort) {
@@ -8915,17 +9122,15 @@ function matchFlatField(field, rawProfile, allFields = null) {
     }
     if (rule.studyForm) {
       const form = studyFormValue(field, latestEducation(profile));
-      if (form) return form;
-      continue;
+      return form || null;
     }
     if (rule.phone) value = normalizePhone(field, value);
     if (rule.english) {
       const english = englishValue(field, String(value), englishCtx) || (ASKS_SCORE.test(haystack) && englishExamText(profile) ? englishValue(field, englishExamText(profile), englishCtx) : null);
-      if (english) return english;
-      continue;
+      return english || null;
     }
     // Dates follow the field's own precision and format (出生年月 → 2002-03).
-    if (rule.exactDay && !dateParts(value)?.d && dateFormatFor(field).precision === "day" && !field.options) continue;
+    if (rule.exactDay && !dateParts(value)?.d && dateFormatFor(field).precision === "day" && !field.options) return null;
     if (rule.date) {
       if (field.options?.length) {
         const dm = /(\d{4})\D+(\d{1,2})(?:\D+(\d{1,2}))?/.exec(String(value || "").trim());
@@ -8952,16 +9157,13 @@ function matchFlatField(field, rawProfile, allFields = null) {
       }
       value = formatDateForField(field, value) || (field.options ? value : "");
     }
-    if (!value) continue;
+    if (!value) return null;
     if (rule.englishName) value = placeForField(field, value);
     if (rule.cities) value = citiesForField(field, value);
     // A yes / no question takes 是 / 否 (or its own wording of them), whatever the saved phrasing.
     const yesNo = rule.yesNo === "options-only" && !field.options?.length ? undefined : yesNoAnswer(field, value, !!rule.yesNo);
-    if (yesNo !== undefined) {
-      if (yesNo) return yesNo;
-      continue;
-    }
-    if (rule.noReferral) return field.options.find((option) => NO_REFERRAL.test(String(option).trim()));
+    if (yesNo !== undefined) return yesNo || null;
+    if (rule.noReferral) return field.options.find((option) => NO_REFERRAL.test(String(option).trim())) || null;
     if (rule.workYears && field.options) {
       if (profile.workYears) {
         const direct = matchFieldOption(field, value);
@@ -8979,10 +9181,8 @@ function matchFlatField(field, rawProfile, allFields = null) {
           if (range) return range;
         }
       }
-      if (!studyingNow(profile)) continue;
-      const none = field.options.find((option) => /应届/.test(String(option).trim())) || field.options.find((option) => /无工作|无经验|^无$|^0\s*年?$|在校/.test(String(option).trim())) || field.options.find((option) => /1\s*年以下|一年以下|1年以内/.test(String(option)));
-      if (none) return none;
-      continue;
+      if (!studyingNow(profile)) return null;
+      return field.options.find((option) => /应届/.test(String(option).trim())) || field.options.find((option) => /无工作|无经验|^无$|^0\s*年?$|在校/.test(String(option).trim())) || field.options.find((option) => /1\s*年以下|一年以下|1年以内/.test(String(option))) || null;
     }
     // 「前 20%」-style buckets: the narrowest one the saved rank fits in.
     if (rule.rank && field.options) {
@@ -8994,8 +9194,31 @@ function matchFlatField(field, rawProfile, allFields = null) {
       if (own) return own;
     }
     // A choice field still has to hit one of its own options.
-    const matched = rule.degree ? matchDegreeOption(field, isDegreeTitleField(field) ? degreeValueFor(field, highestEducation(profile)) || value : value, highestEducation(profile)) : matchFieldOption(field, value);
+    return rule.degree ? matchDegreeOption(field, isDegreeTitleField(field) ? degreeValueFor(field, highestEducation(profile)) || value : value, highestEducation(profile)) : matchFieldOption(field, value);
+  };
+  for (const rule of BASIC_FIELD_RULES) {
+    if (!basicRuleMatches(rule, field)) continue;
+    const matched = applyRuleMatch(rule);
     if (matched) return matched;
+  }
+  // Guarded canonical semantic fallback for noisily formatted labels (never touches sensitive/third-party/conflicting labels).
+  const sem = getSemantics();
+  if (sem?.matchedCanonicalKey && !isNeverGuessField(field) && !isThirdPartyField(field)) {
+    const rawLabel = String(field.label || field.placeholder || field.name || "").trim();
+    const normLabel = sem.normalizeLabel ? sem.normalizeLabel(rawLabel) : rawLabel;
+    const canon = sem.matchedCanonicalKey(rawLabel) || (normLabel && sem.matchedCanonicalKey(normLabel));
+    if (canon) {
+      for (const rule of BASIC_FIELD_RULES) {
+        if (rule.not && rule.not.test(rule.phone ? sanitizePhoneHintForNot(haystack) : haystack)) continue;
+        if (rule.when && !rule.when(field)) continue;
+        const keyHit = rule.keys.find((k) => sem.matchedCanonicalKey(k) === canon);
+        if (!keyHit) continue;
+        if (sem.hasQuestionSemanticConflict?.(keyHit, rawLabel)?.conflict) continue;
+        if (sem.hasNegationMismatch?.(keyHit, rawLabel)) continue;
+        const matched = applyRuleMatch(rule);
+        if (matched) return matched;
+      }
+    }
   }
   // Fallback for explicit input[type="tel"] or autocomplete="tel"/"tel-national" when visual labels are absent/ambiguous.
   const isTelHint =
@@ -10386,6 +10609,116 @@ function buildAiProfile(profile) {
   };
 }
 
+const LIKERT_OPTION_RE = /^(?:[1-7]|[1-7]\s*分|非常(?:不)?(?:符合|同意|满意|赞同)|比较(?:不)?(?:符合|同意|满意|赞同)|较(?:不)?(?:符合|同意|满意)|一般|中立|不确定|不太?(?:符合|同意|满意)|strongly\s+(?:agree|disagree)|(?:somewhat\s+)?(?:agree|disagree)|neutral)$/i;
+
+/**
+ * Gates fields that should never be sent to an LLM (unset compliance declarations,
+ * Likert personality matrices, ID/sensitive fields, generic placeholder labels,
+ * referral codes, "other" free-text boxes, unset LinkedIn URLs). Returns a clear
+ * manual reason string or null if eligible for cache/AI lookup.
+ */
+function isLikelyManualOnly(field, question, profile) {
+  const qLabel = String(question?.label || "").trim();
+  const sem = getSemantics();
+  if (!qLabel || sem?.isPlaceholderValue?.(qLabel)) return "字段标题不明确，需本人确认";
+  if (field && REFERRAL_CODE_BOX.test(bareLabel(field))) return "涉及内推码，需本人确认";
+  if (field && isOtherChoiceBox(field)) return "列表里选不到时才需要填，需本人确认";
+  if (field && (isNeverGuessField(field) || isThirdPartyField(field))) return "敏感或他人信息，需本人确认";
+  const opts = Array.isArray(question?.options) ? question.options : Array.isArray(field?.options) ? field.options : [];
+  if (opts.length >= 3 && opts.every((o) => LIKERT_OPTION_RE.test(String(o || "").trim()))) {
+    return "属于测评/量表题，需本人确认";
+  }
+  const sec = String(field?.section || question?.section || "");
+  if (/量表|测评|性格测试|心理测试|likert/i.test(sec) && opts.length >= 3 && opts.every((o) => /\d|符合|同意|满意|一般|中立|agree|neutral/i.test(String(o || "")))) {
+    return "属于测评/量表题，需本人确认";
+  }
+  const hay = `${field?.label || ""} ${qLabel}`;
+  if (/重大病史|既往病史|疾病史|传染病|精神疾病|medical\s*history/i.test(hay) && !profile?.medicalHistory) {
+    return "涉及健康/病史申报，需本人确认";
+  }
+  if (/亲友经营|从事本行业|亲属从事本行业|relative\s*in\s*industry|利益冲突|conflict\s*of\s*interest/i.test(hay) && !profile?.relativeInIndustry) {
+    return "涉及回避/行业亲友申报，需本人确认";
+  }
+  if (/处分记录|纪律处分|违纪|被解雇|被开除|违法记录|违法犯罪|犯罪记录|治安处罚|失信记录|不良记录|discipline\s*record|legal\s*record|criminal\s*record/i.test(hay) && !profile?.disciplineRecord && !profile?.legalRecord) {
+    return "涉及合规/记录申报，需本人确认";
+  }
+  if (/竞业协议|竞业限制|non-?compete/i.test(hay) && !profile?.nonCompete) {
+    return "涉及竞业协议申报，需本人确认";
+  }
+  if (opts.length >= 2 && /^(?:证件|证件类型|证件种类|document\s*type|id\s*type)[*＊]?$/i.test(bareLabel(field || { label: qLabel })) && opts.some((o) => /身份证|护照|通行证/.test(String(o || ""))) && !profile?.idType && !profile?.idNumber) {
+    return "涉及证件信息，需本人确认";
+  }
+  if (/\blinkedin\b|领英/i.test(hay) && !profile?.linkedin && !/linkedin\.com/i.test(String(profile?.homepage || ""))) {
+    return "未保存 LinkedIn 主页，需本人确认";
+  }
+  return null;
+}
+
+/**
+ * Client-side pre-ranks and caps dropdown options sent to `answer-questions`
+ * so large lists (up to 300 locally) never ship raw over HTTP to the LLM.
+ */
+function rankOptionsForAi(question, field, repeat, profile, maxOptions = 40) {
+  const opts = Array.isArray(question?.options) ? question.options : [];
+  if (opts.length <= maxOptions) return opts;
+  const sem = getSemantics();
+  const hints = [];
+  const pushHint = (v) => {
+    const s = String(v || "").trim();
+    if (s && !hints.includes(s)) hints.push(s);
+  };
+  if (repeat && profile) {
+    const row = repeat.record || (repeat.group === "education" ? (namedEducationRow(educationRows(profile), repeat) || educationRows(profile)[repeat.row]) : repeatRowsFor(profile, repeat)[repeat.row]);
+    if (row) {
+      pushHint(row.school);
+      pushHint(row.major);
+      pushHint(row.degree);
+      pushHint(row.company);
+      pushHint(row.role);
+      pushHint(schoolProvince(row.school, row));
+      pushHint(deriveFirstLevelDiscipline(null, row.major));
+    }
+  }
+  if (profile) {
+    for (const val of [
+      profile.country, profile.currentCity, profile.hometown, profile.homeCity,
+      profile.preferredCities, profile.school, profile.major, profile.degree,
+      profile.politics, profile.ethnicity, profile.gender, profile.targetRole,
+      profile.jobSource, profile.english, profile.expatriationDuration, profile.expatriationRegions,
+    ]) {
+      if (!val) continue;
+      for (const tok of splitMultiValues(val)) pushHint(tok);
+    }
+    const qLabel = String(question?.label || field?.label || "").trim();
+    for (const mem of profile.fieldMemories || []) {
+      if (!mem?.questionLabel || !mem?.answer) continue;
+      if (sem?.hasQuestionSemanticConflict?.(mem.questionLabel, qLabel)?.conflict) continue;
+      const scored = sem?.scoreMemoryMatch?.({ label: qLabel, section: field?.section || "", kind: "field" }, mem);
+      if (scored && !scored.rejected && scored.score >= 0.78) pushHint(mem.answer);
+    }
+  }
+  if (!hints.length) return opts.slice(0, maxOptions);
+  const scored = opts.map((opt, idx) => {
+    const sOpt = String(opt || "");
+    const lowOpt = sOpt.toLowerCase();
+    let best = 0;
+    for (const h of hints) {
+      if (sem?.scoreOptionMatch) {
+        const res = sem.scoreOptionMatch(h, sOpt);
+        if (res.score > best) best = res.score;
+      } else {
+        const lowH = h.toLowerCase();
+        if (lowOpt === lowH) best = Math.max(best, 1);
+        else if (lowOpt.startsWith(lowH) || lowH.startsWith(lowOpt)) best = Math.max(best, 0.85);
+        else if (lowH.length >= 2 && (lowOpt.includes(lowH) || lowH.includes(lowOpt))) best = Math.max(best, 0.75);
+      }
+    }
+    return { opt, score: best, idx };
+  });
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+  return scored.slice(0, maxOptions).map((e) => e.opt);
+}
+
 function suggestValidationRepair(field, pair, issueMessage) {
   if (!field || !pair || !pair.value || field.agreement || field.type === "password" || field.type === "file" || (isNeverGuessField(field) && pair.source !== "profile") || isThirdPartyField(field) || field.readonlyPicker) return null;
   const value = String(pair.value).trim();
@@ -10483,6 +10816,14 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     if (!adapter.stillOnPage(initialUrl)) throw new Error(adapter.stopReason?.() || "页面或标签已切换，已停止写入；请在当前页面重新填充");
   };
   try {
+    const normalizeAiMode = (m) => (m === "fill" || m === "off" || m === "cache" ? m : "cache");
+    const effectiveAiMode = normalizeAiMode(options.aiMode);
+    const rootAiMode = options.rootAiMode ? normalizeAiMode(options.rootAiMode) : effectiveAiMode;
+    const askedAiKeys = new Set(Array.isArray(options.askedAiKeys) ? options.askedAiKeys : []);
+    const aiKeyFor = (field, q) => String(field?.mappingKey || field?.resultKey || `${field?.section || ""}|${q?.label || ""}`);
+    const manualReasonById = new Map();
+    let aiCalls = 0;
+    let aiSkippedCount = 0;
     const modules = new Set(Array.isArray(options.modules) ? options.modules.filter((id) => AUTOFILL_MODULES.includes(id)) : AUTOFILL_MODULES);
     if (!modules.size) throw new Error("请先在「填写范围」里至少勾选一个模块");
     // 框选填写 fills that one block: no attachment, no pressing 添加 for more.
@@ -10806,12 +11147,17 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         continue;
       }
       // The first of two dropdowns under one label lists 省份 or 专业门类, not schools or
-      // majors: route to candidates here if native select already has options; custom-select
-      // grouping detection runs after readSelectOptions below.
+      // majors: solve locally via schoolProvince / deriveFirstLevelDiscipline first; only
+      // route to candidates if local resolution found no unambiguous match.
       if (repeat && ["school", "major"].includes(repeat.kind) && field.options?.length >= 3) {
         const raw = repeatFieldValue({ ...field, options: null }, repeat, profile);
         const grouping = repeat.kind === "school" ? /省|市$|自治区|特别行政区|^(?:北京|上海|天津|重庆|香港|澳门|台湾|海外|国外|境外)/ : /类|门类|学科/;
         if (raw && field.options.filter((option) => grouping.test(option)).length >= field.options.length / 2) {
+          const localParent = resolveCascadeParentOption(field, raw, repeat, profile);
+          if (localParent) {
+            pairs.push({ id: field.id, value: localParent, source: "profile", label: field.label, tag: field.tag, ...(atsAutoParsed ? { forceOverwrite: true } : {}) });
+            continue;
+          }
           if (!atsAutoParsed && (field.label || field.placeholder || field.name)) candidates.push({ id: field.id, label: String(field.label || field.placeholder || field.name), kind: "choice", options: field.options, section: String(field.section || "").trim().slice(0, 40) || undefined });
           else alreadyFilled++;
           continue;
@@ -10932,7 +11278,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         if (at >= 0) basicResult.failed.splice(at, 1);
       }
     }
-    const basicPairCount = pairs.length;
+    let basicPairCount = pairs.length;
     const questionKeys = new Set((options.questionIds || []).map((id) => priorPlan?.fields.find((f) => f.id === id)?.mappingKey).filter(Boolean));
     if (questionKeys.size) {
       for (const field of fields) {
@@ -10946,13 +11292,32 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
 
     let aiError = null;
     const schemaSuggestions = [];
+    let roundUnfilledIds = [];
+    const fillLocalOptionPairs = async (batch) => {
+      if (!batch.length || options.mode === "preview") return;
+      const localRes = await fillFrames(adapter, batch, frameById, initialUrl);
+      assertActive();
+      for (const id of localRes.filled) {
+        if (!basicResult.filled.includes(id)) basicResult.filled.push(id);
+        const pair = batch.find((p) => p.id === id);
+        if (pair) {
+          const at = basicResult.failed.indexOf(pair.label || pair.id);
+          if (at >= 0) basicResult.failed.splice(at, 1);
+        }
+      }
+      if (localRes.skipped?.length) basicResult.skipped.push(...localRes.skipped);
+      if (localRes.failed?.length) basicResult.failed.push(...localRes.failed);
+      if (localRes.reasons) basicResult.reasons = { ...basicResult.reasons, ...localRes.reasons };
+    };
+    const localOptionPairs = [];
     // No résumé chosen (opened from 清单 / a job page): the AI still answers, from the default résumé.
     if (candidates.length > 0) {
-      // Open each custom dropdown (including multi-select) that's about to be asked and read its real choices, so the AI picks one.
+      // Open each custom dropdown (including multi-select) that's about to be asked and read its real choices (cap 300 locally).
       const dropdowns = candidates.filter((q) => /-s\d+$/.test(q.id) && (q.kind === "short" || (q.kind === "multi-choice" && (!q.options || !q.options.length))));
+      const offered = {};
       if (dropdowns.length) {
         adapter.status({ phase: "ai", message: `正在查看 ${dropdowns.length} 个下拉框里有哪些选项…` });
-        const offered = await readSelectOptions(adapter, dropdowns, frameById, initialUrl);
+        Object.assign(offered, await readSelectOptions(adapter, dropdowns, frameById, initialUrl));
         assertActive();
         candidates = candidates.map((q) => {
           if (!offered[q.id]) return q;
@@ -10961,14 +11326,98 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
           return { ...q, kind: q.kind === "multi-choice" ? "multi-choice" : "choice", options: offered[q.id] };
         });
       }
+      // 1) Local re-match pass immediately after readSelectOptions (0 API calls!):
+      //    match newly discovered custom dropdown options against profile, memories,
+      //    multi-choice split tokens, discipline categories, school provinces, and scored semantics.
+      const semLocal = getSemantics();
+      const locallyResolvedIds = new Set();
+      for (const q of candidates) {
+        if (!offered[q.id]?.length) continue;
+        const fld = fields.find((f) => f.id === q.id);
+        if (!fld || noDegreeFields.has(fld.id) || isThirdPartyField(fld) || isOtherChoiceBox(fld)) continue;
+        if (pairs.some((p) => p.id === fld.id)) continue;
+        const rep = repeats.get(fld.id);
+        if (q.kind === "multi-choice") {
+          if (isNeverGuessField(fld)) continue;
+          const multiRaw = matchMultiChoiceField(fld, profile);
+          const multiHit = multiRaw?.values?.length ? finalizeMultiChoice(fld, multiRaw.values, multiRaw.ref) : null;
+          if (multiHit?.values?.length) {
+            const pair = { id: fld.id, value: multiHit.value, values: multiHit.values, multiple: true, source: "profile", label: fld.label, tag: fld.tag, ref: multiHit.ref };
+            pairs.push(pair); localOptionPairs.push(pair); locallyResolvedIds.add(q.id);
+            continue;
+          }
+          const memVal = matchRememberedField(fld, profile.fieldMemories, pageContext);
+          if (memVal) {
+            const vals = splitMultiValues(memVal);
+            if (vals.length) {
+              const pair = { id: fld.id, value: vals.join("、"), values: vals, multiple: true, source: "remembered-field", label: fld.label, tag: fld.tag, remembered: true };
+              pairs.push(pair); localOptionPairs.push(pair); locallyResolvedIds.add(q.id);
+              continue;
+            }
+          }
+          continue;
+        }
+        // Single-choice local re-match after options arrived
+        let localVal = null;
+        let localSource = "profile";
+        const parentRaw = rep && ["school", "major"].includes(rep.kind)
+          ? repeatFieldValue({ ...fld, options: null }, rep, profile)
+          : (/专业|门类|学科/.test(`${q.label || ""} ${fld.placeholder || ""}`) && !/最高/.test(q.label || "")
+            ? (educationRows(profile)[0]?.major || profile.major || null)
+            : null);
+        if (parentRaw) {
+          const parentHit = resolveCascadeParentOption(fld, parentRaw, rep, profile);
+          if (parentHit) localVal = parentHit;
+        }
+        if (!localVal && !isNeverGuessField(fld)) {
+          localVal = rep ? repeatFieldValue(fld, rep, profile, fields) : null;
+        }
+        if (!localVal && !isNeverGuessField(fld)) {
+          localVal = matchFlatField(fld, profile, fields);
+        }
+        if (!localVal && !isNeverGuessField(fld)) {
+          const memVal = matchRememberedField(fld, profile.fieldMemories, pageContext);
+          if (memVal) { localVal = memVal; localSource = "remembered-field"; }
+        }
+        if (!localVal && !isNeverGuessField(fld) && /专业大类|专业门类|学科门类|一级学科|discipline/i.test(fieldHaystack(fld))) {
+          const eduRow = rep?.group === "education" ? (rep.record || educationRows(profile)[rep.row]) : highestEducation(profile);
+          localVal = deriveFirstLevelDiscipline(fld, eduRow?.major || profile.major);
+        }
+        if (!localVal && !isNeverGuessField(fld) && /(?:学校|院校).{0,4}省|所在省份/i.test(fieldHaystack(fld)) && !/户口|户籍|生源|家庭|现居/.test(fieldHaystack(fld))) {
+          const eduRow = rep?.group === "education" ? (rep.record || educationRows(profile)[rep.row]) : highestEducation(profile);
+          localVal = resolveProvinceOption(fld, eduRow?.school || profile.school, eduRow);
+        }
+        if (!localVal && !isNeverGuessField(fld) && semLocal?.pickBestOption) {
+          const rawHint = rep ? repeatFieldValue({ ...fld, options: null }, rep, profile, fields) : null;
+          if (rawHint) {
+            const scored = semLocal.pickBestOption(rawHint, fld.options, { minScore: 0.85, ambiguityMargin: 0.06 });
+            if (scored.option) localVal = scored.option;
+          }
+        }
+        if (localVal) {
+          const pair = {
+            id: fld.id,
+            value: localVal,
+            source: localSource,
+            label: fld.label || fld.placeholder || fld.name,
+            tag: fld.tag,
+            ...(localSource === "remembered-field" ? { remembered: true } : {}),
+          };
+          pairs.push(pair); localOptionPairs.push(pair); locallyResolvedIds.add(q.id);
+        }
+      }
+      if (locallyResolvedIds.size) {
+        candidates = candidates.filter((q) => !locallyResolvedIds.has(q.id));
+      }
       // Drop multi-selects whose options could not be read so AI isn't asked blindly.
       candidates = candidates.filter((q) => {
         if (q.kind !== "multi-choice" || q.options?.length) return true;
         multiSelectUnmatchedCount++;
         return false;
       });
-      // Cascade 省→市 / 专业门类→专业: now that custom-select options are populated too,
-      // relabel grouping parent selects so the AI picks the parent category/province.
+      // 2) Cascade 省→市 / 专业门类→专业: solve locally first via schoolProvince /
+      //    deriveFirstLevelDiscipline; only relabel for AI if no unambiguous local match.
+      const cascadeSolvedIds = new Set();
       candidates = candidates.map((q) => {
         if (!q.options || q.options.length < 3) return q;
         const fld = fields.find((f) => f.id === q.id);
@@ -10990,6 +11439,12 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
           ? /省|市$|自治区|特别行政区|^(?:北京|上海|天津|重庆|香港|澳门|台湾|海外|国外|境外)/
           : /类|门类|学科|^(?:哲学|经济学|法学|教育学|文学|历史学|理学|工学|农学|医学|军事学|管理学|艺术学|交叉学科)$/;
         if (q.options.filter((option) => grouping.test(option)).length >= q.options.length / 2) {
+          const localParent = resolveCascadeParentOption(fld, raw, rep, profile);
+          if (localParent && fld && !pairs.some((p) => p.id === fld.id)) {
+            const pair = { id: fld.id, value: localParent, source: "profile", label: fld.label || q.label, tag: fld.tag };
+            pairs.push(pair); localOptionPairs.push(pair); cascadeSolvedIds.add(q.id);
+            return q;
+          }
           return {
             ...q,
             label: isSchoolGroup ? `「${raw}」所在的省份或地区` : `「${raw}」所属的专业大类`,
@@ -10997,83 +11452,151 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         }
         return q;
       });
-      if (candidates.length > 0) {
-      adapter.status({ phase: "ai", message: `已验证填入 ${basicResult.filled.length} 个资料字段，正在用 AI 生成 ${candidates.length} 个字段的内容…` });
-      try {
-        const aiProfile = buildAiProfile(profile);
-        const filteredChoices = profileChoices(profile)
-          .filter((c) => !/^(?:idNumber|passportNumber|landline|homeAddress|householdAddress|certificateNo|disciplineRecord|legalRecord|medicalHistory|relativeInIndustry)$/.test(c.ref) && !/:(?:salary|referenceName|referenceContact)$/.test(c.ref));
-        const semForRank = getSemantics();
-        const rankedChoices = semForRank?.rankProfileChoices
-          ? semForRank.rankProfileChoices(filteredChoices, candidates, 300)
-          : filteredChoices.slice(0, 300);
-        const safeChoicesForSchema = rankedChoices
-          .map(({ ref, label }) => ({
-            ref: String(ref || "").slice(0, 480),
-            label: String(label || "").slice(0, 180),
-          }))
-          .filter((c) => c.ref && c.label);
-        const answerRes = await adapter.api("answer-questions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            // 接口要求 label 必须是字符串：缺标题的字段不送去问 AI，否则整批题目都会被拒（"expected string, received null"）。
-            questions: candidates.filter((q) => typeof q.label === "string" && q.label.trim()).map((q) => {
-              const field = fields.find((f) => f.id === q.id);
-              const siblings = field
-                ? fields
-                    .filter((other) => other.id !== field.id && other.section === field.section)
-                    .map((other) => displayLabel(other))
-                    .filter(Boolean)
-                    .slice(0, 8)
-                : [];
-              return {
-                ...q,
-                placeholder: field?.placeholder ? String(field.placeholder).slice(0, 120) : undefined,
-                siblingLabels: siblings.length ? siblings : undefined,
-                fieldKey: field?.mappingKey ? String(field.mappingKey).slice(0, 400) : undefined,
-                maxLength: (field && textLimitFor(field)) || undefined,
-              };
-            }),
-            resumeVersionId,
-            profile: aiProfile,
-            recruitmentType: profile.recruitmentType || undefined,
-            profileChoices: safeChoicesForSchema.length ? safeChoicesForSchema : undefined,
-            contextKey: pageContext,
-            positionId: options.positionId,
-            jdContext: !options.positionId && options.jdContext ? options.jdContext : undefined,
-            regenerate: options.regenerate,
-            answerLength: options.answerLength,
-          }),
+      if (cascadeSolvedIds.size) {
+        candidates = candidates.filter((q) => !cascadeSolvedIds.has(q.id));
+      }
+      if (localOptionPairs.length) {
+        await fillLocalOptionPairs(localOptionPairs);
+      }
+      basicPairCount = pairs.length;
+      // 3) Smart manual-only gate before cache/AI lookup: never send compliance (when unset),
+      //    Likert personality matrices, sensitive/ID, referral code, other-choice, or placeholder traps.
+      candidates = candidates.filter((q) => {
+        const fld = fields.find((f) => f.id === q.id);
+        const reason = isLikelyManualOnly(fld, q, profile);
+        if (reason) {
+          manualReasonById.set(q.id, reason);
+          aiSkippedCount++;
+          return false;
+        }
+        return true;
+      });
+      if (effectiveAiMode === "fill") {
+        // Guarantee at most 1 LLM call per unique unseen field signature across the whole run.
+        candidates = candidates.filter((q) => {
+          const fld = fields.find((f) => f.id === q.id);
+          return !askedAiKeys.has(aiKeyFor(fld, q));
         });
-        if (answerRes.ok) {
-          const resBody = await answerRes.json();
-          const { answers } = resBody || {};
-          if (Array.isArray(resBody?.schemaSuggestions)) {
-            schemaSuggestions.push(...resBody.schemaSuggestions);
+      }
+      const eligibleQuestions = candidates.filter((q) => typeof q.label === "string" && q.label.trim());
+      roundUnfilledIds = eligibleQuestions.map((q) => q.id);
+      const answeredByCacheOrAi = new Set();
+      if (eligibleQuestions.length > 0 && effectiveAiMode !== "off") {
+        const isCacheOnly = effectiveAiMode === "cache";
+        if (isCacheOnly) {
+          adapter.status({ phase: "scanning", message: `已本地填入 ${basicResult.filled.length} 个字段，正在查询缓存记忆…` });
+        } else {
+          adapter.status({ phase: "ai", message: `已验证填入 ${basicResult.filled.length} 个资料字段，正在用 AI 生成 ${eligibleQuestions.length} 个字段的内容…` });
+        }
+        try {
+          const aiProfile = buildAiProfile(profile);
+          const filteredChoices = profileChoices(profile)
+            .filter((c) => !/^(?:idNumber|passportNumber|landline|homeAddress|householdAddress|certificateNo|disciplineRecord|legalRecord|medicalHistory|relativeInIndustry)$/.test(c.ref) && !/:(?:salary|referenceName|referenceContact)$/.test(c.ref));
+          const semForRank = getSemantics();
+          const rankedChoices = semForRank?.rankProfileChoices
+            ? semForRank.rankProfileChoices(filteredChoices, eligibleQuestions, 60)
+            : filteredChoices.slice(0, 60);
+          const safeChoicesForSchema = rankedChoices
+            .map(({ ref, label }) => ({
+              ref: String(ref || "").slice(0, 480),
+              label: String(label || "").slice(0, 180),
+            }))
+            .filter((c) => c.ref && c.label);
+          const slimmedQuestions = candidates.filter((q) => typeof q.label === "string" && q.label.trim()).map((q) => {
+            const field = fields.find((f) => f.id === q.id);
+            const rep = field ? repeats.get(field.id) : null;
+            const siblings = field
+              ? fields
+                  .filter((other) => other.id !== field.id && other.section === field.section)
+                  .map((other) => displayLabel(other))
+                  .filter(Boolean)
+                  .slice(0, 8)
+              : [];
+            const slimOptions = Array.isArray(q.options) && q.options.length > 40
+              ? rankOptionsForAi(q, field, rep, profile, 40)
+              : q.options;
+            return {
+              ...q,
+              ...(slimOptions ? { options: slimOptions } : {}),
+              placeholder: field?.placeholder ? String(field.placeholder).slice(0, 120) : undefined,
+              siblingLabels: siblings.length ? siblings : undefined,
+              fieldKey: field?.mappingKey ? String(field.mappingKey).slice(0, 400) : undefined,
+              maxLength: (field && textLimitFor(field)) || undefined,
+            };
+          });
+          if (!isCacheOnly) {
+            for (const q of eligibleQuestions) {
+              const fld = fields.find((f) => f.id === q.id);
+              askedAiKeys.add(aiKeyFor(fld, q));
+            }
+            aiCalls++;
           }
-          const kindById = new Map(candidates.map((c) => [c.id, c.kind]));
-          const seenAnswers = new Set();
-          const splitMultiValues = (raw) => String(raw || "").split(/[,，、;；\n|]+/).map((s) => s.trim()).filter(Boolean);
-          for (const a of Array.isArray(answers) ? answers : []) {
-            if (!a) continue;
-            const kind = kindById.get(a.id);
-            if (!kind || seenAnswers.has(a.id)) continue;
-            const ansText = Array.isArray(a.answer) ? a.answer.join("、") : typeof a.answer === "string" ? a.answer : "";
-            const rawValues = Array.isArray(a.values) ? a.values : Array.isArray(a.answer) ? a.answer : null;
-            if (kind === "multi-choice") {
-              const vals = (rawValues && rawValues.length ? rawValues : splitMultiValues(ansText))
-                .map((s) => String(s || "").trim())
-                .filter((s) => s && s.toUpperCase() !== NEEDS_MANUAL_INPUT && !/简历里没有相关信息|需要自己填/.test(s));
-              if (!vals.length) continue;
+          const answerRes = await adapter.api("answer-questions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              questions: slimmedQuestions,
+              resumeVersionId,
+              profile: aiProfile,
+              recruitmentType: profile.recruitmentType || undefined,
+              profileChoices: safeChoicesForSchema.length ? safeChoicesForSchema : undefined,
+              contextKey: pageContext,
+              positionId: options.positionId,
+              jdContext: !options.positionId && options.jdContext ? options.jdContext : undefined,
+              regenerate: isCacheOnly ? false : options.regenerate,
+              answerLength: options.answerLength,
+              ...(isCacheOnly ? { cacheOnly: true } : {}),
+            }),
+          });
+          if (answerRes?.ok) {
+            const resBody = await answerRes.json();
+            const { answers } = resBody || {};
+            if (Array.isArray(resBody?.schemaSuggestions)) {
+              schemaSuggestions.push(...resBody.schemaSuggestions);
+            }
+            const kindById = new Map(eligibleQuestions.map((c) => [c.id, c.kind]));
+            const seenAnswers = new Set();
+            const splitMultiValues = (raw) => String(raw || "").split(/[,，、;；\n|]+/).map((s) => s.trim()).filter(Boolean);
+            for (const a of Array.isArray(answers) ? answers : []) {
+              if (!a) continue;
+              const kind = kindById.get(a.id);
+              if (!kind || seenAnswers.has(a.id)) continue;
+              const ansText = Array.isArray(a.answer) ? a.answer.join("、") : typeof a.answer === "string" ? a.answer : "";
+              const rawValues = Array.isArray(a.values) ? a.values : Array.isArray(a.answer) ? a.answer : null;
+              if (kind === "multi-choice") {
+                const vals = (rawValues && rawValues.length ? rawValues : splitMultiValues(ansText))
+                  .map((s) => String(s || "").trim())
+                  .filter((s) => s && s.toUpperCase() !== NEEDS_MANUAL_INPUT && !/简历里没有相关信息|需要自己填/.test(s));
+                if (!vals.length) continue;
+                const field = fields.find((f) => f.id === a.id);
+                if (!field) continue;
+                seenAnswers.add(a.id);
+                answeredByCacheOrAi.add(a.id);
+                pairs.push({
+                  id: a.id,
+                  value: vals.join("、"),
+                  values: vals,
+                  multiple: true,
+                  source: a.remembered ? "remembered" : "ai",
+                  label: field.label || field.placeholder || field.name,
+                  tag: field.tag,
+                  answerId: a.answerId,
+                  reused: a.reused,
+                  remembered: a.remembered,
+                  ...(a.suggestedProfileRef ? { ref: a.suggestedProfileRef } : {}),
+                });
+                continue;
+              }
+              if (!ansText.trim()) continue;
+              const isSentinel = ansText.trim().toUpperCase() === NEEDS_MANUAL_INPUT;
+              if (isSentinel || /简历里没有相关信息|需要自己填/.test(ansText)) continue;
               const field = fields.find((f) => f.id === a.id);
-              if (!field) continue;
+              if (!field || !kind) continue;
               seenAnswers.add(a.id);
+              answeredByCacheOrAi.add(a.id);
               pairs.push({
                 id: a.id,
-                value: vals.join("、"),
-                values: vals,
-                multiple: true,
+                value: ansText,
                 source: a.remembered ? "remembered" : "ai",
                 label: field.label || field.placeholder || field.name,
                 tag: field.tag,
@@ -11081,39 +11604,32 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
                 reused: a.reused,
                 remembered: a.remembered,
                 ...(a.suggestedProfileRef ? { ref: a.suggestedProfileRef } : {}),
+                ...(field.tag === "custom-select" || field.tag === "select"
+                  ? { alternatives: customValueAlternatives(ansText, "", field) }
+                  : {}),
               });
-              continue;
             }
-            if (!ansText.trim()) continue;
-            const isSentinel = ansText.trim().toUpperCase() === NEEDS_MANUAL_INPUT;
-            if (isSentinel || /简历里没有相关信息|需要自己填/.test(ansText)) continue;
-            const field = fields.find((f) => f.id === a.id);
-            if (!field || !kind) continue;
-            seenAnswers.add(a.id);
-            pairs.push({
-              id: a.id,
-              value: ansText,
-              source: a.remembered ? "remembered" : "ai",
-              label: field.label || field.placeholder || field.name,
-              tag: field.tag,
-              answerId: a.answerId,
-              reused: a.reused,
-              remembered: a.remembered,
-              ...(a.suggestedProfileRef ? { ref: a.suggestedProfileRef } : {}),
-              ...(field.tag === "custom-select" || field.tag === "select"
-                ? { alternatives: customValueAlternatives(ansText, "", field) }
-                : {}),
-            });
+          } else if (!isCacheOnly) {
+            const body = await answerRes?.json?.().catch(() => ({})) || {};
+            aiError = body.error || "AI 生成失败";
           }
-        } else {
-          const body = await answerRes.json().catch(() => ({}));
-          aiError = body.error || "AI 生成失败";
+        } catch {
+          if (!isCacheOnly) aiError = "AI 生成失败";
         }
-      } catch {
-        aiError = "AI 生成失败";
       }
-      }
+      roundUnfilledIds = eligibleQuestions.filter((q) => !answeredByCacheOrAi.has(q.id)).map((q) => q.id);
     }
+
+    const isAllSavedOnPage = (field, filledIds) => {
+      const repeat = repeats.get(field.id);
+      return !!repeat && !field.hasValue && !(filledIds && filledIds.has(field.id)) && !!rowIndexes.get(`${repeat.group}:saved`) && repeat.row >= repeatRowsFor(profile, repeat).length;
+    };
+    const getEmptyModuleName = (field, filledIds) => {
+      if (splitEmpty.has(field.id)) return emptySplitList(field, rowIndexes, profile);
+      const repeat = repeats.get(field.id);
+      if (!repeat || !EMPTY_MODULE_NAMES[repeat.group] || field.hasValue || field.userEdited || (filledIds && filledIds.has(field.id)) || pairs.some((p) => p.id === field.id)) return "";
+      return repeatPoolSize(profile, repeat) === 0 ? (repeat.group === "paper" && repeat.pick === "patent" ? "专利" : repeat.group === "experience" && repeat.pick === "work" ? "毕业后的全职工作经历" : repeat.group === "experience" && repeat.pick === "intern" ? "实习经历" : EMPTY_MODULE_NAMES[repeat.group]) : "";
+    };
 
     if (!adapter.stillOnPage(initialUrl)) throw new Error("页面或标签已切换，已停止写入；请在当前页面重新填充");
     if (options.mode === "preview") {
@@ -11134,7 +11650,14 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
           source: pair?.source || "manual", ref: edit?.ref || pair?.ref || "", required: field.required, maxLength: field.maxLength, options: Array.isArray(field.options) && field.options.length ? field.options.slice(0, 80) : undefined,
           note: field.userEdited ? "手动修改过，保持不动" : field.hasValue ? "已有内容，保持不动" : excluded.has(field.id) ? "未选择此模块" : isThirdPartyField(field) ? "家庭成员 / 联系人等他人信息，请在网页上填写" : field.readonlyPicker ? `日期需在网页上点选${field.suggestion ? `：${field.suggestion}` : ""}` : !eligible ? "需在网页上手动填写" : stored?.captured ? "来自本次申请的网页草稿，请核对后选择填写" : pair?.source === "ai" ? "AI 草稿，请核对后勾选" : pair ? "来自已保存资料或回答" : (aiError || "请选择资料或输入内容") };
       });
-      const result = { phase: "preview", message: "填写建议已准备好，勾选并核对后再写入；网页内容尚未改动", plan: { id: plan.id, url: initialUrl, proposals, choices, blocks: previewRecordBlocks(blocks, repeats, profile), resumeVersionId, positionId: options.positionId, uploadResume: modules.has("resume") && !!resumeVersionId, uploadAttachments: modules.has("attachment"), contextKey: pageContext, variantId: options.variantId } };
+      const previewUnfilledForAi = roundUnfilledIds.filter((id) => {
+        const fld = fields.find((f) => f.id === id);
+        if (!fld || fld.readonlyPicker || fld.agreement || fld.multiple || fld.tag === "multi-select" || fld.tag === "checkbox-group") return false;
+        if (isNeverGuessField(fld) || isThirdPartyField(fld) || isOtherChoiceBox(fld) || manualReasonById.has(id) || repeatsSaved.has(id)) return false;
+        if (isAllSavedOnPage(fld, null) || getEmptyModuleName(fld, null)) return false;
+        return true;
+      }).length;
+      const result = { phase: "preview", message: "填写建议已准备好，勾选并核对后再写入；网页内容尚未改动", aiMode: rootAiMode, aiCalls, aiSkippedCount, unfilledForAi: previewUnfilledForAi, plan: { id: plan.id, url: initialUrl, proposals, choices, blocks: previewRecordBlocks(blocks, repeats, profile), resumeVersionId, positionId: options.positionId, uploadResume: modules.has("resume") && !!resumeVersionId, uploadAttachments: modules.has("attachment"), contextKey: pageContext, variantId: options.variantId } };
       plan.preview = result.plan; await adapter.setPlan(plan);
       adapter.status(result); return result;
     }
@@ -11161,24 +11684,16 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     const reasons = { ...basicResult.reasons, ...aiResult.reasons };
     const skippedSet = new Set(skipped);
     // An empty form below saved cards with no record left for it.
-    const allSavedOnPage = (field) => {
-      const repeat = repeats.get(field.id);
-      return !!repeat && !field.hasValue && !filledSet.has(field.id) && !!rowIndexes.get(`${repeat.group}:saved`) && repeat.row >= repeatRowsFor(profile, repeat).length;
-    };
-    const emptyModule = (field) => {
-      if (splitEmpty.has(field.id)) return emptySplitList(field, rowIndexes, profile);
-      const repeat = repeats.get(field.id);
-      if (!repeat || !EMPTY_MODULE_NAMES[repeat.group] || field.hasValue || field.userEdited || filledSet.has(field.id) || pairs.some((p) => p.id === field.id)) return "";
-      return repeatPoolSize(profile, repeat) === 0 ? (repeat.group === "paper" && repeat.pick === "patent" ? "专利" : repeat.group === "experience" && repeat.pick === "work" ? "毕业后的全职工作经历" : repeat.group === "experience" && repeat.pick === "intern" ? "实习经历" : EMPTY_MODULE_NAMES[repeat.group]) : "";
-    };
+    const allSavedOnPage = (field) => isAllSavedOnPage(field, filledSet);
+    const emptyModule = (field) => getEmptyModuleName(field, filledSet);
     const details = fields.map((field) => excluded.has(field.id)
       ? { label: field.section ? `${field.section} · ${displayLabel(field)}` : displayLabel(field), id: field.id, state: "未勾选此模块，已跳过", source: "excluded" }
       : skippedSet.has(field.id)
       ? { label: displayLabel(field), state: "填写期间已有修改，已保留", source: "prefilled" }
       : repeatsSaved.has(field.id) && !field.hasValue && !filledSet.has(field.id)
       ? { label: displayLabel(field), id: field.id, state: `上面已保存过「${repeatsSaved.get(field.id).slice(0, 30)}」，这一组没重复填`, source: "prefilled" }
-      : { ...fillDetail(field, pairs.find((p) => p.id === field.id), filledSet, failedSet, reasons), id: field.id, ...(allSavedOnPage(field) ? { state: "这类经历已全部保存在页面上，这一组不用再填", source: "prefilled" } : emptyModule(field) ? { state: `网申资料里没有${emptyModule(field)}，没有可以空着`, source: "manual", deliberate: true, confidence: "low" } : {}) });
-    const previous = options.accumulated || { filled: 0, uploaded: 0, dynamicFilled: 0, aiFilled: 0, details: [], shortened: [] };
+      : { ...fillDetail(field, pairs.find((p) => p.id === field.id), filledSet, failedSet, reasons, manualReasonById.get(field.id) || ""), id: field.id, ...(allSavedOnPage(field) ? { state: "这类经历已全部保存在页面上，这一组不用再填", source: "prefilled" } : emptyModule(field) ? { state: `网申资料里没有${emptyModule(field)}，没有可以空着`, source: "manual", deliberate: true, confidence: "low" } : {}) });
+    const previous = options.accumulated || { filled: 0, uploaded: 0, dynamicFilled: 0, aiFilled: 0, aiCalls: 0, aiSkippedCount: 0, unfilledForAi: 0, unfilledForAiKeys: [], details: [], shortened: [] };
     const earlier = new Map(previous.details.map((d) => [d.key, d]));
     const merged = new Map(earlier);
     let priorFillsOnPage = 0;
@@ -11235,20 +11750,26 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         validation = [...await validateFrames(adapter, frameById), ...[...tooLong].map((id) => ({ id, message: "内容超过网页字数上限，已跳过，请缩短后填写" }))];
       }
       const remainingIds = new Set(validation.map((v) => v.id));
-      const needAiHeal = aiRepairQueue.filter((item) => remainingIds.has(item.field.id)).slice(0, 12);
+      const needAiHeal = effectiveAiMode === "fill" ? aiRepairQueue.filter((item) => remainingIds.has(item.field.id) && !isLikelyManualOnly(item.field, { label: displayLabel(item.field), options: item.field.options }, profile)).slice(0, 12) : [];
       if (needAiHeal.length && adapter.stillOnPage(initialUrl)) {
         adapter.status({ phase: "ai", message: `有 ${needAiHeal.length} 项未通过网页校验，正结合报错提示让 AI 修正…` });
         try {
-          const healQuestions = needAiHeal.map(({ field, pair, issueMessage }) => ({
-            id: field.id,
-            label: displayLabel(field),
-            kind: field.tag === "textarea" || field.tag === "richtext" ? "essay" : field.options?.length ? "choice" : "short",
-            options: field.options?.length ? field.options : undefined,
-            section: String(field.section || "").replace(/\s+/g, " ").trim().slice(0, 40) || undefined,
-            maxLength: textLimitFor(field) || undefined,
-            validationError: String(issueMessage || "").slice(0, 300),
-            previousValue: String(pair.value || "").slice(0, 500),
-          }));
+          const healQuestions = needAiHeal.map(({ field, pair, issueMessage }) => {
+            const rep = repeats.get(field.id);
+            const rawOpts = field.options?.length ? field.options : undefined;
+            const slimOpts = rawOpts && rawOpts.length > 40 ? rankOptionsForAi({ label: displayLabel(field), options: rawOpts }, field, rep, profile, 40) : rawOpts;
+            return {
+              id: field.id,
+              label: displayLabel(field),
+              kind: field.tag === "textarea" || field.tag === "richtext" ? "essay" : field.options?.length ? "choice" : "short",
+              options: slimOpts,
+              section: String(field.section || "").replace(/\s+/g, " ").trim().slice(0, 40) || undefined,
+              maxLength: textLimitFor(field) || undefined,
+              validationError: String(issueMessage || "").slice(0, 300),
+              previousValue: String(pair.value || "").slice(0, 500),
+            };
+          });
+          aiCalls++;
           const healRes = await adapter.api("answer-questions", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -11335,10 +11856,43 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     if (thirdPartyCount > 0) parts.push(`${thirdPartyCount} 个家庭成员 / 联系人等他人信息字段留给你填`);
     if (pickOnPageCount > 0) parts.push(`${pickOnPageCount} 个日期只能在网页上点选`);
     if (multiSelectUnmatchedCount > 0) parts.push(`${multiSelectUnmatchedCount} 个多选框没有对应资料，请在网页上点选`);
+    const totalAiCalls = (previous.aiCalls || 0) + aiCalls;
+    const totalAiSkipped = (previous.aiSkippedCount || 0) + aiSkippedCount;
+    const detailById = new Map(allDetails.filter((d) => d.id).map((d) => [d.id, d]));
+    const isFieldAiEligible = (fld, detail) => {
+      if (!fld || !detail || detail.source !== "manual" || detail.deliberate) return false;
+      if (fld.readonlyPicker || fld.agreement || isNeverGuessField(fld) || isThirdPartyField(fld) || isOtherChoiceBox(fld)) return false;
+      if (allSavedOnPage(fld) || emptyModule(fld) || repeatsSaved.has(fld.id) || manualReasonById.has(fld.id)) return false;
+      const pair = pairs.find((p) => p.id === fld.id);
+      if (pair && failedSet.has(pair.label || pair.id)) return false;
+      return true;
+    };
+    const roundEligibleKeySet = new Set(
+      roundUnfilledIds
+        .map((id) => {
+          const fld = fields.find((f) => f.id === id);
+          return isFieldAiEligible(fld, detailById.get(id)) ? (fld.resultKey || fld.id) : "";
+        })
+        .filter(Boolean)
+    );
+    const priorEligibleKeySet = new Set(
+      Array.isArray(previous.unfilledForAiKeys)
+        ? previous.unfilledForAiKeys.filter((key) => {
+            const d = merged.get(key);
+            return !!d && d.source === "manual" && !d.deliberate && !!onlyKeys && outside.has(d.id);
+          })
+        : []
+    );
+    const unfilledForAiKeys = [...new Set([...priorEligibleKeySet, ...roundEligibleKeySet])];
+    const finalUnfilledForAi = unfilledForAiKeys.length;
     const attempted = repeatedEmpty + filled.length + neverGuessCount + thirdPartyCount + pickOnPageCount + multiSelectUnmatchedCount + alreadyFilled + failed.length + skipped.length;
     const stillManual = fields.length - excluded.size - splitEmpty.size - attempted;
     if (stillManual > 0) {
-      parts.push(aiError ? `${stillManual} 个字段没能自动填（${aiError}）` : `${stillManual} 个字段简历里没有对应信息，需要自己填`);
+      if (rootAiMode !== "fill" && finalUnfilledForAi > 0) {
+        parts.push(`本地 0 API 完成，还有 ${finalUnfilledForAi} 项可点「AI 补填」`);
+      } else {
+        parts.push(aiError ? `${stillManual} 个字段没能自动填（${aiError}）` : `${stillManual} 个字段简历里没有对应信息，需要自己填`);
+      }
     }
     const added = options.added || [];
     const missing = missingRepeatCounts(profile, rowIndexes, false, true).filter(({ group }) => modules.has(moduleOfGroup(group)));
@@ -11356,6 +11910,10 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       uploaded: previous.uploaded + uploadedResumeCount + uploadedAttachmentCount,
       dynamicFilled: (previous.dynamicFilled || 0) + roundDynamicFilled,
       aiFilled: (previous.aiFilled || 0) + roundAiFilled,
+      aiCalls: totalAiCalls,
+      aiSkippedCount: totalAiSkipped,
+      unfilledForAi: finalUnfilledForAi,
+      unfilledForAiKeys,
       details: allDetails,
       shortened: [...(previous.shortened || []), ...shortened],
     };
@@ -11378,7 +11936,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       }
       if (outcome?.saved) {
         adapter.status({ phase: "scanning", message: `已保存一段${label}，继续下一段…` });
-        return runAutofillCore(adapter, resumeVersionId, { ...options, round: round + 1, modal: false, modalGroup: undefined, saveGuard: { ...saveGuard, [group]: guard }, savedBlocks: [...savedBlocks, label], accumulated });
+        return runAutofillCore(adapter, resumeVersionId, { ...options, aiMode: "cache", rootAiMode, askedAiKeys: [...askedAiKeys], round: round + 1, modal: false, modalGroup: undefined, saveGuard: { ...saveGuard, [group]: guard }, savedBlocks: [...savedBlocks, label], accumulated });
       }
       saveStop = !outcome?.found ? "" : outcome.reason === "required" ? `「${outcome.labels.join("」「")}」还空着` : outcome.reason === "invalid" ? "网页提示有内容没通过校验" : outcome.reason === "stuck" ? `点了保存但网页没收下${outcome.message ? `（${outcome.message}）` : ""}` : "没找到唯一的保存按钮";
       return null;
@@ -11412,7 +11970,7 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       }
       if (clicked.length) {
         adapter.status({ phase: "scanning", message: `已点页面上的「添加」补出 ${clicked.join("、")}，继续填写…` });
-        return runAutofillCore(adapter, resumeVersionId, { ...options, round: round + 1, modal, modalGroup, pressed, added: [...added, ...clicked], accumulated });
+        return runAutofillCore(adapter, resumeVersionId, { ...options, aiMode: "cache", rootAiMode, askedAiKeys: [...askedAiKeys], round: round + 1, modal, modalGroup, pressed, added: [...added, ...clicked], accumulated });
       }
     }
     // 没有「添加」可点：这类栏目一次只有一张空表，存了这段才出下一段。
@@ -11558,6 +12116,9 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
         adapter.status({ phase: "scanning", message: `选好的选项让网页联动更新了 ${fresh.size} 个字段，第 ${reconcilePass + 1} 轮自动补填…` });
         return runAutofillCore(adapter, resumeVersionId, {
           ...options,
+          aiMode: "cache",
+          rootAiMode,
+          askedAiKeys: [...askedAiKeys],
           round: round + 1,
           reconcilePass: reconcilePass + 1,
           seenKeys: [...seenKeys],
@@ -11572,6 +12133,10 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
     }
     summary.notes = notes;
     summary.expandable = expandable;
+    summary.aiMode = rootAiMode;
+    summary.aiCalls = totalAiCalls;
+    summary.aiSkippedCount = totalAiSkipped;
+    summary.unfilledForAi = finalUnfilledForAi;
     if (schemaSuggestions.length > 0) summary.schemaSuggestions = schemaSuggestions;
     const requiredMissing = fields.filter((f) => f.required && !f.hasValue && !filledSet.has(f.id) && !excluded.has(f.id)).length;
     summary.preflight = {
@@ -11582,7 +12147,16 @@ async function runAutofillCore(adapter, resumeVersionId, options = {}) {
       reviewCount: allDetails.filter((d) => d.confidence === "medium").length,
       uploaded: summary.uploaded,
     };
-    const result = { phase: "done", message: parts.join("；"), details: allDetails, summary };
+    const result = {
+      phase: "done",
+      message: parts.join("；"),
+      details: allDetails,
+      summary,
+      aiMode: rootAiMode,
+      aiCalls: totalAiCalls,
+      aiSkippedCount: totalAiSkipped,
+      unfilledForAi: finalUnfilledForAi,
+    };
     adapter.status(result);
     return result;
   } catch (err) {
@@ -12138,6 +12712,9 @@ module.exports = {
   certificationFieldKind,
   splitMultiValues,
   matchMultiChoiceField,
+  schoolProvince,
+  isLikelyManualOnly,
+  rankOptionsForAi,
   isAutoParseAtsUrl,
   clearSavedUserEdits,
   clickAddBlock,

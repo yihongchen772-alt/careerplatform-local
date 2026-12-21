@@ -70,6 +70,8 @@ export async function generateStructured({
   schema,
   thinkingBudget,
   thinkingLevel,
+  disableThinking,
+  maxOutputTokens,
   timeoutMs = 60000,
   apiKey: apiKeyOverride,
   model: modelOverride,
@@ -79,6 +81,8 @@ export async function generateStructured({
   schema: GeminiSchema;
   thinkingBudget: number;
   thinkingLevel?: "minimal" | "low";
+  disableThinking?: boolean;
+  maxOutputTokens?: number;
   timeoutMs?: number;
   /** BYOK: caller's own Gemini key/model, in preference to the shared one. */
   apiKey?: string;
@@ -117,13 +121,17 @@ export async function generateStructured({
             contents: [{ parts }],
             generationConfig: {
               responseMimeType: "application/json",
-              thinkingConfig: thinkingLevel && /^gemini-3(?:\.|-)/.test(model) ? { thinkingLevel } : { thinkingBudget },
+              thinkingConfig: disableThinking
+                ? /^gemini-3(?:\.|-)/.test(model)
+                  ? { thinkingLevel: "minimal" }
+                  : { thinkingBudget: 0 }
+                : thinkingLevel && /^gemini-3(?:\.|-)/.test(model)
+                  ? { thinkingLevel }
+                  : { thinkingBudget },
               responseSchema: schema,
-              // Explicit, generous cap — a multi-question interview Q&A
-              // generation (6-8 items with full reference answers) can
-              // plausibly run long enough to hit a smaller implicit default
-              // and get cut off mid-JSON.
-              maxOutputTokens: 8192,
+              // Explicit, generous default cap — callers with compact schemas
+              // can pass a smaller `maxOutputTokens` to curb latency and cost.
+              maxOutputTokens: maxOutputTokens ?? 8192,
             },
           }),
         }

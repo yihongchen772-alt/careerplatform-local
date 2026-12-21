@@ -622,8 +622,9 @@ async function fillTab(tabId, options) {
     const contextKey = task.positionId ? `job:v1:${task.positionId}` : core.portalContext(adapter.url());
     await chrome.storage.session.set({ [`archive:${tabId}`]: { ...prevArchive, resumeVersionId: resumeVersionId || undefined, variantId: options.variantId ?? prefs.variantId, positionId: task.positionId, contextKey } });
     await trackTabVisit(tabId, adapter.url(), (await chrome.tabs.get(tabId).catch(() => ({}))).title || "").catch(() => {});
+    const aiMode = options.aiMode === "fill" || options.aiMode === "off" ? options.aiMode : options.regenerate ? "fill" : "cache";
     const result = await core.runAutofillCore(adapter, resumeVersionId || undefined, {
-      mode: options.mode, questionIds: options.questionIds, previewEdits: options.previewEdits, positionId: task.positionId, regenerate: options.regenerate, answerLength: options.answerLength,
+      mode: options.mode, aiMode, questionIds: options.questionIds, previewEdits: options.previewEdits, positionId: task.positionId, regenerate: options.regenerate, answerLength: options.answerLength,
       variantId: options.variantId ?? prefs.variantId ?? undefined,
       expandBlocks: options.region ? false : (options.expandBlocks ?? !!prefs.expandBlocks),
       // 只有在弹出窗口/快捷键显式触发时才按设置逐段保存。
@@ -1399,6 +1400,7 @@ const handlers = {
   async batchFill({ tabIds, ...options }) {
     const selectedIds = Array.isArray(tabIds) ? tabIds.filter((id) => Number.isInteger(id)) : [];
     if (!selectedIds.length) throw new Error("请至少勾选一个网页标签页");
+    const batchOptions = { ...options, aiMode: options.aiMode === "fill" || options.aiMode === "off" ? options.aiMode : "cache" };
     const existing = await readBatchQueue();
     const byId = new Map(existing.map((item) => [item.tabId, item]));
     for (const id of selectedIds) {
@@ -1413,14 +1415,14 @@ const handlers = {
         manual: 0,
         uploaded: 0,
         uploadedNames: [],
-        options,
+        options: batchOptions,
         message: "排队等待自动填写…",
         updatedAt: Date.now(),
       });
     }
     const queue = [...byId.values()];
     await writeBatchQueue(queue);
-    drainBatchQueue(options);
+    drainBatchQueue(batchOptions);
     return { started: true, queue };
   },
   async batchRefill({ tabId, ...options }) {
@@ -1483,7 +1485,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== "fill-page" || !tab || !tab.id) return;
   const prefs = await settings().catch(() => ({}));
-  fillTab(tab.id, { saveBlocks: !!(prefs.expandBlocks && prefs.saveBlocks !== false) });
+  fillTab(tab.id, { aiMode: "cache", saveBlocks: !!(prefs.expandBlocks && prefs.saveBlocks !== false) });
 });
 
 async function tryAutoRecordOnSuccess(tabId, tab) {

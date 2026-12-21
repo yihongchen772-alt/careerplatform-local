@@ -1682,11 +1682,20 @@ export function EmbeddedBrowser({
     const chosenResumeId = extra.resumeVersionId ?? (isActiveManual ? (resumeVersionId || undefined) : (boundTab?.resumeVersionId ?? (resumeVersionId || undefined)));
     const chosenVariantId = extra.variantId ?? (isActiveManual ? (variantChoice || undefined) : (boundTab?.variantId ?? (variantChoice || undefined)));
     if (extra.mode !== "preview") lastFill.current = extra;
+    const resolvedAiMode = extra.aiMode ?? (extra.regenerate ? "fill" : "cache");
     if (targetTabId !== null) busyTabsRef.current.add(targetTabId);
     setDetected(null);
     setAutofilling(true);
-    setStatus((old) => ({ phase: "scanning", message: extra.forceRefill ? "正在清空上次自动填写并重填…" : "正在读取页面…", plan: old?.plan }));
-    bridge.autofill(chosenResumeId, { expandBlocks, saveBlocks: expandBlocks && saveBlocks, agreeTerms, variantId: chosenVariantId, modules: fillModules, positionId: positionId || undefined, ...extra })
+    setStatus((old) => ({
+      phase: "scanning",
+      message: extra.forceRefill
+        ? "正在清空上次自动填写并重填…"
+        : resolvedAiMode === "fill"
+          ? "正在用 AI 补填剩余非高敏空白字段…"
+          : "正在本地填写（0 API，不调用 AI）…",
+      plan: old?.plan,
+    }));
+    bridge.autofill(chosenResumeId, { expandBlocks, saveBlocks: expandBlocks && saveBlocks, agreeTerms, variantId: chosenVariantId, modules: fillModules, positionId: positionId || undefined, ...extra, aiMode: resolvedAiMode })
       .then((res) => {
         if (res === null && targetTabId !== null) {
           busyTabsRef.current.delete(targetTabId);
@@ -1731,7 +1740,7 @@ export function EmbeddedBrowser({
 
   useEffect(() => {
     shortcutActionsRef.current = {
-      triggerAutofill: () => handleAutofill(),
+      triggerAutofill: () => handleAutofill({ aiMode: "cache" }),
       toggleAssistant: () => (assistantOpen ? closePanel() : openPanel()),
       nextReady: () => void handleNextReadyTab(),
       closeTabGuarded: (id) => handleCloseTabGuarded(id),
@@ -1787,7 +1796,7 @@ export function EmbeddedBrowser({
     openPanel("preview");
     await new Promise((resolve) => setTimeout(resolve, 300));
     const region = await bridge.pickRegion();
-    if (region) handleAutofill({ mode: "preview", answerLength: 200, region });
+    if (region) handleAutofill({ mode: "preview", answerLength: 200, region, aiMode: "cache" });
   }
 
   function dismissStatus() {
@@ -2136,15 +2145,21 @@ export function EmbeddedBrowser({
   const zoomPercent = Math.round((activeTab?.zoomFactor ?? 1) * 100);
   const busy = autofilling;
   const fillLabel = fillModules.length === ALL_FILL_MODULES.length ? "一键填写" : "填写所选模块";
-  // 一键填写 is 小欧's job: 领航 through the whole 网申, then 小欧 fills what's left.
+  // 小欧领航 is an explicit secondary option; default 一键填写 is local 0-API.
   const agentFills = !!bridge?.autopilotStart;
   const activeRunning = tabsState.activeId != null && !!autopilotStates[tabsState.activeId]?.running;
   const showFrozen = overlayOpen && !!frozen && frozen.tabId === tabsState.activeId && frozen.url === currentUrl;
   const confirmCandidates = tabsState.tabs.filter(isConfirmCandidate);
   const readyConfirmCount = confirmCandidates.filter((t) => t.fillState?.status === "ready").length;
 
-  // Unified single entry for 一键填写 + 领航 + 校验自愈 + 小欧自查 (never auto-submits).
+  // Default 一键填写: local rules + semantic/confirmed memory cache (0 /api/agent turns, 0 LLM calls).
   function triggerUnifiedOneClickFill() {
+    if (!currentUrl || !fillModules.length) return;
+    handleAutofill({ aiMode: "cache" });
+  }
+
+  // Explicit opt-in 小欧领航 (multi-step autopilot + agent follow-up, never auto-submits).
+  function triggerAgentAutopilot() {
     if (!currentUrl || !fillModules.length) return;
     if (agentFills) {
       if (activeRunning) {
@@ -2154,7 +2169,7 @@ export function EmbeddedBrowser({
       }
       return;
     }
-    handleAutofill();
+    handleAutofill({ aiMode: "fill" });
   }
 
   // Unified top tab switcher for the right side panel: 清单 / 助手 / 小欧.
@@ -2426,13 +2441,11 @@ export function EmbeddedBrowser({
                 className={cn("rounded-r-none", toolbarDensity === "tight" ? "px-2" : "pr-2.5")}
                 disabled={!currentUrl || !fillModules.length}
                 onClick={triggerUnifiedOneClickFill}
-                aria-label={agentFills ? (activeRunning ? "填写中" : "一键填写") : fillLabel}
-                title={agentFills
-                  ? `一键填写：领航多步推进 + 全量填表 + 校验自愈 + 小欧自查（空栏与报错汇总到侧栏核对，绝不自动提交）\n简历：${resumeName} · 范围：${scopeLabel}`
-                  : `${fillLabel}：仅补空白字段，已填内容保留\n简历：${resumeName} · 范围：${scopeLabel}`}
+                aria-label={fillLabel}
+                title={`${fillLabel}：本地规则 + 记忆缓存填写（0 API，不调用 AI，绝不自动提交）\n简历：${resumeName} · 范围：${scopeLabel}`}
               >
-                <Sparkles className={cn(activeRunning && "animate-pulse")} />
-                {toolbarDensity !== "tight" && (agentFills ? (activeRunning ? "填写中" : "一键填写") : fillLabel)}
+                <Sparkles />
+                {toolbarDensity !== "tight" && fillLabel}
               </Button>
               <DropdownMenu open={fillMenuOpen} onOpenChange={setFillMenuOpen}>
                 <DropdownMenuTrigger render={<Button size="sm" className="rounded-l-none border-l border-l-current/25 px-1.5" aria-label="填写选项" title="简历、填写范围和自动化选项" />}>
@@ -2483,9 +2496,12 @@ export function EmbeddedBrowser({
                   <DropdownMenuCheckboxItem closeOnClick={false} checked={agreeTerms} onCheckedChange={(checked) => setAgreeTerms(!!checked)}>协议也帮我勾</DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem closeOnClick={false} checked={autoRecord} onCheckedChange={(checked) => setAutoRecordSubmitted(!!checked)}>投递成功后自动记录</DropdownMenuCheckboxItem>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem disabled={!currentUrl} onClick={() => { setFillMenuOpen(false); handleAutofill({ aiMode: "fill" }); }}><Bot />AI 补填剩余项（调 AI API）</DropdownMenuItem>
+                  {agentFills && <DropdownMenuItem disabled={!currentUrl} onClick={() => { setFillMenuOpen(false); triggerAgentAutopilot(); }}><Sparkles />{activeRunning ? "查看小欧领航进度…" : "小欧领航（自动翻页 + 补填）"}</DropdownMenuItem>}
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem disabled={!currentUrl} onClick={() => void handleRegionFill()}><SquareDashedMousePointer />框选一块区域填写…</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!currentUrl} onClick={() => { openPanel("preview"); handleAutofill({ mode: "preview", answerLength: 200 }); }}><ScanSearch />逐字段预览后再填…</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!currentUrl} onClick={() => { setFillMenuOpen(false); handleAutofill({ forceRefill: true }); }}><RefreshCw />重填本页（覆写上次自动填）</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!currentUrl} onClick={() => { openPanel("preview"); handleAutofill({ mode: "preview", answerLength: 200, aiMode: "cache" }); }}><ScanSearch />逐字段预览后再填…</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!currentUrl} onClick={() => { setFillMenuOpen(false); handleAutofill({ forceRefill: true, aiMode: "cache" }); }}><RefreshCw />重填本页（覆写上次自动填）</DropdownMenuItem>
                   <DropdownMenuItem disabled={!currentUrl} onClick={() => void handleUndoAutofill()}><Undo2 />撤销刚自动填的内容</DropdownMenuItem>
                   <DropdownMenuItem onClick={() => openPanel("settings")}><Settings2 />全部填写设置…</DropdownMenuItem>
                 </DropdownMenuContent>
@@ -2656,7 +2672,7 @@ export function EmbeddedBrowser({
               locateCursor={locateCursor && locateCursor.tabId === tabsState.activeId ? { index: locateCursor.index, total: locateCursor.total } : null}
               maxDrawerHeight={maxDrawerHeight}
               onStart={() => {
-                triggerUnifiedOneClickFill();
+                triggerAgentAutopilot();
               }}
               onConfirm={() => void bridge.autopilotConfirm?.(tabsState.activeId ?? undefined)}
               onResume={() => void bridge.autopilotResume?.(tabsState.activeId ?? undefined)}
@@ -2736,7 +2752,12 @@ export function EmbeddedBrowser({
                     : `定位未填项（${unfilledTargetIds.length}）`}
                 </Button>
               )}
-              {status.phase === "done" && ((status.summary?.manual ?? 0) > (status.summary?.deliberate ?? 0) || (status.summary?.preflight?.validationErrors ?? 0) > 0) && <Button size="xs" onClick={handleAskXiaoouFillRemaining} disabled={busy} title="让小欧结合简历与页面剩余字段直接生成可一键填入的精准答案"><Bot />让小欧帮填剩余项</Button>}
+              {status.phase === "done" && (status.summary?.unfilledForAi ?? Math.max(0, (status.summary?.manual ?? 0) - (status.summary?.deliberate ?? 0))) > 0 && (
+                <Button size="xs" onClick={() => handleAutofill({ aiMode: "fill" })} disabled={busy} title="仅对剩余非高敏空白字段调用 AI API 补填（会消耗 API 额度）"><Sparkles />AI 补填剩余</Button>
+              )}
+              {status.phase === "done" && ((status.summary?.unfilledForAi ?? Math.max(0, (status.summary?.manual ?? 0) - (status.summary?.deliberate ?? 0))) > 0 || (status.summary?.preflight?.validationErrors ?? 0) > 0) && (
+                <Button size="xs" variant="outline" onClick={handleAskXiaoouFillRemaining} disabled={busy} title="让小欧结合简历与页面剩余字段直接生成可一键填入的精准答案"><Bot />让小欧帮填剩余项</Button>
+              )}
               {!!status.summary?.excluded && <Button size="xs" onClick={() => { setFillModules([...ALL_FILL_MODULES]); handleAutofill({ modules: [...ALL_FILL_MODULES] }); }} disabled={busy}>全部模块再填一次</Button>}
               {status.phase === "done" && (status.summary?.filled ?? 0) > 0 && <Button size="xs" variant="ghost" onClick={() => void handleUndoAutofill()} disabled={busy} title="撤回刚自动填写的字段，保留你手填的内容"><Undo2 />撤销刚填</Button>}
               {!!status.details?.length && <Button size="xs" variant="outline" onClick={() => openPanel("result")}>{status.summary?.manual ? "查看待手填" : "查看结果"}</Button>}
@@ -2744,7 +2765,14 @@ export function EmbeddedBrowser({
           >
             <span title={status.message}>
               {status.summary
-                ? `已填 ${status.summary.filled}${status.summary.totalFillable ? ` / ${status.summary.totalFillable}` : ""} 项${status.summary.addedBlocks ? ` · 自动添段 +${status.summary.addedBlocks}` : ""}${status.summary.dynamicFilled ? ` · 动态补填 +${status.summary.dynamicFilled}` : ""}${status.summary.aiFilled ? ` · AI 兜底 +${status.summary.aiFilled}` : ""}${status.summary.healed ? ` · 校验自愈 +${status.summary.healed}` : ""}${status.summary.preserved ? ` · 保留原有 ${status.summary.preserved} 项` : ""}${status.summary.manual ? ` · 待手填 ${status.summary.manual} 项${status.summary.deliberate ? `（含 ${status.summary.deliberate} 项身份证/他人信息，故意不填）` : ""}` : " · 全部填满！"}${status.summary.excluded ? ` · 范围外 ${status.summary.excluded} 项` : ""}${status.summary.uploaded ? ` · 已上传 ${status.summary.uploaded} 份文件${status.summary.uploadedAttachments?.length ? `（含${status.summary.uploadedAttachments.join("、")}）` : ""}` : ""}。提交前请核对网页上的紫色框。`
+                ? (() => {
+                    const s = status.summary;
+                    const aiRemaining = s.unfilledForAi ?? Math.max(0, (s.manual ?? 0) - (s.deliberate ?? 0));
+                    const body = `已填 ${s.filled}${s.totalFillable ? ` / ${s.totalFillable}` : ""} 项${s.aiMode === "cache" || s.aiMode === "off" || s.aiSkipped ? "（本地 0 API 模式）" : ""}${s.addedBlocks ? ` · 自动添段 +${s.addedBlocks}` : ""}${s.dynamicFilled ? ` · 动态补填 +${s.dynamicFilled}` : ""}${s.aiFilled ? ` · AI 兜底 +${s.aiFilled}` : ""}${s.healed ? ` · 校验自愈 +${s.healed}` : ""}${s.preserved ? ` · 保留原有 ${s.preserved} 项` : ""}${s.manual ? ` · 待手填 ${s.manual} 项${s.deliberate ? `（含 ${s.deliberate} 项身份证/他人信息，故意不填）` : ""}` : " · 全部填满！"}${s.excluded ? ` · 范围外 ${s.excluded} 项` : ""}${s.uploaded ? ` · 已上传 ${s.uploaded} 份文件${s.uploadedAttachments?.length ? `（含${s.uploadedAttachments.join("、")}）` : ""}` : ""}`;
+                    const endPunct = body.endsWith("！") ? "" : "。";
+                    const aiHint = s.aiMode !== "fill" && aiRemaining > 0 ? `还有 ${aiRemaining} 项可点「AI 补填剩余」。` : "";
+                    return `${body}${endPunct}${aiHint}提交前请核对网页上的紫色框。`;
+                  })()
                 : status.message}
             </span>
             {/* The steps left to the applicant used to sit only in the hover title. */}

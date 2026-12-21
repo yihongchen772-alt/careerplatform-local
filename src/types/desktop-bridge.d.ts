@@ -131,6 +131,8 @@ export type DesktopBridgeAutofillOptions = {
   saveBlocks?: boolean;
   /** 简历版本 id; omitted = the active tab's bound resume or the UI dropdown choice. */
   resumeVersionId?: string;
+  /** AI mode for filling: "off" (local rules only), "cache" (default: local rules + memory/cache, 0 LLM calls), "fill" (allow LLM API for remaining non-private blanks). */
+  aiMode?: "off" | "cache" | "fill";
   /** 网申资料方案 id; omitted = the default profile. */
   variantId?: string;
 };
@@ -146,6 +148,12 @@ export type DesktopBridgeAutofillStatus = {
     manual: number; /** Of `manual`: 身份证 / 家庭成员 etc. left on purpose. */ deliberate?: number; preserved: number; excluded: number; uploaded: number;
     dynamicFilled?: number;
     aiFilled?: number;
+    aiMode?: "off" | "cache" | "fill";
+    aiCalls?: number;
+    aiSkippedCount?: number;
+    unfilledForAi?: number;
+    aiSkipped?: boolean;
+    aiCallsMade?: number;
     addedBlocks?: number;
     unfilledRequiredIds?: string[];
     unfilledIds?: string[];

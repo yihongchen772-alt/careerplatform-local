@@ -144,6 +144,8 @@ export const realPlatformSuites = {
     profile: (p) => {
       p.school = "英国剑桥大学";
       p.education = [{ school: "英国剑桥大学", major: "统计学", degree: "硕士", gpa: "3.8/4.0", start: "2024-09", end: "2026-06" }];
+      p.medicalHistory = "否";
+      p.relativeInIndustry = "否";
       p.fieldMemories = [
         { questionLabel: "政治面貌参加年月", answer: "2018-05", contextKey: null },
         { questionLabel: "可接受外派时长", answer: "3-6个月", contextKey: null },
@@ -322,6 +324,9 @@ async function runSuite(browser, base, name, [checks, opts = {}]) {
         }
         if (apiName === "answer-questions") {
           const body = JSON.parse(init.body);
+          if (body.cacheOnly) {
+            return { ok: true, json: async () => ({ answers: [], aiSkipped: true, aiCallsMade: 0 }) };
+          }
           aiQuestions.push(...body.questions);
           return { ok: true, json: async () => ({ answers: fakeAi(body.questions) }) };
         }
@@ -335,8 +340,9 @@ async function runSuite(browser, base, name, [checks, opts = {}]) {
       setPlan: async () => {},
       archiveScope: () => `page:real-lab:${name}`,
     };
+    const aiMode = process.env.AI_MODE === "off" || process.env.AI_MODE === "cache" || process.env.AI_MODE === "fill" ? process.env.AI_MODE : "fill";
     const started = Date.now();
-    await core.runAutofillCore(adapter, "resume-1", { modules: core.AUTOFILL_MODULES || undefined, ...(opts.options || {}) });
+    const runResult = await core.runAutofillCore(adapter, "resume-1", { aiMode, modules: core.AUTOFILL_MODULES || undefined, ...(opts.options || {}) });
     const elapsed = Date.now() - started;
     await page.waitForTimeout(250);
 
@@ -351,10 +357,11 @@ async function runSuite(browser, base, name, [checks, opts = {}]) {
       if (ok) pass++;
       lines.push(`  ${ok ? "✓" : "✗"} ${c.label.padEnd(28)} 实际=${JSON.stringify(actual).slice(0, 56)}${ok ? "" : `  期望=${c.expect instanceof RegExp ? c.expect : JSON.stringify(c.expect)}`}`);
     }
-    console.log(`\n=== ${name}  ${pass}/${checks.length} 通过  (${elapsed}ms) ===`);
+    console.log(`\n=== ${name}  ${pass}/${checks.length} 通过  (${elapsed}ms, aiMode=${runResult?.aiMode}, aiCalls=${runResult?.aiCalls}, skipped=${runResult?.aiSkippedCount}, unfilledForAi=${runResult?.unfilledForAi}) ===`);
     console.log(lines.join("\n"));
+    if (aiQuestions.length) console.log(`  交给 AI 的字段: ${aiQuestions.map((q) => `${q.label}(${q.kind})`).join("、")}`);
     if (errors.length) console.log(`  页面报错: ${errors.slice(0, 3).join(" | ")}`);
-    return { name, pass, fail: checks.length - pass, total: checks.length, errors: errors.length };
+    return { name, pass, fail: checks.length - pass, total: checks.length, errors: errors.length, aiCalls: runResult?.aiCalls || 0, aiQuestions: aiQuestions.length };
   } finally {
     await page.close().catch(() => {});
   }

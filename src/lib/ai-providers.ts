@@ -123,6 +123,11 @@ function isTransientStatus(status: number): boolean {
 
 const waitRetryMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export type AiCallOptions = {
+  maxTokens?: number;
+  disableThinking?: boolean;
+};
+
 export async function callOpenAiCompatible(
   provider: OpenAiCompatibleProviderId,
   apiKey: string,
@@ -130,7 +135,8 @@ export async function callOpenAiCompatible(
   prompt: string,
   timeoutMs: number,
   baseUrlOverride?: string,
-  file?: GeminiFilePart
+  file?: GeminiFilePart,
+  opts?: AiCallOptions
 ): Promise<unknown> {
   // A vision call always uses the provider's dedicated vision model — the
   // account's configured text model (e.g. "deepseek-chat") can't read images
@@ -142,38 +148,47 @@ export async function callOpenAiCompatible(
         { type: "text", text: prompt },
       ]
     : prompt;
+  const effectiveMaxTokens = opts?.maxTokens ?? 8192;
 
   let lastError: Error | null = null;
   for (const effectiveModel of models) {
+    let sendThinkingDisabled = provider === "deepseek" && !baseUrlOverride && !!opts?.disableThinking;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), timeoutMs);
-      let response: Response;
-      try {
-        response = await fetch(`${baseUrlOverride || OPENAI_COMPATIBLE_BASE_URL[provider]}/chat/completions`, {
+      const doPost = (withThinkingDisabled: boolean) => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), timeoutMs);
+        const body: Record<string, unknown> = {
+          model: effectiveModel,
+          // `prompt` here is already schema-annotated by withSchemaReminder(),
+          // which also satisfies OpenAI-compatible APIs' requirement that the
+          // literal word "json" appear somewhere in the prompt to use
+          // response_format: json_object.
+          messages: [{ role: "user", content }],
+          response_format: { type: "json_object" },
+          max_tokens: effectiveMaxTokens,
+          ...(withThinkingDisabled ? { thinking: { type: "disabled" } } : {}),
+        };
+        return fetch(`${baseUrlOverride || OPENAI_COMPATIBLE_BASE_URL[provider]}/chat/completions`, {
           method: "POST",
           signal: controller.signal,
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${apiKey}`,
           },
-          body: JSON.stringify({
-            model: effectiveModel,
-            // `prompt` here is already schema-annotated by withSchemaReminder(),
-            // which also satisfies OpenAI-compatible APIs' requirement that the
-            // literal word "json" appear somewhere in the prompt to use
-            // response_format: json_object.
-            messages: [{ role: "user", content }],
-            response_format: { type: "json_object" },
-            max_tokens: 8192,
-          }),
-        });
+          body: JSON.stringify(body),
+        }).finally(() => clearTimeout(timeout));
+      };
+      let response: Response;
+      try {
+        response = await doPost(sendThinkingDisabled);
+        if (!response.ok && response.status === 400 && sendThinkingDisabled) {
+          sendThinkingDisabled = false;
+          response = await doPost(false);
+        }
       } catch {
         lastError = new UserFacingError(`${provider} · ${effectiveModel} 没有响应（超时或网络不通），请稍后重试`);
         if (attempt === 0) { await waitRetryMs(700); continue; }
         break;
-      } finally {
-        clearTimeout(timeout);
       }
 
       if (!response.ok) {
@@ -209,9 +224,11 @@ async function callAnthropic(
   apiKey: string,
   model: string,
   prompt: string,
-  timeoutMs: number
+  timeoutMs: number,
+  opts?: AiCallOptions
 ): Promise<unknown> {
   const models = parseModelList(model);
+  const effectiveMaxTokens = opts?.maxTokens ?? 8192;
   let lastError: Error | null = null;
   for (const effectiveModel of models) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -229,7 +246,7 @@ async function callAnthropic(
           },
           body: JSON.stringify({
             model: effectiveModel,
-            max_tokens: 8192,
+            max_tokens: effectiveMaxTokens,
             messages: [
               {
                 role: "user",
@@ -288,6 +305,9 @@ export async function callTextAi({
   schema,
   thinkingBudget = 1024,
   thinkingLevel,
+  disableThinking,
+  maxTokens,
+  maxOutputTokens,
   timeoutMs = 60000,
 }: {
   config: UserAiConfig | null;
@@ -296,10 +316,22 @@ export async function callTextAi({
   schema: GeminiSchema;
   thinkingBudget?: number;
   thinkingLevel?: "minimal" | "low";
+  disableThinking?: boolean;
+  maxTokens?: number;
+  maxOutputTokens?: number;
   timeoutMs?: number;
 }): Promise<unknown> {
+  const resolvedMaxTokens = maxTokens ?? maxOutputTokens;
   if (!config) {
-    return generateStructured({ prompt, schema, thinkingBudget, thinkingLevel, timeoutMs });
+    return generateStructured({
+      prompt,
+      schema,
+      thinkingBudget,
+      thinkingLevel,
+      disableThinking,
+      maxOutputTokens: resolvedMaxTokens,
+      timeoutMs,
+    });
   }
 
   switch (config.provider) {
@@ -309,6 +341,8 @@ export async function callTextAi({
         schema,
         thinkingBudget,
         thinkingLevel,
+        disableThinking,
+        maxOutputTokens: resolvedMaxTokens,
         timeoutMs,
         apiKey: config.apiKey,
         model: config.model,
@@ -327,14 +361,17 @@ export async function callTextAi({
         config.model,
         withSchemaReminder(prompt, schema),
         timeoutMs,
-        config.baseUrl
+        config.baseUrl,
+        undefined,
+        { maxTokens: resolvedMaxTokens, disableThinking }
       );
     case "anthropic":
       return callAnthropic(
         config.apiKey,
         config.model,
         withSchemaReminder(prompt, schema),
-        timeoutMs
+        timeoutMs,
+        { maxTokens: resolvedMaxTokens, disableThinking }
       );
   }
 }
